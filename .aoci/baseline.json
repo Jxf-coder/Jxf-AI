@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-20T11:51:22Z",
+  "updated_at": "2026-11-20T13:57:22Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "9f970ee240e99bb6da92d011ebc0ea31f290baedf64f2dbae34fe3a7c9a17d6e",
-      "size": 248503,
-      "normalized_sha256": "9f970ee240e99bb6da92d011ebc0ea31f290baedf64f2dbae34fe3a7c9a17d6e"
+      "sha256": "312475bdf4981c917a98faae27fd39256a52492559742ce2097c3b23c01e537e",
+      "size": 249425,
+      "normalized_sha256": "312475bdf4981c917a98faae27fd39256a52492559742ce2097c3b23c01e537e"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -675,6 +675,12 @@
       "size": 2456,
       "normalized_sha256": "9526fab4e6fc0720ce0b11a18fcdd1c6440f4173038368b0481b8c3a43c061ca"
     },
+    "db/migrations/0076_mail_signature_image_url.sql": {
+      "role": "index",
+      "sha256": "232e18cb85f6a40cc0513f4fb581a709b73d89733947d466678abc056f238b40",
+      "size": 536,
+      "normalized_sha256": "232e18cb85f6a40cc0513f4fb581a709b73d89733947d466678abc056f238b40"
+    },
     "db/migrations/meta/0001_snapshot.json": {
       "role": "index",
       "sha256": "b43b8b347200a1fd70721cd4718b8cdbd08217428b186389ba78cec50d96a7df",
@@ -773,9 +779,9 @@
     },
     "db/migrations/meta/_journal.json": {
       "role": "index",
-      "sha256": "5cac3aa5d1a8bc01ba733eaccaa3e8e786d5efd7ae0457702aaf98a5fffe8417",
-      "size": 11120,
-      "normalized_sha256": "5cac3aa5d1a8bc01ba733eaccaa3e8e786d5efd7ae0457702aaf98a5fffe8417"
+      "sha256": "2d4d32aeeaff2b63d0cc94e9430b9e7126169340b2457a54df5fc95ec01fd7f1",
+      "size": 11273,
+      "normalized_sha256": "2d4d32aeeaff2b63d0cc94e9430b9e7126169340b2457a54df5fc95ec01fd7f1"
     },
     "db/ops/aoci-evidence-visibility.sql": {
       "role": "index",
@@ -1925,9 +1931,9 @@
     },
     "src/app/(app)/crm/mail/actions.ts": {
       "role": "index",
-      "sha256": "f864c0db18f1aa8427f0f8b4c79478a8659733b1a2ffa13abeaa8af8f6fa67bd",
-      "size": 63914,
-      "normalized_sha256": "f864c0db18f1aa8427f0f8b4c79478a8659733b1a2ffa13abeaa8af8f6fa67bd"
+      "sha256": "93a307c6114fd6e51cee866f0b2dab068f4dec2a876314134f8942455137ae9c",
+      "size": 65711,
+      "normalized_sha256": "93a307c6114fd6e51cee866f0b2dab068f4dec2a876314134f8942455137ae9c"
     },
     "src/app/(app)/crm/mail/distribution/MailDistributionClient.tsx": {
       "role": "index",
@@ -1979,9 +1985,9 @@
     },
     "src/app/(app)/crm/mail/settings/MailSignatureCard.tsx": {
       "role": "index",
-      "sha256": "16c3c7052821c154a003250bd06c2e2fa0c990847307a8c6af7c9c70eb2c85f5",
-      "size": 16216,
-      "normalized_sha256": "16c3c7052821c154a003250bd06c2e2fa0c990847307a8c6af7c9c70eb2c85f5"
+      "sha256": "3017e57957105baa297e6a20f935358efb9ed8c6b5649d0309677f8356a2b84c",
+      "size": 17324,
+      "normalized_sha256": "3017e57957105baa297e6a20f935358efb9ed8c6b5649d0309677f8356a2b84c"
     },
     "src/app/(app)/crm/mail/settings/MailSuppressionCard.tsx": {
       "role": "index",
@@ -1997,9 +2003,9 @@
     },
     "src/app/(app)/crm/mail/settings/mail-actions.ts": {
       "role": "index",
-      "sha256": "dfa06fbeefd88f38447bc4dc70bfd4533f6423c0b0317f263334e5a4374fb7ee",
-      "size": 53269,
-      "normalized_sha256": "dfa06fbeefd88f38447bc4dc70bfd4533f6423c0b0317f263334e5a4374fb7ee"
+      "sha256": "13567a0b84a0d82aabb69b86dd5f3c4e8198fb022c5567daf1019e7829a97557",
+      "size": 53968,
+      "normalized_sha256": "13567a0b84a0d82aabb69b86dd5f3c4e8198fb022c5567daf1019e7829a97557"
     },
     "src/app/(app)/crm/mail/settings/page.tsx": {
       "role": "index",
@@ -3083,9 +3089,9 @@
     },
     "src/lib/mail/auto-reply.ts": {
       "role": "index",
-      "sha256": "9b68f97da2888055e3ae8ae1137b78a95503439629d9de1d07da755c00a44a39",
-      "size": 19105,
-      "normalized_sha256": "9b68f97da2888055e3ae8ae1137b78a95503439629d9de1d07da755c00a44a39"
+      "sha256": "8ab63892d8397836a33bfcd7f0098db9ea15cd865aa657a0f9f20573efbb0a4c",
+      "size": 21082,
+      "normalized_sha256": "8ab63892d8397836a33bfcd7f0098db9ea15cd865aa657a0f9f20573efbb0a4c"
     },
     "src/lib/mail/backfill.ts": {
       "role": "index",
@@ -3107,9 +3113,9 @@
     },
     "src/lib/mail/connection.ts": {
       "role": "index",
-      "sha256": "8c63a0d7275db5a3ad0329697e6bd4240cd2551da12dfb052d42c2acbe2dd6c6",
-      "size": 9300,
-      "normalized_sha256": "8c63a0d7275db5a3ad0329697e6bd4240cd2551da12dfb052d42c2acbe2dd6c6"
+      "sha256": "bd61c2581559a6297185711e09fcab8a3141013a4db55ad0b57fa3fdca4a33e2",
+      "size": 9369,
+      "normalized_sha256": "bd61c2581559a6297185711e09fcab8a3141013a4db55ad0b57fa3fdca4a33e2"
     },
     "src/lib/mail/distribution.ts": {
       "role": "index",
@@ -3131,9 +3137,9 @@
     },
     "src/lib/mail/library.ts": {
       "role": "index",
-      "sha256": "cba8e80a28c94ed9905f34dce0d77284ddc9177f2e71251d20724da250c5ee8c",
-      "size": 2633,
-      "normalized_sha256": "cba8e80a28c94ed9905f34dce0d77284ddc9177f2e71251d20724da250c5ee8c"
+      "sha256": "e0352aa2722889059e98a00150585637159b7e434672d15128579856074b5d30",
+      "size": 3010,
+      "normalized_sha256": "e0352aa2722889059e98a00150585637159b7e434672d15128579856074b5d30"
     },
     "src/lib/mail/receipts.ts": {
       "role": "index",
@@ -3161,9 +3167,9 @@
     },
     "src/lib/mail/signature.ts": {
       "role": "index",
-      "sha256": "4dd4aa9a5569ceb8bb497abb08eacdaff6ab300d638dff5540c3970303217faf",
-      "size": 1554,
-      "normalized_sha256": "4dd4aa9a5569ceb8bb497abb08eacdaff6ab300d638dff5540c3970303217faf"
+      "sha256": "9aed57d12ab1fb962c543858d716b8e01c4df4f5fb81be8e7313ab49a6aa9237",
+      "size": 2621,
+      "normalized_sha256": "9aed57d12ab1fb962c543858d716b8e01c4df4f5fb81be8e7313ab49a6aa9237"
     },
     "src/lib/mail/summary.ts": {
       "role": "index",
@@ -3179,9 +3185,9 @@
     },
     "src/lib/mail/types.ts": {
       "role": "index",
-      "sha256": "e76c39898494bd280f2fa9ebfcd1c542e455e602449fac43c951835bf1c655d3",
-      "size": 9139,
-      "normalized_sha256": "e76c39898494bd280f2fa9ebfcd1c542e455e602449fac43c951835bf1c655d3"
+      "sha256": "fac46990481bb9f71bd92c6aea2d8328281cb4195d6ac4a6fda04b88be6544f1",
+      "size": 9315,
+      "normalized_sha256": "fac46990481bb9f71bd92c6aea2d8328281cb4195d6ac4a6fda04b88be6544f1"
     },
     "src/lib/mail/unreplied.ts": {
       "role": "index",
