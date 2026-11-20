@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useTransition, type ChangeEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { Fragment, useEffect, useRef, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
 
-import { ChevronDown, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
@@ -12,15 +12,10 @@ import { Select } from "@/components/ui/select";
 import {
   actions,
   badge,
-  btnBlue,
   btnGhost,
   card,
-  cardDesc,
-  cardHead,
   emptyState,
   fieldLabel,
-  fileInput,
-  formGrid,
   gradeBadge,
   headerRow,
   input,
@@ -28,24 +23,30 @@ import {
   pageSubtitle,
   pageTitle,
   pageWrap,
-  segmented,
-  segmentedActive,
-  segmentedIdle,
 } from "@/components/knowledge/tokens";
-import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
+import {
+  DEFAULT_RELEASE_REASON_CODE,
+  DEFAULT_RELEASE_REASONS,
+  type CrmDictionaryFieldOptions,
+} from "@/lib/crm/dictionary";
 
 import {
   assignAccount,
   claimAccount,
-  commitAccountImport,
   confirmKeyAccount,
-  createAccount,
   decideClaimRequest,
-  previewAccountImport,
   releaseAccount,
   requestClaimAccount,
-  type ImportPreview,
 } from "./actions";
+import { AccountQueryControls } from "./AccountQueryControls";
+import { ColumnSettingsModal } from "./ColumnSettingsModal";
+import {
+  ACCOUNT_COLUMN_DEFINITIONS,
+  accountColumn,
+  useAccountColumnSettings,
+  type AccountColumnKey,
+} from "./accountColumns";
+import type { AccountFilters } from "./query";
 
 export interface AccountRow {
   id: string;
@@ -57,11 +58,14 @@ export interface AccountRow {
   source: string;
   grade: string;
   email: string;
+  interestedProducts: string;
   contactStatus: string;
   poolStatus: string;
   icpScore: number | null;
   ownerId: string | null;
   ownerName: string;
+  lastOwnerId: string | null;
+  lastOwnerName: string;
   releasedReason: string;
   protectionUntil: string | null;
   updatedAt: string;
@@ -85,37 +89,11 @@ export interface ClaimRequestView {
 
 type PoolView = "mine" | "pool" | "key";
 
-const VIEWS: { key: PoolView; label: string; href: string }[] = [
-  { key: "mine", label: "我的客户", href: "/crm/accounts" },
-  { key: "pool", label: "公共池", href: "/crm/accounts?view=pool" },
-  { key: "key", label: "重点池", href: "/crm/accounts?view=key" },
+/** 公共客户领用页内的两个 Tab；客户查询页不再使用分段视图 */
+const POOL_TABS: { key: PoolView; label: string; href: string }[] = [
+  { key: "pool", label: "公共池", href: "/crm/pool" },
+  { key: "key", label: "重点池", href: "/crm/pool?tab=key" },
 ];
-
-type ColumnKey = "name" | "code" | "grade" | "email" | "source" | "status" | "owner" | "createdAt";
-
-const COLUMNS: { key: ColumnKey; label: string; width: number; minWidth: number; required?: boolean }[] = [
-  { key: "name", label: "客户名称", width: 200, minWidth: 120, required: true },
-  { key: "code", label: "客户编号", width: 110, minWidth: 92, required: true },
-  { key: "grade", label: "等级", width: 76, minWidth: 56 },
-  { key: "email", label: "邮箱", width: 190, minWidth: 120, required: true },
-  { key: "source", label: "来源", width: 100, minWidth: 70 },
-  { key: "status", label: "跟进状态", width: 110, minWidth: 84, required: true },
-  { key: "owner", label: "跟进人", width: 90, minWidth: 64 },
-  { key: "createdAt", label: "建档时间", width: 150, minWidth: 150 },
-];
-
-const DEFAULT_VISIBLE: Record<ColumnKey, boolean> = {
-  name: true,
-  code: true,
-  grade: true,
-  email: true,
-  source: true,
-  status: true,
-  owner: true,
-  createdAt: true,
-};
-
-const COLUMN_STORAGE_KEY = "crm.accounts.columns.v1";
 
 const CONTACT_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "error" | "blue" | "muted" }> = {
   untouched: { label: "未触达", tone: "muted" },
@@ -127,7 +105,7 @@ const CONTACT_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "err
 };
 
 const rowBtn =
-  "whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-40";
+  "whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] font-medium transition-all duration-150 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100";
 const rowPrimary = `${rowBtn} bg-apple-blue text-white hover:bg-apple-blue-hover`;
 const rowGhost = `${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-[#eef0f4]`;
 /** 待办类动作（如领用审批）用琥珀色提醒，避免被常规按钮淹没 */
@@ -153,11 +131,11 @@ const VIEW_COPY: Record<PoolView, { title: string; subtitle: string }> = {
     subtitle: "已有负责人的私海客户。置公需要填写原因，主管可直接分配。",
   },
   pool: {
-    title: "公共池",
+    title: "公共客户领用",
     subtitle: "无归属客户。自助领用受私海上限约束，达上限后只能等主管分配。",
   },
   key: {
-    title: "重点池",
+    title: "公共客户领用",
     subtitle: "AI 初筛达标的高价值客户。候选需主管确认，确认后才可定向分配。",
   },
 };
@@ -183,9 +161,56 @@ type DialogState =
   | { kind: "key"; account: AccountRow; confirm: boolean }
   | null;
 
+/**
+ * 列配置尚未从 localStorage 读完时的骨架屏。
+ * 先不渲染真实表头/单元格，避免 SSR 默认全量列与本地配置列之间发生闪跳。
+ */
+function TableSkeleton({ rows }: { rows: number }) {
+  const count = Math.min(Math.max(rows, 6), 50);
+  return (
+    <div role="status" aria-label="正在读取列配置" className="animate-pulse">
+      <div
+        aria-hidden="true"
+        className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1"
+      >
+        {Array.from({ length: 6 }).map((_, index) => (
+          <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
+        ))}
+      </div>
+      <ul aria-hidden="true" className="divide-y divide-black/[0.04]">
+        {Array.from({ length: count }).map((_, rowIndex) => (
+          <li key={rowIndex} className="grid grid-cols-6 items-center gap-4 py-3">
+            {Array.from({ length: 6 }).map((_, colIndex) => (
+              <span
+                key={colIndex}
+                className={`h-3 rounded-full bg-black/[0.05] ${
+                  colIndex === 0 ? "w-3/4" : colIndex === 5 ? "w-1/2" : "w-2/3"
+                }`}
+              />
+            ))}
+          </li>
+        ))}
+      </ul>
+      <span className="sr-only">正在读取列配置</span>
+    </div>
+  );
+}
+
+export interface LastOwnerOption {
+  id: string;
+  name: string;
+}
+
 export function AccountsClient({
   accounts,
   view,
+  filters,
+  total,
+  page,
+  pageSize,
+  productOptions,
+  lastOwners,
+  owners,
   canWrite,
   canClaim,
   canAssign,
@@ -200,6 +225,13 @@ export function AccountsClient({
 }: {
   accounts: AccountRow[];
   view: PoolView;
+  filters: AccountFilters;
+  total: number;
+  page: number;
+  pageSize: number;
+  productOptions: string[];
+  lastOwners: LastOwnerOption[];
+  owners: { id: string; name: string }[];
   canWrite: boolean;
   canClaim: boolean;
   canAssign: boolean;
@@ -212,13 +244,11 @@ export function AccountsClient({
   claimRequests: ClaimRequestView[];
   dictOptions: CrmDictionaryFieldOptions;
 }) {
-  const [open, setOpen] = useState(false);
   const router = useRouter();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [reason, setReason] = useState("");
   const [assignTo, setAssignTo] = useState("");
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
-  const [createError, setCreateError] = useState("");
   const [assignSearch, setAssignSearch] = useState("");
   const [claimAccountId, setClaimAccountId] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{
@@ -228,7 +258,6 @@ export function AccountsClient({
     items: RowAction[];
   } | null>(null);
   const [pending, startTransition] = useTransition();
-  const [importOpen, setImportOpen] = useState(false);
 
   /** 列表展示时把字典编码翻回中文，未收录的历史值原样显示 */
   function dictLabel(key: keyof CrmDictionaryFieldOptions, value: string): string {
@@ -238,69 +267,85 @@ export function AccountsClient({
     const hit = dictOptions[key].find((item) => item.code === value);
     return hit ? hit.label : value;
   }
-  const [csvText, setCsvText] = useState("");
-  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
-  const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_VISIBLE);
-  const [columnWidths, setColumnWidths] = useState<Record<ColumnKey, number>>(
-    () =>
-      Object.fromEntries(COLUMNS.map((column) => [column.key, column.width])) as Record<ColumnKey, number>,
-  );
-  const [columnsOpen, setColumnsOpen] = useState(false);
-  const [columnsReady, setColumnsReady] = useState(false);
-  const resizeRef = useRef<{ key: ColumnKey; startX: number; startWidth: number } | null>(null);
 
+  // 置公原因走字典；选项被清空时回落到内置默认项，保证仍然可以置公
+  const releaseReasons =
+    dictOptions.releaseReason.length > 0 ? dictOptions.releaseReason : DEFAULT_RELEASE_REASONS;
+
+  /** 产品筛选：字典里维护的选项 + 客户档案里已存在的值，按中文排序 */
+  const productFilterOptions = Array.from(
+    new Set([...dictOptions.product.map((item) => item.label), ...productOptions]),
+  ).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const defaultReleaseReason = releaseReasons.some((item) => item.code === DEFAULT_RELEASE_REASON_CODE)
+    ? DEFAULT_RELEASE_REASON_CODE
+    : (releaseReasons[0]?.code ?? "");
+
+  function releaseReasonLabel(value: string): string {
+    if (!value) {
+      return "";
+    }
+    const hit = releaseReasons.find((item) => item.code === value);
+    return hit ? hit.label : value;
+  }
+
+  const [draft, setDraft] = useState<AccountFilters>(filters);
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(COLUMN_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          visible?: Partial<Record<ColumnKey, boolean>>;
-          widths?: Partial<Record<ColumnKey, number>>;
-        };
-        setVisibleColumns((prev) => {
-          const next = { ...prev };
-          for (const column of COLUMNS) {
-            if (column.required) {
-              next[column.key] = true;
-              continue;
-            }
-            const value = parsed.visible?.[column.key];
-            if (typeof value === "boolean") {
-              next[column.key] = value;
-            }
-          }
-          return next;
-        });
-        setColumnWidths((prev) => {
-          const next = { ...prev };
-          for (const column of COLUMNS) {
-            const value = parsed.widths?.[column.key];
-            if (typeof value === "number" && Number.isFinite(value)) {
-              next[column.key] = Math.max(column.minWidth, Math.min(480, value));
-            }
-          }
-          return next;
-        });
+    setDraft(filters);
+  }, [filters]);
+
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const appliedFilters = filters;
+  const hasFilter = [...Object.values(appliedFilters)].some((value) => value !== "");
+
+  /** 把筛选条件与页码拼成列表地址，分页时不会丢掉筛选条件 */
+  function buildHref(source: AccountFilters, nextPage: number): string {
+    const params = new URLSearchParams();
+    if (view === "key") {
+      params.set("tab", "key");
+    }
+    for (const [key, value] of Object.entries(source)) {
+      const next = key === "q" ? value.trim() : value;
+      if (next) {
+        params.set(key, next);
       }
-    } catch {
-      // 本机列配置损坏时回落默认
     }
-    setColumnsReady(true);
-  }, []);
+    if (nextPage > 1) {
+      params.set("page", String(nextPage));
+    }
+    const query = params.toString();
+    if (view === "mine") {
+      return query ? `/crm/accounts?${query}` : "/crm/accounts";
+    }
+    return query ? `/crm/pool?${query}` : "/crm/pool";
+  }
 
-  useEffect(() => {
-    if (!columnsReady) {
-      return;
-    }
-    try {
-      window.localStorage.setItem(
-        COLUMN_STORAGE_KEY,
-        JSON.stringify({ visible: visibleColumns, widths: columnWidths }),
-      );
-    } catch {
-      // 隐私模式下写入失败不影响使用
-    }
-  }, [columnsReady, visibleColumns, columnWidths]);
+  function listHref(nextPage: number): string {
+    return buildHref(appliedFilters, nextPage);
+  }
+
+  function applyFilters() {
+    router.push(buildHref(draft, 1));
+  }
+
+  function selectOptions(label: string, options: { code: string; label: string }[]) {
+    return [
+      { value: "", label: `${label}：全部` },
+      ...options.map((item) => ({ value: item.code, label: item.label })),
+    ];
+  }
+  // 两套完全独立的列配置：各自存储键、各自 React State，互不覆盖
+  const accountColumnState = useAccountColumnSettings(false);
+  const poolColumnState = useAccountColumnSettings(true);
+  const {
+    settings: columnSettings,
+    setSettings: setColumnSettings,
+    clampWidth,
+    ready: columnsReady,
+  } = view === "mine" ? accountColumnState : poolColumnState;
+  const [poolColumnsOpen, setPoolColumnsOpen] = useState(false);
+  const resizeRef = useRef<{ key: AccountColumnKey; startX: number; startWidth: number } | null>(
+    null,
+  );
 
   // 行内操作菜单是 fixed 定位，滚动、缩放或点到别处即收起，避免菜单漂在错误位置
   useEffect(() => {
@@ -357,28 +402,19 @@ export function AccountsClient({
     setRowMenu({ accountId, top, left, items });
   }
 
-  function toggleColumn(key: ColumnKey) {
-    const column = COLUMNS.find((item) => item.key === key);
-    if (!column || column.required) {
-      return;
-    }
-    setVisibleColumns((prev) => ({ ...prev, [key]: !prev[key] }));
-  }
-
-  function startResize(key: ColumnKey, event: ReactMouseEvent<HTMLElement>) {
+  function startResize(key: AccountColumnKey, event: ReactMouseEvent<HTMLElement>) {
     event.preventDefault();
-    const column = COLUMNS.find((item) => item.key === key);
-    resizeRef.current = { key, startX: event.clientX, startWidth: columnWidths[key] };
+    const width = columnSettings.find((item) => item.key === key)?.width ?? accountColumn(key).width;
+    resizeRef.current = { key, startX: event.clientX, startWidth: width };
     function onMove(moveEvent: MouseEvent) {
       const state = resizeRef.current;
       if (!state) {
         return;
       }
-      const width = Math.max(
-        column?.minWidth ?? 60,
-        Math.min(480, state.startWidth + moveEvent.clientX - state.startX),
+      const next = clampWidth(state.key, state.startWidth + moveEvent.clientX - state.startX);
+      setColumnSettings((current) =>
+        current.map((item) => (item.key === state.key ? { ...item, width: next } : item)),
       );
-      setColumnWidths((prev) => ({ ...prev, [state.key]: width }));
     }
     function onUp() {
       resizeRef.current = null;
@@ -389,11 +425,14 @@ export function AccountsClient({
     window.addEventListener("mouseup", onUp);
   }
 
-  const shownColumns = COLUMNS.filter((column) => visibleColumns[column.key]);
-  const gridTemplate = `${shownColumns.map((column) => `${columnWidths[column.key]}px`).join(" ")} 1fr`;
-  const gridMinWidth = shownColumns.reduce((total, column) => total + columnWidths[column.key], 0) + 140;
+  // 客户查询页与公共池各用一份列配置；最后分管人仅公共池展示
+  const shownColumns = columnSettings
+    .filter((setting) => setting.visible)
+    .map((setting) => ({ ...accountColumn(setting.key), width: setting.width }));
+  const gridTemplate = `${shownColumns.map((column) => `${column.width}px`).join(" ")} 1fr`;
+  const gridMinWidth = shownColumns.reduce((total, column) => total + column.width, 0) + 140;
 
-  function renderCell(account: AccountRow, key: ColumnKey) {
+  function renderCell(account: AccountRow, key: AccountColumnKey) {
     const status = CONTACT_STATUS[account.contactStatus] ?? {
       label: account.contactStatus || "—",
       tone: "muted" as const,
@@ -403,15 +442,18 @@ export function AccountsClient({
         return (
           <div className="min-w-0">
             <Link
-              href={`/crm/accounts/${account.id}`}
-              className="block truncate text-[13.5px] font-semibold text-zinc-900 hover:text-apple-blue"
-              title={account.companyName || account.name}
+              href={`/crm/archives/${account.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              prefetch={false}
+              className="block truncate text-[13.5px] font-semibold text-zinc-900 transition-colors hover:text-apple-blue"
+              title={`${account.companyName || account.name}（在新标签页打开客户档案）`}
             >
               {account.name}
             </Link>
             {view === "pool" && account.releasedReason ? (
-              <p className="truncate text-[11px] text-zinc-400" title={account.releasedReason}>
-                置公原因：{account.releasedReason}
+              <p className="truncate text-[11px] text-zinc-400" title={releaseReasonLabel(account.releasedReason)}>
+                置公原因：{releaseReasonLabel(account.releasedReason)}
               </p>
             ) : null}
           </div>
@@ -436,12 +478,30 @@ export function AccountsClient({
             {dictLabel("source", account.source) || "—"}
           </span>
         );
+      case "country":
+        return (
+          <span className="truncate text-[12px] text-zinc-500" title={dictLabel("country", account.country)}>
+            {dictLabel("country", account.country) || "—"}
+          </span>
+        );
+      case "product":
+        return (
+          <span className="truncate text-[12px] text-zinc-500" title={account.interestedProducts}>
+            {account.interestedProducts || "—"}
+          </span>
+        );
       case "status":
         return <span className={badge(status.tone)}>{status.label}</span>;
       case "owner":
         return (
           <span className="truncate text-[12px] text-zinc-500" title={account.ownerName}>
             {account.ownerName}
+          </span>
+        );
+      case "lastOwner":
+        return (
+          <span className="truncate text-[12px] text-zinc-500" title={account.lastOwnerName || "—"}>
+            {account.lastOwnerName || "—"}
           </span>
         );
       case "createdAt":
@@ -455,72 +515,10 @@ export function AccountsClient({
     }
   }
 
-  const copy = VIEW_COPY[view];
-
-  function handleCreate(formData: FormData) {
-    startTransition(async () => {
-      const result = await createAccount({
-        name: String(formData.get("name") ?? ""),
-        companyName: String(formData.get("companyName") ?? ""),
-        region: String(formData.get("region") ?? ""),
-        country: String(formData.get("country") ?? ""),
-        source: String(formData.get("source") ?? ""),
-        grade: String(formData.get("grade") ?? ""),
-        customerType: String(formData.get("customerType") ?? ""),
-        email: String(formData.get("email") ?? ""),
-        website: String(formData.get("website") ?? ""),
-        phoneNote: String(formData.get("phoneNote") ?? ""),
-      });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setCreateError("");
-        setOpen(false);
-      } else {
-        setCreateError(result.message);
-        setNotice(null);
-      }
-    });
-  }
-
-  function handleFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) {
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setCsvText(String(reader.result ?? ""));
-      setImportPreview(null);
-    };
-    reader.readAsText(file, "utf-8");
-  }
-
-  function handlePreviewImport() {
-    startTransition(async () => {
-      const result = await previewAccountImport({ csv: csvText });
-      if (result.ok) {
-        setImportPreview(result.preview);
-        setNotice({
-          kind: result.preview.summary.error > 0 ? "error" : "info",
-          text: `校验完成：可导入 ${result.preview.summary.ok} 条，${result.preview.summary.error} 行需修正`,
-        });
-      } else {
-        setImportPreview(null);
-        setNotice({ kind: "error", text: result.message });
-      }
-    });
-  }
-
-  function handleCommitImport() {
-    startTransition(async () => {
-      const result = await commitAccountImport({ csv: csvText });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setImportPreview(result.preview);
-        setCsvText("");
-      }
-    });
-  }
+  const copy =
+    view === "mine" && myLevel === "L1"
+      ? { title: "全部客户", subtitle: "全租户的私海客户，可以置公、分配给下属或直接维护。" }
+      : VIEW_COPY[view];
 
   function handleClaim(account: AccountRow) {
     setRowMenu(null);
@@ -580,7 +578,7 @@ export function AccountsClient({
   function openDialog(next: DialogState) {
     setRowMenu(null);
     setDialog(next);
-    setReason("");
+    setReason(next?.kind === "release" ? defaultReleaseReason : "");
     setAssignTo("");
     setAssignSearch("");
     setNotice(null);
@@ -622,7 +620,33 @@ export function AccountsClient({
     <div className={pageWrap}>
       <div className={headerRow}>
         <div>
-          <h1 className={pageTitle}>{copy.title}</h1>
+          {view === "mine" ? (
+            <h1 className={pageTitle}>{copy.title}</h1>
+          ) : (
+            // 公共池/重点池直接用标题做切换，不再额外占一行分段控件
+            <div className="flex items-baseline gap-2.5">
+              {POOL_TABS.map((item, index) => (
+                <Fragment key={item.key}>
+                  {index > 0 ? (
+                    <span aria-hidden="true" className="text-2xl font-light text-zinc-300">
+                      /
+                    </span>
+                  ) : null}
+                  <Link
+                    href={item.href}
+                    aria-current={item.key === view ? "page" : undefined}
+                    className={
+                      item.key === view
+                        ? pageTitle
+                        : "text-2xl font-semibold tracking-tight text-zinc-500 transition-colors hover:text-zinc-900"
+                    }
+                  >
+                    {item.label}
+                  </Link>
+                </Fragment>
+              ))}
+            </div>
+          )}
           <p className={pageSubtitle}>{copy.subtitle}</p>
         </div>
         <div className={actions}>
@@ -632,88 +656,129 @@ export function AccountsClient({
             </span>
           ) : null}
           {/* 列表按可见范围返回，持有只算本人：两者不同时显式标出，避免把可见条数误读成持有量 */}
-          {view === "mine" && accounts.length !== held ? (
+          {view === "mine" && total !== held ? (
             <span className={badge("muted")} title="列表还包含下属（L1 为全租户）的私海客户">
-              可见 {accounts.length} 条
+              可见 {total} 条
             </span>
           ) : null}
-          {view === "mine" && canWrite ? (
-            <button
-              type="button"
-              className={btnBlue}
-              onClick={() => {
-                setCreateError("");
-                setOpen(true);
-              }}
-            >
-              新增客户
-            </button>
-          ) : null}
-          {view === "mine" && canWrite ? (
-            <button type="button" className={btnGhost} onClick={() => setImportOpen(true)}>
-              批量导入
-            </button>
-          ) : null}
-          <div className="relative">
-            <button
-              type="button"
-              className={btnGhost}
-              onClick={() => setColumnsOpen((value) => !value)}
-              aria-expanded={columnsOpen}
-              title="选择显示列"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              显示列
-            </button>
-            {columnsOpen ? (
-              <div className="absolute right-0 top-11 z-30 w-64 rounded-2xl border border-black/[0.06] bg-white p-3 shadow-xl">
-                <p className="mb-2 text-[12px] font-semibold text-zinc-900">显示列</p>
-                <ul className="space-y-1.5">
-                  {COLUMNS.map((column) => (
-                    <li key={column.key}>
-                      <label
-                        className={`flex items-center gap-2 text-[12px] ${
-                          column.required ? "text-zinc-400" : "text-zinc-700"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={visibleColumns[column.key]}
-                          disabled={column.required}
-                          onChange={() => toggleColumn(column.key)}
-                          className="h-3.5 w-3.5 rounded border-zinc-300"
-                        />
-                        <span>{column.label}</span>
-                        {column.required ? (
-                          <span className="ml-auto text-[10px] text-zinc-400">必显</span>
-                        ) : null}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">
-                  拖动表头分隔线可调整列宽，配置保存在本机浏览器。
-                </p>
-              </div>
-            ) : null}
-          </div>
         </div>
       </div>
 
-      <div className="mt-5">
-        <div className={segmented}>
-          {VIEWS.map((item) => (
-            <Link
-              key={item.key}
-              href={item.href}
-              className={item.key === view ? segmentedActive : segmentedIdle}
-              aria-current={item.key === view ? "page" : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
+      {view === "mine" ? (
+        <AccountQueryControls
+          filters={filters}
+          dictOptions={dictOptions}
+          productOptions={productFilterOptions}
+          owners={owners}
+          columns={columnSettings}
+          onColumnsChange={setColumnSettings}
+        />
+      ) : (
+      <form
+        className="mt-4 flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          applyFilters();
+        }}
+      >
+        <Select
+          className="crm-filter-select w-28"
+          value={draft.region}
+          onValueChange={(value) => setDraft((current) => ({ ...current, region: value }))}
+          options={selectOptions("区域", dictOptions.region)}
+        />
+        <Select
+          className="crm-filter-select w-32"
+          value={draft.customerType}
+          onValueChange={(value) => setDraft((current) => ({ ...current, customerType: value }))}
+          options={selectOptions("客户类型", dictOptions.customerType)}
+        />
+        <Select
+          className="crm-filter-select w-24"
+          value={draft.grade}
+          onValueChange={(value) => setDraft((current) => ({ ...current, grade: value }))}
+          options={selectOptions("等级", dictOptions.grade)}
+        />
+        <Select
+          className="crm-filter-select w-24"
+          value={draft.source}
+          onValueChange={(value) => setDraft((current) => ({ ...current, source: value }))}
+          options={selectOptions("来源", dictOptions.source)}
+        />
+        <Select
+          className="crm-filter-select w-28"
+          value={draft.product}
+          onValueChange={(value) => setDraft((current) => ({ ...current, product: value }))}
+          options={[
+            { value: "", label: "产品：全部" },
+            ...productFilterOptions.map((name) => ({ value: name, label: name })),
+          ]}
+        />
+        <Select
+          className="crm-filter-select w-36"
+          value={draft.lastOwner}
+          onValueChange={(value) => setDraft((current) => ({ ...current, lastOwner: value }))}
+          options={[
+            { value: "", label: "最后分管人：全部" },
+            ...lastOwners.map((owner) => ({ value: owner.id, label: owner.name })),
+          ]}
+        />
+        <Select
+          className="crm-filter-select w-32"
+          value={draft.releaseReason}
+          onValueChange={(value) => setDraft((current) => ({ ...current, releaseReason: value }))}
+          options={selectOptions("置公原因", releaseReasons)}
+        />
+        <div className="ml-auto flex items-center gap-2">
+          <div className="relative">
+            <input
+              className="w-48 rounded-xl border-0 bg-[rgba(120,120,128,0.1)] py-1.5 pl-2.5 pr-7 text-[12px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+              value={draft.q}
+              maxLength={60}
+              placeholder="名称 / 编号 / 邮箱 / 国家"
+              onChange={(event) => setDraft((current) => ({ ...current, q: event.target.value }))}
+            />
+            {draft.q ? (
+              <button
+                type="button"
+                aria-label="清空搜索内容"
+                title="清空"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-400 transition-colors hover:text-zinc-700"
+                onClick={() => setDraft((current) => ({ ...current, q: "" }))}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-[#eef0f4]"
+            onClick={() => setPoolColumnsOpen(true)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            列显示设置
+          </button>
+          <button
+            type="submit"
+            className="inline-flex items-center rounded-lg bg-apple-blue px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={pending}
+          >
+            搜索
+          </button>
         </div>
-      </div>
+      </form>
+      )}
+
+      <ColumnSettingsModal
+        open={poolColumnsOpen}
+        columns={poolColumnState.settings}
+        definitions={ACCOUNT_COLUMN_DEFINITIONS}
+        onClose={() => setPoolColumnsOpen(false)}
+        onConfirm={(next) => {
+          poolColumnState.setSettings(next);
+          setPoolColumnsOpen(false);
+        }}
+      />
 
       {notice ? (
         <p
@@ -725,89 +790,11 @@ export function AccountsClient({
         </p>
       ) : null}
 
-      <Modal
-        open={importOpen && canWrite && view === "mine"}
-        title="批量导入客户"
-        description="CSV 预览后确认写入 · 单次最多 500 行"
-        pending={pending}
-        onClose={() => {
-          if (!pending) {
-            setImportOpen(false);
-          }
-        }}
-        footer={
-          <>
-            <button type="button" className={btnGhost} onClick={() => setImportOpen(false)} disabled={pending}>
-              关闭
-            </button>
-            <button
-              type="button"
-              className={btnGhost}
-              onClick={handlePreviewImport}
-              disabled={pending || !csvText.trim()}
-            >
-              {pending ? "校验中…" : "预览校验"}
-            </button>
-            {importPreview && importPreview.summary.ok > 0 && csvText.trim() ? (
-              <button type="button" className={btnBlue} onClick={handleCommitImport} disabled={pending}>
-                {pending ? "导入中…" : `确认导入 ${importPreview.summary.ok} 条`}
-              </button>
-            ) : null}
-          </>
-        }
-      >
-        <p className={`${cardDesc} mb-3`}>
-          支持选择 CSV 文件或直接粘贴。必填列：客户名称、邮箱、客户等级、客户类型；可选列：公司名称、国家、区域、客户来源、网址、备注。先预览校验，确认后再写入。
-        </p>
-        <div className="space-y-3">
-          <label className="block">
-            <span className={fieldLabel}>选择 CSV 文件</span>
-            <input type="file" accept=".csv,text/csv" className={fileInput} onChange={handleFile} />
-          </label>
-          <label className="block">
-            <span className={fieldLabel}>或直接粘贴 CSV</span>
-            <textarea
-              className={`${input} min-h-[120px] font-mono text-[12px]`}
-              value={csvText}
-              onChange={(event) => {
-                setCsvText(event.target.value);
-                setImportPreview(null);
-              }}
-              placeholder={"客户名称,公司名称,国家,邮箱\nAcme Trading,Acme LLC,美国,buyer@acme.com"}
-            />
-          </label>
-        </div>
-
-        {importPreview ? (
-          <div className="mt-4">
-            <div className={cardHead}>
-              <h3 className="text-[13px] font-semibold text-zinc-900">逐行回执</h3>
-              <span className={meta}>
-                共 {importPreview.summary.total} 行 · 可导入 {importPreview.summary.ok} · 异常{" "}
-                {importPreview.summary.error}
-              </span>
-            </div>
-            <ul className="mt-2 max-h-72 divide-y divide-black/[0.04] overflow-auto">
-              {importPreview.rows.map((row) => (
-                <li key={`${row.line}-${row.name}`} className="flex items-start gap-3 py-2 text-[12px]">
-                  <span className="w-10 shrink-0 text-zinc-400">#{row.line}</span>
-                  <span className="min-w-0 flex-1 truncate text-zinc-700">
-                    {row.name || "（空名称）"}
-                  </span>
-                  {row.status === "ok" ? (
-                    <span className="shrink-0 text-emerald-600">可导入</span>
-                  ) : (
-                    <span className="shrink-0 text-rose-600">{row.errors.join("；")}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </Modal>
-
       <section className={`${card} mt-4`}>
-        <div className="relative">
+        {!columnsReady ? (
+          <TableSkeleton rows={accounts.length} />
+        ) : (
+        <div className="relative animate-[fade-in_0.2s_ease]">
           <div className="overflow-x-auto">
             <div style={{ minWidth: gridMinWidth }}>
               <div
@@ -831,18 +818,20 @@ export function AccountsClient({
                   </div>
                 ))}
                 <div className="sticky right-0 z-10 flex items-center justify-end gap-2 bg-white pl-2 shadow-[inset_1px_0_0_rgba(0,0,0,0.04)]">
-                  <span className="text-[11px] font-normal text-zinc-400">{accounts.length} 条</span>
+                  <span className="text-[11px] font-normal text-zinc-400">{total} 条</span>
                   <span>操作</span>
                 </div>
               </div>
 
               {accounts.length === 0 ? (
                 <p className={`${emptyState} mt-3`}>
-                  {view === "pool"
-                    ? "公共池暂时没有客户。"
-                    : view === "key"
-                      ? "暂无重点池客户或候选。"
-                      : "还没有客户。可以新增建档，或去公共池领用。"}
+                  {hasFilter
+                    ? "没有符合当前筛选条件的客户，换个条件或点「重置」再试。"
+                    : view === "pool"
+                      ? "公共池暂时没有客户。"
+                      : view === "key"
+                        ? "暂无重点池客户或候选。"
+                        : "还没有客户。可以新增建档，或去公共池领用。"}
                 </p>
               ) : (
                 <ul className="divide-y divide-black/[0.04]">
@@ -955,158 +944,32 @@ export function AccountsClient({
             </div>
           </div>
         </div>
-      </section>
+        )}
 
-      <Modal
-        open={open && canWrite && view === "mine"}
-        title="新增客户"
-        description="编码自动生成 · 名称查重"
-        pending={pending}
-        onClose={() => {
-          if (!pending) {
-            setCreateError("");
-            setOpen(false);
-          }
-        }}
-        footer={
-          <>
-            {createError ? (
-              <p className="mr-auto max-w-[70%] text-[12px] leading-relaxed text-rose-600">{createError}</p>
-            ) : null}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
+          <span className={meta}>
+            共 {total} 条 · 第 {page} / {pageCount} 页
+          </span>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               className={btnGhost}
-              onClick={() => {
-                setCreateError("");
-                setOpen(false);
-              }}
-              disabled={pending}
+              disabled={page <= 1 || pending}
+              onClick={() => router.push(listHref(page - 1))}
             >
-              取消
+              上一页
             </button>
-            <button type="submit" form="create-account-form" className={btnBlue} disabled={pending}>
-              {pending ? "保存中…" : "保存"}
+            <button
+              type="button"
+              className={btnGhost}
+              disabled={page >= pageCount || pending}
+              onClick={() => router.push(listHref(page + 1))}
+            >
+              下一页
             </button>
-          </>
-        }
-      >
-        <p className={`${cardDesc} mb-3`}>
-          名称、邮箱、等级、类型为必填；编码由系统按「C + 年月 + 序号」自动生成，名称会做一次查重。
-        </p>
-        <form
-          id="create-account-form"
-          className={formGrid}
-          onSubmit={(event) => {
-            event.preventDefault();
-            handleCreate(new FormData(event.currentTarget));
-          }}
-        >
-          <label>
-            <span className={fieldLabel}>客户名称 *</span>
-            <input name="name" required maxLength={120} className={input} />
-          </label>
-          <label>
-            <span className={fieldLabel}>电子邮箱 *</span>
-            <input name="email" type="email" required maxLength={120} className={input} />
-          </label>
-          <label>
-            <span className={fieldLabel}>客户等级 *</span>
-            <Select
-              name="grade"
-              required
-              defaultValue=""
-              className="w-full"
-              options={[
-                { value: "", label: "请选择" },
-                { value: "A", label: "A 级" },
-                { value: "B", label: "B 级" },
-                { value: "C", label: "C 级" },
-                { value: "D", label: "D 级" },
-              ]}
-            />
-          </label>
-          <label>
-            <span className={fieldLabel}>客户类型 *</span>
-            {dictOptions.customerType.length > 0 ? (
-              <Select
-                name="customerType"
-                required
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "请选择" },
-                  ...dictOptions.customerType.map((item) => ({
-                    value: item.code,
-                    label: item.label,
-                  })),
-                ]}
-              />
-            ) : (
-              <input name="customerType" required maxLength={40} className={input} />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>公司名称</span>
-            <input name="companyName" maxLength={120} className={input} />
-          </label>
-          <label>
-            <span className={fieldLabel}>客户来源</span>
-            {dictOptions.source.length > 0 ? (
-              <Select
-                name="source"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.source.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="source" maxLength={40} className={input} placeholder="如：展会" />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>区域</span>
-            {dictOptions.region.length > 0 ? (
-              <Select
-                name="region"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.region.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="region" maxLength={40} className={input} placeholder="如：北美" />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>国家 / 地区</span>
-            {dictOptions.country.length > 0 ? (
-              <Select
-                name="country"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.country.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="country" maxLength={40} className={input} />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>公司网址</span>
-            <input name="website" maxLength={200} className={input} />
-          </label>
-          <label>
-            <span className={fieldLabel}>备注</span>
-            <input name="phoneNote" maxLength={200} className={input} placeholder="可先记录联系方式等" />
-          </label>
-        </form>
-      </Modal>
+          </div>
+        </div>
+      </section>
 
       <ConfirmDialog
         open={dialog !== null}
@@ -1154,13 +1017,15 @@ export function AccountsClient({
         {dialog?.kind === "release" ? (
           <label className="mb-4 block">
             <span className={fieldLabel}>置公原因 *</span>
-            <input
-              className={input}
+            <Select
+              className="w-full"
               value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={200}
-              placeholder="如：长期无跟进"
+              onValueChange={setReason}
+              options={releaseReasons.map((item) => ({ value: item.code, label: item.label }))}
             />
+            <span className={meta}>
+              置公后客户会进入公共池，原因展示在客户名称下方；选项可在 CRM 设置的「自定义选项」里维护。
+            </span>
           </label>
         ) : dialog?.kind === "assign" ? (
           <div className="mb-4 space-y-3">
@@ -1281,14 +1146,11 @@ export function AccountsClient({
         <div
           data-row-menu
           role="menu"
-          className="fixed z-50 w-[168px] overflow-hidden rounded-2xl border border-black/[0.06] bg-white p-1 shadow-[0_10px_30px_rgba(0,0,0,0.12)]"
+          className="fixed z-50 w-[168px] animate-[menu-in_0.14s_ease] overflow-hidden rounded-2xl border border-black/[0.06] bg-white p-1 shadow-[0_10px_30px_rgba(0,0,0,0.12)]"
           style={{ top: rowMenu.top, left: rowMenu.left }}
         >
-          {rowMenu.items.map((item, index) => (
+          {rowMenu.items.map((item) => (
             <Fragment key={item.key}>
-              {item.tone === "danger" && rowMenu.items[index - 1]?.tone !== "danger" ? (
-                <div className="my-1 h-px bg-black/[0.05]" />
-              ) : null}
               <button
                 type="button"
                 role="menuitem"

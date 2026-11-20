@@ -36,7 +36,7 @@ export function RetroPanel() {
 
   return (
     <details className="mt-3 rounded-2xl border border-dashed border-black/[0.08] px-3.5 py-3">
-      <summary className="cursor-pointer text-[13px] font-medium text-zinc-800">写一条复盘</summary>
+      <summary className="cursor-pointer text-[13px] font-medium text-zinc-800 transition-colors hover:text-zinc-950">写一条复盘</summary>
 
       <Field label="标题" className="mt-3 block">
         <input

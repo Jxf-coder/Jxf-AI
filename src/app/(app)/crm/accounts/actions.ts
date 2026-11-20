@@ -5,12 +5,17 @@ import { headers } from "next/headers";
 import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
+import { scoreIcp } from "@/lib/crm/icp";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 
 export type AccountActionResult = { ok: true; message: string } | { ok: false; message: string };
+/** 新建联系人会回传 id，供邮件认领等场景直接选中新联系人 */
+export type ContactActionResult =
+  | { ok: true; message: string; contactId: string }
+  | { ok: false; message: string };
 
 /** 名称归一：去空白、标点与大小写，用于查重 */
 function normalizeName(value: string): string {
@@ -104,6 +109,7 @@ export async function createAccount(input: {
   email: string;
   website: string;
   phoneNote: string;
+  product: string;
 }): Promise<AccountActionResult> {
   try {
     const session = await requireSession();
@@ -175,13 +181,13 @@ export async function createAccount(input: {
         `insert into crm_accounts (
            tenant_id, department_id, code, name, name_norm,
            company_name, region, country, email, website,
-           source, grade, customer_type, analysis,
-           owner_user_id, created_by
+           source, grade, customer_type, interested_products, analysis,
+           owner_user_id, created_by, icp_score
          ) values (
            $1, $2, $3, $4, $5,
            $6, $7, $8, $9, $10,
-           $11, $12, $13, $14,
-           $15, $15
+           $11, $12, $13, $14, $15,
+           $16, $16, $17
          )
          returning id`,
         [
@@ -198,22 +204,41 @@ export async function createAccount(input: {
           input.source.trim() || null,
           grade,
           customerType,
+          input.product.trim() || null,
           input.phoneNote.trim(),
           context.userId,
+          scoreIcp({
+            grade,
+            customerType,
+            source: input.source,
+          }),
         ],
       );
+
+      const accountId = inserted.rows[0]?.id ?? null;
+
+      // 建档必填客户邮箱：同步生成默认主联系人，避免档案里“有邮箱但没有联系人”
+      if (accountId) {
+        await client.query(
+          `insert into crm_contacts (
+             tenant_id, department_id, account_id, name, email, is_primary, created_by
+           ) values ($1, $2, $3, $4, $5, true, $6)`,
+          [context.tenantId, departmentId, accountId, name, email, context.userId],
+        );
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId,
         action: "crm.account.created",
         targetType: "crm_account",
-        targetId: inserted.rows[0]?.id ?? null,
+        targetId: accountId,
         payload: { name, code },
       });
     });
 
     revalidatePath("/crm/accounts");
+    revalidatePath("/crm/archives");
     return { ok: true, message: `已建档：${name}` };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -346,7 +371,7 @@ export async function updateAccount(input: {
     });
 
     revalidatePath("/crm/accounts");
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: saved > 0 ? `已保存 ${saved} 项修改` : "没有变化" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -364,7 +389,7 @@ export async function createContact(input: {
   wechat: string;
   whatsapp: string;
   isPrimary: boolean;
-}): Promise<AccountActionResult> {
+}): Promise<ContactActionResult> {
   try {
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -383,6 +408,7 @@ export async function createContact(input: {
     }
     const roleType = CONTACT_ROLE.includes(text(input.roleType)) ? text(input.roleType) : null;
 
+    let contactId = "";
     await withUserContext(context, async (client) => {
       await requireContextPermission(client, context, "crm:write", {
         kind: "department",
@@ -437,10 +463,109 @@ export async function createContact(input: {
         targetId: accountId,
         payload: { contactId: inserted.rows[0]?.id ?? null, name },
       });
+      contactId = inserted.rows[0]?.id ?? "";
     });
 
-    revalidatePath(`/crm/accounts/${accountId}`);
-    return { ok: true, message: `已添加联系人：${name}` };
+    revalidatePath(`/crm/archives/${accountId}`);
+    return { ok: true, message: `已添加联系人：${name}`, contactId };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+export async function updateContact(input: {
+  accountId: string;
+  contactId: string;
+  name: string;
+  jobTitle: string;
+  roleType: string;
+  mobile: string;
+  phone: string;
+  email: string;
+  wechat: string;
+  whatsapp: string;
+  isPrimary: boolean;
+}): Promise<ContactActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const accountId = text(input.accountId);
+    const contactId = text(input.contactId);
+    const name = text(input.name);
+    if (!accountId || !contactId) {
+      throw new Error("缺少联系人标识");
+    }
+    if (!name || name.length > 60) {
+      throw new Error("联系人姓名必填且不超过 60 字符");
+    }
+    if (!context.activeDepartmentId) {
+      throw new Error("当前账号没有有效任用");
+    }
+    const roleType = CONTACT_ROLE.includes(text(input.roleType)) ? text(input.roleType) : null;
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      const current = await client.query<{ is_primary: boolean; department_id: string }>(
+        `select c.is_primary, c.department_id
+           from crm_contacts c
+           join crm_accounts a on a.id = c.account_id and a.archived_at is null
+          where c.id = $1 and c.account_id = $2`,
+        [contactId, accountId],
+      );
+      if (!current.rows[0]) {
+        throw new Error("联系人不存在或你无权修改");
+      }
+      const currentRow = current.rows[0];
+      // 主联系人身份不会被编辑取消：勾选时降级其他联系人，未勾选时保持原状
+      const nextPrimary = Boolean(input.isPrimary) || Boolean(currentRow.is_primary);
+
+      if (nextPrimary) {
+        // 主联系人唯一：设新的主联系人前先降级其他联系人
+        await client.query(
+          "update crm_contacts set is_primary = false where account_id = $1 and id <> $2",
+          [accountId, contactId],
+        );
+      }
+
+      await client.query(
+        `update crm_contacts
+            set name = $3, job_title = $4, role_type = $5, mobile = $6, phone = $7,
+                email = $8, wechat = $9, whatsapp = $10, is_primary = $11, updated_at = now()
+          where id = $1 and account_id = $2`,
+        [
+          contactId,
+          accountId,
+          name,
+          text(input.jobTitle) || null,
+          roleType,
+          text(input.mobile) || null,
+          text(input.phone) || null,
+          text(input.email) || null,
+          text(input.wechat) || null,
+          text(input.whatsapp) || null,
+          nextPrimary,
+        ],
+      );
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: current.rows[0].department_id,
+        action: "crm.contact.updated",
+        targetType: "crm_account",
+        targetId: accountId,
+        payload: { contactId, name },
+      });
+    });
+
+    revalidatePath(`/crm/archives/${accountId}`);
+    return { ok: true, message: `已更新联系人：${name}`, contactId };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -477,6 +602,25 @@ export async function deleteContact(input: {
         throw new Error("客户不存在或你无权修改");
       }
 
+      const target = await client.query<{ is_primary: boolean; contact_count: number }>(
+        `select c.is_primary,
+                (select count(*)::int from crm_contacts x where x.account_id = c.account_id) as contact_count
+           from crm_contacts c
+          where c.id = $1 and c.account_id = $2`,
+        [contactId, accountId],
+      );
+      const targetRow = target.rows[0];
+      if (!targetRow) {
+        throw new Error("联系人不存在或你无权删除");
+      }
+      // 唯一联系人不可删：否则档案就没有可用于写邮件/默认收件的主邮箱
+      if (targetRow.contact_count <= 1) {
+        throw new Error("该客户只有一个联系人，无法删除；请改用编辑修正信息");
+      }
+      if (targetRow.is_primary) {
+        throw new Error("主联系人不能删除；请先编辑其他联系人并设为主联系人");
+      }
+
       const deleted = await client.query(
         "delete from crm_contacts where id = $1 and account_id = $2",
         [contactId, accountId],
@@ -495,7 +639,7 @@ export async function deleteContact(input: {
       });
     });
 
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "已删除联系人" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -566,8 +710,8 @@ export async function mergeAccount(input: {
     });
 
     revalidatePath("/crm/accounts");
-    revalidatePath(`/crm/accounts/${sourceId}`);
-    revalidatePath(`/crm/accounts/${targetId}`);
+    revalidatePath(`/crm/archives/${sourceId}`);
+    revalidatePath(`/crm/archives/${targetId}`);
     return {
       ok: true,
       message: `已并入 ${stats.target_code ?? "目标客户"}，迁移联系人 ${stats.contacts ?? 0} 位`,
@@ -748,7 +892,7 @@ export async function releaseAccount(input: {
       throw new Error("置公必须填写原因");
     }
 
-    await withUserContext(context, async (client) => {
+    const outcome = await withUserContext(context, async (client) => {
       await requireContextPermission(client, context, "crm:write", {
         kind: "department",
         id: context.activeDepartmentId ?? undefined,
@@ -756,20 +900,56 @@ export async function releaseAccount(input: {
       });
 
       const departmentId = await loadAccountDepartment(client, accountId);
+      const profile = await client.query<{
+        grade: string | null;
+        customer_type: string | null;
+        source: string | null;
+        annual_revenue: string | null;
+        employee_count: string | null;
+      }>(
+        `select grade, customer_type, source, annual_revenue, employee_count
+           from crm_accounts
+          where id = $1 and tenant_id = $2`,
+        [accountId, context.tenantId],
+      );
       await client.query("select app.crm_pool_release($1, $2)", [accountId, reason]);
+
+      // 置公后立刻按 ICP 规则评估：达到部门阈值就转重点池候选，否则留在普通公海
+      const row = profile.rows[0];
+      const icpScore = scoreIcp({
+        grade: row?.grade,
+        customerType: row?.customer_type,
+        source: row?.source,
+        annualRevenue: row?.annual_revenue,
+        employeeCount: row?.employee_count,
+      });
+      const admitted = await client.query<{ status: string }>(
+        "select app.crm_pool_admit_key($1, $2) as status",
+        [accountId, icpScore],
+      );
+      const nextStatus = admitted.rows[0]?.status ?? "public";
+
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId,
         action: "crm.pool.released",
         targetType: "crm_account",
         targetId: accountId,
-        payload: { reason },
+        payload: { reason, icpScore, poolStatus: nextStatus },
       });
+
+      return { nextStatus, icpScore };
     });
 
     revalidatePath("/crm/accounts");
-    revalidatePath(`/crm/accounts/${accountId}`);
-    return { ok: true, message: "已置入公共池" };
+    revalidatePath(`/crm/archives/${accountId}`);
+    const promoted = outcome?.nextStatus === "key_pending";
+    return {
+      ok: true,
+      message: promoted
+        ? `已置入公共池，ICP ${outcome?.icpScore ?? 0} 分，已进入重点池候选待主管确认`
+        : `已置入公共池（ICP ${outcome?.icpScore ?? 0} 分）`,
+    };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -820,7 +1000,7 @@ export async function assignAccount(input: {
     });
 
     revalidatePath("/crm/accounts");
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return {
       ok: true,
       message: capExceeded ? "已分配，但对方私海已超上限" : "已分配",
@@ -1020,7 +1200,7 @@ export async function createInteraction(input: {
       });
     });
 
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "已记录联系情况" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -1107,7 +1287,7 @@ export async function deleteInteraction(input: {
       });
     });
 
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "已删除联系记录" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -1503,6 +1683,7 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
     });
 
     revalidatePath("/crm/accounts");
+    revalidatePath("/crm/archives");
     return {
       ok: true,
       message: `已导入 ${preview.summary.ok} 条客户`,

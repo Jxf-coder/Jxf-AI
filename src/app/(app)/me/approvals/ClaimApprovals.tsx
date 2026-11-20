@@ -74,7 +74,7 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
             <div className="settings-row">
               <span className="settings-label">客户</span>
               <div className="settings-value">
-                <Link className="link-action" href={`/crm/accounts/${item.accountId}`}>
+                <Link className="link-action" href={`/crm/archives/${item.accountId}`}>
                   {item.accountLabel}
                 </Link>
                 <span className="perm-muted"> · {item.departmentName}</span>
@@ -93,7 +93,7 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
             <div className="settings-row">
               <span className="settings-label">操作</span>
               <div className="settings-value approval-actions">
-                <Link className="button button-ghost" href="/crm/accounts?view=pool">
+                <Link className="button button-ghost" href="/crm/pool">
                   去公共池处理
                 </Link>
                 <button

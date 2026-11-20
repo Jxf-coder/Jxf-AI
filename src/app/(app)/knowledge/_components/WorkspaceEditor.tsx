@@ -772,7 +772,7 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
 
       {!isDocument && props.card.versions.length > 0 ? (
         <details className="mt-4 rounded-xl border border-black/[0.06] bg-[#fafafa] px-3 py-2">
-          <summary className="cursor-pointer list-none text-[11px] text-zinc-500">
+          <summary className="cursor-pointer list-none text-[11px] text-zinc-500 transition-colors hover:text-zinc-800">
             版本历史 · 最近 {props.card.versions.length} 条
           </summary>
           <ul className="mt-2 grid gap-1.5">

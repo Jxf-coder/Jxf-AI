@@ -231,7 +231,7 @@ export function Shell({
                 href={
                   pendingApprovals > 0 || can("member:manage")
                     ? "/me/approvals"
-                    : "/crm/accounts?view=pool"
+                    : "/crm/pool"
                 }
                 className="topbar-bell"
                 aria-label={

@@ -12,6 +12,7 @@ import {
   card,
   cardDesc,
   cardHead,
+  cardHover,
   cardTitle,
   divider,
   emptyState,
@@ -362,7 +363,7 @@ export function ConnectorSection({
               const open = openId === server.id;
               const serverTools = toolsByServer[server.id] ?? [];
               return (
-                <li key={server.id} className="rounded-xl border border-hairline bg-white px-3 py-2.5">
+                <li key={server.id} className={`rounded-xl border border-hairline bg-white px-3 py-2.5 ${cardHover}`}>
                   <button
                     type="button"
                     className="flex w-full items-start gap-2 text-left"

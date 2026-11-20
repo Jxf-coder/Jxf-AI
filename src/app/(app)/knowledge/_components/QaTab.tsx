@@ -58,7 +58,7 @@ export async function QaTab({ context, aiEnabled }: QaTabProps) {
                 </div>
 
                 <details className="mt-2 rounded-xl bg-apple-canvas px-3 py-2">
-                  <summary className="cursor-pointer text-[11px] text-zinc-500">看答案与引用</summary>
+                  <summary className="cursor-pointer text-[11px] text-zinc-500 transition-colors hover:text-zinc-800">看答案与引用</summary>
                   <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-700">
                     {log.answer}
                   </p>

@@ -37,6 +37,8 @@ export interface ThreadMessageView {
   answer: string;
   status: string;
   error: string | null;
+  /** 受理时间：前端据此判断排队是否已经僵死 */
+  createdAt: string;
   usage: ThreadUsage;
   steps: ThreadStepView[];
 }
@@ -170,9 +172,10 @@ export async function loadThread(context: UserContext, threadId: string): Promis
       prompt_tokens: number | string;
       completion_tokens: number | string;
       cost_micros: number | string;
+      created_at: Date;
     }>(
       `select id, status, error, input, result, partial_text,
-              prompt_tokens, completion_tokens, cost_micros
+              prompt_tokens, completion_tokens, cost_micros, created_at
          from runs
         where thread_id = $1
         order by created_at asc
@@ -227,6 +230,7 @@ export async function loadThread(context: UserContext, threadId: string): Promis
           "",
         status: row.status,
         error: row.error,
+        createdAt: row.created_at.toISOString(),
         usage: {
           promptTokens: Number(row.prompt_tokens),
           completionTokens: Number(row.completion_tokens),

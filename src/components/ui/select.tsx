@@ -13,6 +13,8 @@ export interface SelectProps
   extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "children" | "onChange"> {
   options: readonly SelectOption[];
   onValueChange?: (value: string) => void;
+  /** 表单字段外观：与 input token 一致的浅灰填充、2xl 圆角与焦点态 */
+  field?: boolean;
 }
 
 /**
@@ -22,11 +24,11 @@ export interface SelectProps
  * - 右侧统一用 lucide ChevronDown 覆盖渲染，间距由 CSS 固定，不受浏览器差异影响
  * - 业务里的 <select> 必须走本组件，避免每个页面自定义圆角 / 背景 / 焦点环
  */
-export function Select({ options, onValueChange, className, ...rest }: SelectProps) {
+export function Select({ options, onValueChange, className, field = false, ...rest }: SelectProps) {
   return (
     <span className={["ui-select-wrap", className ?? ""].filter(Boolean).join(" ")}>
       <select
-        className="ui-select"
+        className={field ? "ui-select ui-select-field" : "ui-select"}
         onChange={onValueChange ? (event) => onValueChange(event.target.value) : undefined}
         {...rest}
       >

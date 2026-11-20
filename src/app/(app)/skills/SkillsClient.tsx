@@ -12,6 +12,7 @@ import {
   badge,
   btnBlue,
   btnGhost,
+  cardHover,
   emptyState,
   formGrid,
   input,
@@ -289,7 +290,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
             {filtered.map((skill) => (
               <div
                 key={skill.key}
-                className="flex flex-col rounded-2xl border border-hairline bg-white p-5 shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
+                className={`flex flex-col rounded-2xl border border-hairline bg-white p-5 shadow-card ${cardHover}`}
               >
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <span className="text-2xl leading-none">{skill.icon}</span>

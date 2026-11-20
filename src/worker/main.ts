@@ -29,7 +29,7 @@ import {
 import { processOneExperienceJob } from "@/worker/experience";
 import { isCancelRequested } from "@/lib/runtime/cancel";
 import { emitEvent, savePartialText } from "@/lib/runtime/emit";
-import { markInterruptedForOthers, sweepStaleHeartbeat } from "@/lib/runtime/recover";
+import { markInterruptedForOthers, sweepStaleHeartbeat, sweepStaleQueued } from "@/lib/runtime/recover";
 import { recordUsage } from "@/lib/runtime/usage";
 import { ensureRuntimeSettings } from "@/lib/settings/runtime-server";
 
@@ -628,6 +628,12 @@ async function main(): Promise<void> {
     log("warn", "runtime_runs_interrupted", { count: interrupted.length });
   }
 
+  // 上次停机期间堆积的排队任务：超时的不再等，避免前端一直订阅排队中的 run
+  const staleQueued = await sweepStaleQueued(pool);
+  if (staleQueued.length > 0) {
+    log("warn", "runtime_queued_timed_out", { count: staleQueued.length });
+  }
+
   let lastSweep = 0;
   let lastPurge = Date.now();
 
@@ -644,6 +650,10 @@ async function main(): Promise<void> {
       if (Date.now() - lastSweep > SWEEP_EVERY_MS) {
         lastSweep = Date.now();
         await sweepStaleHeartbeat(pool);
+        const queuedTimedOut = await sweepStaleQueued(pool);
+        if (queuedTimedOut.length > 0) {
+          log("warn", "runtime_queued_timed_out", { count: queuedTimedOut.length });
+        }
         const exhausted = await sweepExhausted(pool);
         if (exhausted.length > 0) {
           log("warn", "runtime_runs_exhausted", { count: exhausted.length });

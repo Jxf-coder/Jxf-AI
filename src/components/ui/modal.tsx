@@ -47,7 +47,7 @@ export function Modal({
       <button
         type="button"
         aria-label="关闭"
-        className="absolute inset-0 bg-zinc-900/25 backdrop-blur-[2px]"
+        className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
         onClick={() => {
           if (!pending) {
             onClose();
@@ -55,7 +55,7 @@ export function Modal({
         }}
       />
       <div
-        className={`relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ${
+        className={`relative flex max-h-[86vh] w-full animate-[menu-in_0.18s_ease] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ${
           wide ? "max-w-2xl" : "max-w-lg"
         }`}
       >

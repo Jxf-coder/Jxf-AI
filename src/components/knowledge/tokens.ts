@@ -39,6 +39,12 @@ export const subNavIdle =
   "-mb-px whitespace-nowrap border-b-2 border-transparent pb-2.5 text-[13px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
 
 export const card = "mb-4 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6";
+/**
+ * 可交互卡片的克制悬浮：只过渡描边与柔和阴影，不位移。
+ * 纯展示的静态卡片不要引用，避免误导点击预期。
+ */
+export const cardHover =
+  "transition-[border-color,box-shadow,transform] duration-200 hover:border-black/[0.08] hover:shadow-[0_4px_16px_-12px_rgba(0,0,0,0.18)]";
 export const cardHead = "mb-3 flex items-baseline justify-between gap-4";
 export const cardTitle = "text-base font-semibold tracking-tight text-zinc-900";
 export const cardDesc = "mb-4 text-[13px] leading-relaxed text-zinc-500";

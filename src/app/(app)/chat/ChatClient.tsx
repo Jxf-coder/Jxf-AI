@@ -66,6 +66,8 @@ interface Message {
   status?: string;
   error?: string;
   runId?: string;
+  /** 服务端受理时间（ISO）：用于识别僵死的排队任务 */
+  createdAt?: string;
   steps: StepInfo[];
   employeeSkills?: RunSkillSnapshot[];
   usage?: Usage | null;
@@ -120,6 +122,13 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | null {
   };
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
 }
+
+/** 排队超过该时长仍未被领取：判定执行服务未启动，主动解除输入锁定 */
+const QUEUED_STALL_MS = 60_000;
+/** 执行中长时间收不到任何事件：避免加载状态永久占住输入框（长工具调用留足余量） */
+const RUNNING_STALL_MS = 300_000;
+/** 打开历史会话时，排队更久的 run 不再自动续接 */
+const QUEUED_STALE_MS = 120_000;
 
 const STATUS_LABELS: Record<string, string> = {
   queued: "排队中",
@@ -186,6 +195,7 @@ function initialMessages(thread: ThreadDetail | null): Message[] {
       status: item.status,
       error: item.error ?? undefined,
       runId: item.runId,
+      createdAt: item.createdAt,
       usage: item.usage,
       steps: item.steps.map((step) => ({
         key: `${item.runId}-${step.ord}`,
@@ -263,6 +273,7 @@ export function ChatClient({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const sourceRef = useRef<EventSource | null>(null);
+  const watchdogRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const noticeTimer = useRef<number | null>(null);
   const autoStarted = useRef(false);
@@ -282,6 +293,10 @@ export function ChatClient({
     return () => {
       sourceRef.current?.close();
       sourceRef.current = null;
+      if (watchdogRef.current) {
+        window.clearInterval(watchdogRef.current);
+        watchdogRef.current = null;
+      }
       recognitionRef.current?.stop();
       recognitionRef.current = null;
       if (noticeTimer.current) {
@@ -303,6 +318,11 @@ export function ChatClient({
 
   const subscribe = useCallback((runId: string, messageId: string) => {
     sourceRef.current?.close();
+    if (watchdogRef.current) {
+      window.clearInterval(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+
     const source = new EventSource(`/api/runs/${runId}/events?after=0`);
     sourceRef.current = source;
 
@@ -316,7 +336,43 @@ export function ChatClient({
       );
     };
 
+    // 事件流是前端唯一的进度来源。服务端缺席（worker 未启动 / 进程崩溃）时，
+    // 不能让「排队中」永久锁住输入框：超时后主动断开并放行。
+    let lastActivity = Date.now();
+    let lastStatus = "queued";
+    const touch = () => {
+      lastActivity = Date.now();
+    };
+    const stopWatchdog = () => {
+      if (watchdogRef.current) {
+        window.clearInterval(watchdogRef.current);
+        watchdogRef.current = null;
+      }
+    };
+
+    watchdogRef.current = window.setInterval(() => {
+      const limit = lastStatus === "running" ? RUNNING_STALL_MS : QUEUED_STALL_MS;
+      if (Date.now() - lastActivity <= limit) {
+        return;
+      }
+      stopWatchdog();
+      source.close();
+      if (sourceRef.current === source) {
+        sourceRef.current = null;
+      }
+      setActiveRunId(null);
+      update(() => ({
+        status: "interrupted",
+        error:
+          lastStatus === "queued"
+            ? "执行服务未启动，任务一直排队；已解除输入锁定，请重新提问。"
+            : "执行服务长时间没有响应，已解除输入锁定，请重试。",
+      }));
+      showNotice("执行服务无响应，已解除输入锁定");
+    }, 5_000);
+
     source.addEventListener("snapshot", (event) => {
+      touch();
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
           run: {
@@ -329,6 +385,7 @@ export function ChatClient({
           };
         };
         const resultText = typeof data.run.result?.text === "string" ? data.run.result.text : "";
+        lastStatus = data.run.status;
         update({
           status: data.run.status,
           text: resultText || data.run.partialText || "",
@@ -342,6 +399,7 @@ export function ChatClient({
     });
 
     source.addEventListener("event", (event) => {
+      touch();
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
           type: string;
@@ -380,7 +438,8 @@ export function ChatClient({
         }
 
         if (data.type === "status") {
-          update({ status: typeof data.payload.status === "string" ? data.payload.status : "running" });
+          lastStatus = typeof data.payload.status === "string" ? data.payload.status : "running";
+          update({ status: lastStatus });
           return;
         }
         if (data.type === "done") {
@@ -403,6 +462,7 @@ export function ChatClient({
     });
 
     source.addEventListener("delta", (event) => {
+      touch();
       try {
         const data = JSON.parse((event as MessageEvent).data) as { text?: string };
         if (typeof data.text === "string") {
@@ -414,6 +474,7 @@ export function ChatClient({
     });
 
     source.addEventListener("usage", (event) => {
+      touch();
       try {
         update({ usage: JSON.parse((event as MessageEvent).data) as Usage });
       } catch {
@@ -422,11 +483,15 @@ export function ChatClient({
     });
 
     source.addEventListener("state", (event) => {
+      touch();
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
           status?: string;
           error?: string | null;
         };
+        if (data.status) {
+          lastStatus = data.status;
+        }
         update({
           status: data.status,
           error: data.error ?? undefined,
@@ -437,6 +502,7 @@ export function ChatClient({
     });
 
     source.addEventListener("end", (event) => {
+      stopWatchdog();
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
           status?: string;
@@ -463,10 +529,11 @@ export function ChatClient({
 
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) {
+        stopWatchdog();
         setActiveRunId(null);
       }
     };
-  }, []);
+  }, [showNotice]);
 
   // 打开历史会话时，如果最后一轮仍在执行，自动续接到事件流
   useEffect(() => {
@@ -476,6 +543,26 @@ export function ChatClient({
     autoStarted.current = true;
     const last = initialThread?.messages[initialThread.messages.length - 1];
     if (!last || (last.status !== "queued" && last.status !== "running")) {
+      return;
+    }
+    // 排队过久说明执行服务没有消费这条任务：不续接，直接把输入权交还用户
+    const queuedAt = last.createdAt ? Date.parse(last.createdAt) : Number.NaN;
+    if (
+      last.status === "queued" &&
+      Number.isFinite(queuedAt) &&
+      Date.now() - queuedAt > QUEUED_STALE_MS
+    ) {
+      setMessages((previous) =>
+        previous.map((message) =>
+          message.id === `${last.runId}-assistant`
+            ? {
+                ...message,
+                status: "interrupted",
+                error: "该执行长时间排队未开始（执行服务可能未启动）；可直接重新提问。",
+              }
+            : message,
+        ),
+      );
       return;
     }
     setActiveRunId(last.runId);

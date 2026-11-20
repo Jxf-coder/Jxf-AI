@@ -183,7 +183,7 @@ export function CardItem({ card, selected, onToggle, canWrite, canConfirm }: Car
 
         {card.evidence.length > 0 ? (
           <details className="mt-2 rounded-xl border border-hairline bg-apple-canvas/60 px-3 py-2">
-            <summary className="cursor-pointer text-[11px] font-medium text-zinc-500">
+            <summary className="cursor-pointer text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-800">
               证据 {verifiedCount}/{card.evidence.length} 对上原文
             </summary>
             <ul className={evidenceList}>

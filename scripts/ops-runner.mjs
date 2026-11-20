@@ -5,12 +5,20 @@
  * 本脚本用 owner 连接领取任务，执行白名单内的固定命令，再回写状态。
  *
  * 用法：
- *   npm run ops:runner            # 常驻轮询（3 秒一次）+ 连接器心跳 + 产线推进
+ *   npm run ops:runner            # 常驻轮询（3 秒一次）+ 连接器心跳 + 产线推进 + 邮件定时收信
  *   npm run ops:runner -- --once  # 执行一轮任务后退出，可交给 cron / systemd timer
  *   npm run ops:runner -- --health-once   # 只做一次连接器体检后退出
  *   npm run ops:runner -- --pipelines-once # 只推进一轮产线后退出
+ *   npm run ops:runner -- --mail-sync-once # 只做一轮邮件收信后退出
+ *   npm run ops:runner -- --mail-backfill-once # 只推进一轮历史补拉后退出
+ *   npm run ops:runner -- --mail-reminder-once # 只扫一轮未回复提醒后退出
+ *   npm run ops:runner -- --mail-auto-reply-once # 只跑一轮自动回复后退出
  *   npm run ops:runner -- --no-health     # 关闭周期性连接器体检
  *   npm run ops:runner -- --no-pipelines  # 关闭产线定时触发与链式推进
+ *   npm run ops:runner -- --no-mail-sync  # 关闭邮件定时收信
+ *   npm run ops:runner -- --no-mail-backfill # 关闭历史补拉任务
+ *   npm run ops:runner -- --no-mail-reminder # 关闭未回复提醒
+ *   npm run ops:runner -- --no-mail-auto-reply # 关闭自动回复
  *
  * 依赖：宿主机已 `npm install`（runner 通过 tsx 直接加载 src/lib 下的 TS 模块）。
  *
@@ -27,6 +35,13 @@ import { Client } from "pg";
 
 import { checkConnectorsAsOwner, sendHealthWebhook } from "../src/lib/mcp/health.ts";
 import { resolveUserContext } from "../src/lib/db/user-context.ts";
+import {
+  recoverStaleMailBackfillTasks,
+  runMailBackfillTick,
+} from "../src/lib/mail/backfill.ts";
+import { runMailAutoReplyTick } from "../src/lib/mail/auto-reply.ts";
+import { syncMailAccountsBackground } from "../src/lib/mail/background-sync.ts";
+import { remindUnrepliedMail } from "../src/lib/mail/reminders.ts";
 import { advancePipelineRuns, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
 import {
   dispatchPipelineEvents,
@@ -48,8 +63,23 @@ const HEALTH_INTERVAL_MS =
   Number.parseInt(process.env.MCP_HEALTH_INTERVAL_MS ?? "300000", 10) || 300_000;
 const PIPELINE_TICK_MS =
   Number.parseInt(process.env.PIPELINE_TICK_MS ?? "60000", 10) || 60_000;
+/** 邮件定时收信的调度间隔；单个邮箱的实际间隔由 MAIL_SYNC_INTERVAL_MINUTES 控制 */
+const MAIL_SYNC_TICK_MS =
+  Number.parseInt(process.env.MAIL_SYNC_TICK_MS ?? "60000", 10) || 60_000;
+/** 历史补拉任务推进间隔；任务本身按 UID 游标分页，不抢占实时收信 */
+const MAIL_BACKFILL_TICK_MS =
+  Number.parseInt(process.env.MAIL_BACKFILL_TICK_MS ?? "60000", 10) || 60_000;
+/** 未回复提醒扫描间隔；默认 30 分钟 */
+const MAIL_REMINDER_TICK_MS =
+  Number.parseInt(process.env.MAIL_REMINDER_TICK_MS ?? "1800000", 10) || 1_800_000;
+/** 自动回复扫描间隔；默认 1 分钟，具体发不发由每个邮箱的配置与时间段决定 */
+const MAIL_AUTO_REPLY_TICK_MS =
+  Number.parseInt(process.env.MAIL_AUTO_REPLY_TICK_MS ?? "60000", 10) || 60_000;
 const AUDIT_PARTITION_INTERVAL_MS =
   Number.parseInt(process.env.AUDIT_PARTITION_INTERVAL_MS ?? "86400000", 10) || 86_400_000;
+/** 重点池候选超时回落：默认 10 分钟扫一次，按部门 key_pending_ttl_days 判定 */
+const KEY_EXPIRE_INTERVAL_MS =
+  Number.parseInt(process.env.KEY_EXPIRE_INTERVAL_MS ?? "600000", 10) || 600_000;
 
 let stopping = false;
 
@@ -253,6 +283,82 @@ async function runPipelineTick(client) {
   }
 }
 
+/** 邮件定时收信：owner 连接挑账号，落库仍走 jxf_app + 邮箱所有者上下文 */
+async function runMailSync(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await syncMailAccountsBackground(client);
+    if (summary.considered > 0) {
+      log("邮件收信完成", {
+        considered: summary.considered,
+        synced: summary.synced,
+        skipped: summary.skipped,
+        failed: summary.failed,
+        inbox_inserted: summary.inboxInserted,
+        sent_inserted: summary.sentInserted,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("邮件收信失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** 历史补拉：按域名 + 时间区间推进一个任务，低优先级、独立于实时收信 */
+async function runMailBackfill(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await runMailBackfillTick(client);
+    if (summary.picked > 0) {
+      log("历史补拉推进", {
+        completed: summary.completed,
+        failed: summary.failed,
+        inserted: summary.inserted,
+        skipped: summary.skipped,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("历史补拉失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** 未回复提醒：24 小时未回复的客户邮件，按邮件去重后推送一次 */
+async function runMailReminder(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await remindUnrepliedMail(client);
+    if (summary.reminded > 0) {
+      log("未回复提醒发送", {
+        detected: summary.detected,
+        reminded: summary.reminded,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("未回复提醒失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** 自动回复：按邮箱配置在生效时间段内回复首次来信，内部已做去重与防循环 */
+async function runMailAutoReply(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await runMailAutoReplyTick(client);
+    if (summary.replied > 0 || summary.failed > 0) {
+      log("自动回复完成", {
+        considered: summary.considered,
+        replied: summary.replied,
+        skipped: summary.skipped,
+        failed: summary.failed,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("自动回复失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 async function ensureAuditPartitions(client) {
   try {
     const result = await client.query("select app.ensure_audit_partitions(4) as created");
@@ -263,6 +369,23 @@ async function ensureAuditPartitions(client) {
   } catch (error) {
     // 分区预建失败不阻断 runner 的其他职责；迁移未完成时函数尚不存在
     log("审计分区预建失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/**
+ * 重点池候选超时回落：按部门 key_pending_ttl_days 把未确认的 key_pending
+ * 降级回 public，流水与审计由数据库函数自己写。
+ */
+async function expireKeyPending(client) {
+  try {
+    const result = await client.query("select app.crm_pool_expire_key_pending() as expired");
+    const expired = Number(result.rows[0]?.expired ?? 0);
+    if (expired > 0) {
+      log("重点池候选超时回落", { expired });
+    }
+  } catch (error) {
+    // 迁移未完成时函数尚不存在，不阻断其他职责
+    log("重点池候选回落失败", { error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -287,6 +410,12 @@ async function main() {
     log("已收口中断任务", { count: swept.rowCount });
   }
 
+  // 历史补拉任务同样收口：进程重启后把 running 放回队列
+  const recovered = await recoverStaleMailBackfillTasks(client).catch(() => 0);
+  if (recovered > 0) {
+    log("已收口中断补拉任务", { count: recovered });
+  }
+
   // 只推进一轮产线（可交给 cron / systemd timer）
   if (args["pipelines-once"] === true) {
     await runPipelineTick(client);
@@ -303,6 +432,38 @@ async function main() {
     return;
   }
 
+  // 只做一轮邮件收信（可交给 cron / systemd timer）
+  if (args["mail-sync-once"] === true) {
+    await runMailSync(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
+  // 只推进一轮历史补拉（可交给 cron / systemd timer）
+  if (args["mail-backfill-once"] === true) {
+    await runMailBackfill(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
+  // 只扫一轮未回复提醒（可交给 cron / systemd timer）
+  if (args["mail-reminder-once"] === true) {
+    await runMailReminder(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
+  // 只跑一轮自动回复（可交给 cron / systemd timer）
+  if (args["mail-auto-reply-once"] === true) {
+    await runMailAutoReply(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
   process.on("SIGINT", () => {
     stopping = true;
   });
@@ -312,9 +473,19 @@ async function main() {
 
   const healthEnabled = args["no-health"] !== true;
   const pipelineEnabled = args["no-pipelines"] !== true;
+  const mailSyncEnabled = args["no-mail-sync"] !== true;
+  const mailBackfillEnabled = args["no-mail-backfill"] !== true;
+  const mailReminderEnabled = args["no-mail-reminder"] !== true;
+  const mailAutoReplyEnabled = args["no-mail-auto-reply"] !== true;
   let lastHealthAt = args.once === true ? Date.now() : 0;
   let lastPipelineAt = args.once === true ? Date.now() : 0;
+  let lastMailSyncAt = args.once === true ? Date.now() : 0;
+  let lastMailBackfillAt = args.once === true ? Date.now() : 0;
+  let lastMailReminderAt = args.once === true ? Date.now() : 0;
+  let lastMailAutoReplyAt = args.once === true ? Date.now() : 0;
   let lastAuditPartitionAt = Date.now();
+  // 首次进入循环立即扫一次，之后按 KEY_EXPIRE_INTERVAL_MS 周期执行
+  let lastKeyExpireAt = 0;
 
   log("已启动", {
     once: args.once === true,
@@ -323,11 +494,25 @@ async function main() {
     health_interval_ms: HEALTH_INTERVAL_MS,
     pipelines_enabled: pipelineEnabled,
     pipeline_tick_ms: PIPELINE_TICK_MS,
+    mail_sync_enabled: mailSyncEnabled,
+    mail_sync_tick_ms: MAIL_SYNC_TICK_MS,
+    mail_backfill_enabled: mailBackfillEnabled,
+    mail_backfill_tick_ms: MAIL_BACKFILL_TICK_MS,
+    mail_reminder_enabled: mailReminderEnabled,
+    mail_reminder_tick_ms: MAIL_REMINDER_TICK_MS,
+    mail_auto_reply_enabled: mailAutoReplyEnabled,
+    mail_auto_reply_tick_ms: MAIL_AUTO_REPLY_TICK_MS,
     audit_partition_interval_ms: AUDIT_PARTITION_INTERVAL_MS,
+    key_expire_interval_ms: KEY_EXPIRE_INTERVAL_MS,
   });
 
   try {
     while (!stopping) {
+      if (Date.now() - lastKeyExpireAt >= KEY_EXPIRE_INTERVAL_MS) {
+        lastKeyExpireAt = Date.now();
+        await expireKeyPending(client);
+      }
+
       if (Date.now() - lastAuditPartitionAt >= AUDIT_PARTITION_INTERVAL_MS) {
         lastAuditPartitionAt = Date.now();
         await ensureAuditPartitions(client);
@@ -341,6 +526,26 @@ async function main() {
       if (pipelineEnabled && Date.now() - lastPipelineAt >= PIPELINE_TICK_MS) {
         lastPipelineAt = Date.now();
         await runPipelineTick(client);
+      }
+
+      if (mailSyncEnabled && Date.now() - lastMailSyncAt >= MAIL_SYNC_TICK_MS) {
+        lastMailSyncAt = Date.now();
+        await runMailSync(client);
+      }
+
+      if (mailBackfillEnabled && Date.now() - lastMailBackfillAt >= MAIL_BACKFILL_TICK_MS) {
+        lastMailBackfillAt = Date.now();
+        await runMailBackfill(client);
+      }
+
+      if (mailReminderEnabled && Date.now() - lastMailReminderAt >= MAIL_REMINDER_TICK_MS) {
+        lastMailReminderAt = Date.now();
+        await runMailReminder(client);
+      }
+
+      if (mailAutoReplyEnabled && Date.now() - lastMailAutoReplyAt >= MAIL_AUTO_REPLY_TICK_MS) {
+        lastMailAutoReplyAt = Date.now();
+        await runMailAutoReply(client);
       }
 
       let task = null;

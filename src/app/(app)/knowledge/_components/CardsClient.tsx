@@ -127,7 +127,7 @@ export function CardsClient({ cards, facets, canWrite, canConfirm, filter }: Car
               className={`rounded-full px-3 py-1 text-[12px] transition-colors ${
                 active
                   ? "bg-apple-blue-soft font-semibold text-apple-blue"
-                  : "bg-apple-canvas text-zinc-500 hover:text-zinc-900"
+                  : "bg-apple-canvas text-zinc-500 hover:bg-[#eef0f4] hover:text-zinc-900"
               }`}
             >
               {status === "all" ? "全部" : CARD_STATUS_LABEL[status]}

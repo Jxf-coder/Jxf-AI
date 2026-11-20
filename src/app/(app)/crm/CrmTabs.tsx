@@ -2,25 +2,54 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
+
+import { ChevronDown } from "lucide-react";
 
 import { sectionNav, sectionNavActive, sectionNavIdle } from "@/components/knowledge/tokens";
 
 /**
- * 外贸CRM 板块的二级导航：板块只占侧栏一个入口，
- * 客户 / 产品 / 报价 / 合同 / 邮件 都收在右侧内容区的这一排「栏目」里。
- * 用下划线式而非胶囊，与页内的分段控件、详情页签拉开层级。
+ * 外贸CRM 板块的二级导航。
+ *
+ * 一级栏目横向排列，带子页面的栏目悬浮展开下拉；点击一级栏目进入默认子页。
+ * 未上线的栏目保持灰色占位，不提供链接。
  */
-const ITEMS: { href: string | null; label: string; stage?: string }[] = [
-  { href: "/crm/accounts", label: "客户" },
-  { href: null, label: "产品", stage: "W2" },
-  { href: null, label: "报价", stage: "W2" },
-  { href: null, label: "合同", stage: "W2" },
-  { href: null, label: "邮件", stage: "W3" },
-  { href: "/crm/settings", label: "设置" },
+type NavItem = { href: string; label: string };
+type NavGroup = {
+  label: string;
+  href?: string;
+  items?: NavItem[];
+  stage?: string;
+};
+
+const ITEMS: NavGroup[] = [
+  {
+    label: "客户",
+    href: "/crm/accounts",
+    items: [
+      { href: "/crm/accounts", label: "客户查询" },
+      { href: "/crm/archives", label: "客户档案管理" },
+      { href: "/crm/pool", label: "公共客户领用" },
+    ],
+  },
+  { label: "产品", stage: "W2" },
+  { label: "报价", stage: "W2" },
+  { label: "合同", stage: "W2" },
+  {
+    label: "邮件",
+    href: "/crm/mail",
+    items: [
+      { href: "/crm/mail", label: "邮件管理" },
+      { href: "/crm/mail/distribution", label: "邮件分发" },
+      { href: "/crm/mail/settings", label: "邮件设置" },
+    ],
+  },
+  { label: "设置", href: "/crm/settings" },
 ];
 
 export function CrmTabs() {
   const pathname = usePathname();
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   return (
     <nav className={sectionNav} aria-label="外贸CRM">
@@ -37,16 +66,62 @@ export function CrmTabs() {
             </span>
           );
         }
-        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+        const links = item.items?.map((child) => child.href) ?? [item.href];
+        const active = links.some(
+          (href) => pathname === href || pathname.startsWith(`${href}/`),
+        );
+        const hasMenu = Boolean(item.items?.length);
+
         return (
-          <Link
+          <div
             key={item.label}
-            href={item.href}
-            className={active ? sectionNavActive : sectionNavIdle}
-            aria-current={active ? "page" : undefined}
+            className="relative"
+            onMouseEnter={() => hasMenu && setOpenGroup(item.label)}
+            onMouseLeave={() => hasMenu && setOpenGroup((current) => (current === item.label ? null : current))}
           >
-            {item.label}
-          </Link>
+            <Link
+              href={item.href}
+              className={active ? sectionNavActive : sectionNavIdle}
+              aria-current={active ? "page" : undefined}
+              aria-haspopup={hasMenu ? "menu" : undefined}
+              aria-expanded={hasMenu ? openGroup === item.label : undefined}
+            >
+              {item.label}
+              {hasMenu ? (
+                <ChevronDown
+                  className={`ml-1 inline h-3 w-3 align-[-1px] transition-transform duration-150 ${
+                    openGroup === item.label ? "rotate-180" : ""
+                  }`}
+                />
+              ) : null}
+            </Link>
+
+            {hasMenu && openGroup === item.label ? (
+              <div className="absolute left-0 top-full z-40 pt-2" role="menu">
+                <div className="min-w-[168px] animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl">
+                  {item.items?.map((child) => {
+                    const childActive =
+                      pathname === child.href || pathname.startsWith(`${child.href}/`);
+                    return (
+                      <Link
+                        key={child.href}
+                        href={child.href}
+                        role="menuitem"
+                        className={`block whitespace-nowrap rounded-lg px-3 py-2 text-[13px] transition-colors ${
+                          childActive
+                            ? "bg-apple-canvas font-semibold text-zinc-900"
+                            : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
+                        }`}
+                      >
+                        {child.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
         );
       })}
     </nav>

@@ -227,7 +227,7 @@ export default async function KnowledgePage({
                   open={Boolean(params.folder || params.dept || params.scope)}
                   className="mb-4 rounded-2xl border border-hairline bg-white px-4 py-3 shadow-card"
                 >
-                  <summary className="cursor-pointer text-[13px] font-medium text-zinc-800">
+                  <summary className="cursor-pointer text-[13px] font-medium text-zinc-800 transition-colors hover:text-zinc-950">
                     上传文档与入库批次
                     {needsOcr.length > 0 ? ` · 待 OCR ${needsOcr.length}` : ""}
                     {shareRequests.length > 0 ? ` · 共享待审 ${shareRequests.length}` : ""}

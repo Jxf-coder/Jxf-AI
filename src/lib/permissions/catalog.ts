@@ -664,8 +664,8 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
   {
     key: "crm:dict_manage",
     module: "crm",
-    nameZh: "CRM 字典与编号",
-    description: "维护业务字典与编号规则",
+    nameZh: "CRM 自定义选项与编号",
+    description: "维护自定义选项与编号规则",
     action: "manage",
     risk: "high",
     defaultEnabled: false,

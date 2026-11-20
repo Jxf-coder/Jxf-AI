@@ -75,7 +75,7 @@ export async function deleteAccountDocument(input: {
 
     await deleteObject(storageKey);
 
-    revalidatePath(`/crm/accounts/${accountId}`);
+    revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "附件已删除" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };

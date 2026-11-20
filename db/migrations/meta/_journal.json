@@ -400,6 +400,139 @@
       "when": 1794276000000,
       "tag": "0056_trade_code_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1794279600000,
+      "tag": "0057_pool_release_reason_options",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1794283200000,
+      "tag": "0058_crm_region_countries",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1794286800000,
+      "tag": "0059_crm_pool_key_admission",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1794290400000,
+      "tag": "0060_mail_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1794294000000,
+      "tag": "0061_mail_center",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1794297600000,
+      "tag": "0062_mail_blocklist",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1794301200000,
+      "tag": "0063_mail_sent_cursor",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1794304800000,
+      "tag": "0064_mail_sync_failures",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1794308400000,
+      "tag": "0065_mail_sync_summary",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1794312000000,
+      "tag": "0066_mail_reminders_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1794315600000,
+      "tag": "0067_crm_default_contact",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1794319200000,
+      "tag": "0068_mail_dsn_receipt",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1794322800000,
+      "tag": "0069_mail_mdn_receipt",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1794326400000,
+      "tag": "0070_mail_compose_assets",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1794330000000,
+      "tag": "0071_mail_signature_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1794333600000,
+      "tag": "0072_mail_signature_multi",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1794337200000,
+      "tag": "0073_mail_suppressions",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1794340800000,
+      "tag": "0074_mail_auto_reply",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1794427200000,
+      "tag": "0075_mail_distribution",
+      "breakpoints": true
     }
   ]
 }

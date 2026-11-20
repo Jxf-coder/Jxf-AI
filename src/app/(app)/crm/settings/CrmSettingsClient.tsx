@@ -1,21 +1,19 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+
+import { ChevronRight, X } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
-  alert,
   badge,
   btnBlue,
   btnGhost,
-  card,
-  cardDesc,
-  cardHead,
-  cardTitle,
-  emptyState,
+  cardHover,
   fieldLabel,
   formGrid,
   headerRow,
@@ -23,11 +21,18 @@ import {
   meta,
   pageSubtitle,
   pageTitle,
-  pageWrap,
 } from "@/components/knowledge/tokens";
-import { CRM_DICTIONARY_TYPES } from "@/lib/crm/dictionary";
+import { toast } from "@/components/ui/toast";
+import { CRM_DICTIONARY_CODE_MAX, CRM_DICTIONARY_TYPES, crmDictionaryCodePrefix } from "@/lib/crm/dictionary";
 
-import { removeHolderCap, saveCodeRule, saveDictionaryItem, saveHolderCap, savePoolPolicy } from "./actions";
+import {
+  deleteDictionaryItem,
+  removeHolderCap,
+  saveCodeRule,
+  saveDictionaryItem,
+  saveHolderCap,
+  savePoolPolicy,
+} from "./actions";
 
 export interface CodeRuleRow {
   codeType: string;
@@ -43,6 +48,8 @@ export interface DictionaryItem {
   label: string;
   sort: number;
   enabled: boolean;
+  /** 客户档案里引用该编码的记录数 */
+  usage: number;
 }
 
 export interface PolicyRow {
@@ -87,9 +94,47 @@ function formatDay(value: string | null): string {
   return date.toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
+/** Bento 模块卡片：独立白色模块，内部纵向排布，高度随内容自适应 */
+const bentoCard =
+  "flex flex-col rounded-2xl border border-black/5 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]";
+
+/** Bento 网格：items-start 让同一行卡片不被拉齐到最高的一张 */
+const bentoGrid = "mt-3 grid items-start gap-3";
+
+const sectionHead = "flex flex-wrap items-end justify-between gap-3";
+const sectionTitle = "text-[13px] font-semibold tracking-tight text-zinc-900";
+const sectionDesc = "mt-1 max-w-3xl text-[12px] leading-relaxed text-zinc-500";
+
+/** 页内分段控件：灰底槽 + 白色滑块，贴合设置页语气 */
+const segWrap = "inline-flex items-center gap-1 rounded-xl bg-black/[0.06] p-1";
+const segActive =
+  "rounded-lg bg-white px-3.5 py-1.5 text-[12px] font-semibold text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors";
+const segIdle =
+  "rounded-lg px-3.5 py-1.5 text-[12px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
+
+/** 卡片内次级按钮：浅灰胶囊，右侧操作区统一用它对齐 */
+const ghostAction =
+  "shrink-0 whitespace-nowrap rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-[#eef0f4] disabled:cursor-not-allowed disabled:opacity-40";
+
+/** 编号规则卡片底部：前缀输入框占满剩余宽度，保存按钮固定右侧 */
+const codePrefixInput =
+  "min-w-0 flex-1 rounded-xl border-0 bg-[#F5F5F7] px-3 py-2.5 text-center text-[15px] font-semibold tracking-[0.12em] text-zinc-900 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.04)] outline-none transition-all duration-200 placeholder:text-zinc-300 hover:bg-[#eef0f4] focus:bg-white focus:shadow-[0_0_0_1px_rgba(0,113,227,0.55),0_0_0_4px_rgba(0,113,227,0.12)] disabled:cursor-not-allowed disabled:opacity-60";
+
+/** 部门策略内的指标格：浅灰小块，数值与说明分层 */
+function PolicyStat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+      <dt className="text-[10px] font-medium text-zinc-400">{label}</dt>
+      <dd className="mt-0.5 text-[15px] font-semibold tracking-tight text-zinc-900">{value}</dd>
+    </div>
+  );
+}
+
 type DictDialog = { mode: "create" } | { mode: "edit"; item: DictionaryItem } | null;
 type PolicyDialog = PolicyRow | null;
 type CapDialog = { userId: string; holderCap: string; reason: string; validUntil: string } | null;
+
+type SettingsTab = "dict" | "code" | "policy";
 
 export function CrmSettingsClient({
   dictionaries,
@@ -116,7 +161,21 @@ export function CrmSettingsClient({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  /** 弹窗未关闭时的错误提示；弹窗关闭后的结果统一走顶部 toast */
+  const [inline, setInline] = useState<string | null>(null);
+  /** 右侧抽屉：当前正在维护的选项分类 */
+  const [dictSheetType, setDictSheetType] = useState<string | null>(null);
+
+  const tabs: { key: SettingsTab; label: string }[] = [
+    ...(canDict
+      ? [
+          { key: "dict" as const, label: "自定义选项" },
+          { key: "code" as const, label: "编号规则" },
+        ]
+      : []),
+    ...(canPool || canCap ? [{ key: "policy" as const, label: "策略" }] : []),
+  ];
+  const [tab, setTab] = useState<SettingsTab>(tabs[0]?.key ?? "dict");
 
   const [dictDialog, setDictDialog] = useState<DictDialog>(null);
   const [dictType, setDictType] = useState("");
@@ -124,6 +183,7 @@ export function CrmSettingsClient({
   const [dictLabel, setDictLabel] = useState("");
   const [dictSort, setDictSort] = useState("0");
   const [dictEnabled, setDictEnabled] = useState(true);
+  const [dictDeleteTarget, setDictDeleteTarget] = useState<DictionaryItem | null>(null);
 
   const [policyDialog, setPolicyDialog] = useState<PolicyDialog>(null);
   const [policyHolderCap, setPolicyHolderCap] = useState("150");
@@ -139,7 +199,41 @@ export function CrmSettingsClient({
     Object.fromEntries(codeRules.map((rule) => [rule.codeType, rule.prefix])),
   );
 
+  /** 抽屉打开时锁定滚动，并支持 Esc 收起 */
+  useEffect(() => {
+    if (!dictSheetType) {
+      return;
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      // 删除确认框打开时，Esc 先交给确认框处理，避免连抽屉一起关掉
+      if (event.key === "Escape" && !pending && dictDeleteTarget === null) {
+        closeDictSheet();
+      }
+    }
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dictSheetType, pending, dictDeleteTarget]);
+
   const dictEditable = canDict && isL1;
+
+  const editingDict = dictDialog?.mode === "edit" ? dictDialog.item : null;
+  const dictCodeTouched = editingDict ? dictCode.trim() !== editingDict.code : false;
+  const dictUsage = editingDict?.usage ?? 0;
+  // 换类型但没手动改编码时，服务端会按新别名换前缀，这里同步给个预览
+  const editingOldPrefix = editingDict ? crmDictionaryCodePrefix(editingDict.dictType) : "";
+  const editingRest =
+    editingDict && editingDict.code.startsWith(editingOldPrefix)
+      ? editingDict.code.slice(editingOldPrefix.length)
+      : (editingDict?.code ?? "");
+  const nextTypeCode =
+    editingDict && dictType !== editingDict.dictType && !dictCodeTouched
+      ? `${crmDictionaryCodePrefix(dictType)}${editingRest}`
+      : "";
 
   const typeOptions = [
     ...CRM_DICTIONARY_TYPES.map((type) => ({
@@ -161,8 +255,27 @@ export function CrmSettingsClient({
     }
   }
 
+  const sheetItems = dictSheetType ? (grouped.get(dictSheetType) ?? []) : [];
+  const sheetLabel = dictSheetType
+    ? (CRM_DICTIONARY_TYPES.find((item) => item.key === dictSheetType)?.label ?? dictSheetType)
+    : "";
+  const sheetEnabled = sheetItems.filter((item) => item.enabled).length;
+
+  function openDictSheet(type: string) {
+    setInline(null);
+    setDictDialog(null);
+    setDictSheetType(type);
+  }
+
+  function closeDictSheet() {
+    setDictSheetType(null);
+    setDictDialog(null);
+    setInline(null);
+  }
+
   function openCreateDict() {
-    setDictType(CRM_DICTIONARY_TYPES[0]?.key ?? "");
+    setInline(null);
+    setDictType(dictSheetType ?? CRM_DICTIONARY_TYPES[0]?.key ?? "");
     setDictCode("");
     setDictLabel("");
     setDictSort("0");
@@ -170,7 +283,29 @@ export function CrmSettingsClient({
     setDictDialog({ mode: "create" });
   }
 
+  /** 抽屉内直接切换启用状态：复用保存接口，编码留空表示沿用原值 */
+  function toggleDictEnabled(item: DictionaryItem) {
+    startTransition(async () => {
+      const result = await saveDictionaryItem({
+        id: item.id,
+        dictType: item.dictType,
+        code: "",
+        label: item.label,
+        sort: item.sort,
+        enabled: !item.enabled,
+      });
+      if (result.ok) {
+        setInline(null);
+        toast(result.message, "success");
+        router.refresh();
+      } else {
+        setInline(result.message);
+      }
+    });
+  }
+
   function openEditDict(item: DictionaryItem) {
+    setInline(null);
     setDictType(item.dictType);
     setDictCode(item.code);
     setDictLabel(item.label);
@@ -185,15 +320,37 @@ export function CrmSettingsClient({
       const result = await saveDictionaryItem({
         id: editing?.id,
         dictType,
-        code: dictCode,
+        // 编码没动过就留空，交给服务端沿用旧值（换类型时自动换前缀）
+        code: editing && dictCode.trim() === editing.code ? "" : dictCode,
         label: dictLabel,
         sort: Number(dictSort || 0),
         enabled: dictEnabled,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
       if (result.ok) {
         setDictDialog(null);
+        setInline(null);
+        toast(result.message, "success");
         router.refresh();
+      } else {
+        setInline(result.message);
+      }
+    });
+  }
+
+  function confirmDeleteDict() {
+    const target = dictDeleteTarget;
+    if (!target) {
+      return;
+    }
+    startTransition(async () => {
+      const result = await deleteDictionaryItem({ id: target.id });
+      if (result.ok) {
+        setDictDeleteTarget(null);
+        setInline(null);
+        toast(result.message, "success");
+        router.refresh();
+      } else {
+        setInline(result.message);
       }
     });
   }
@@ -204,7 +361,8 @@ export function CrmSettingsClient({
         codeType: rule.codeType,
         prefix: codePrefixes[rule.codeType] ?? "",
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      setInline(null);
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -212,6 +370,7 @@ export function CrmSettingsClient({
   }
 
   function openPolicy(row: PolicyRow) {
+    setInline(null);
     setPolicyHolderCap(String(row.holderCap));
     setPolicyManagerCap(String(row.managerHolderCap));
     setPolicyThreshold(String(row.keyGradeThreshold));
@@ -233,15 +392,19 @@ export function CrmSettingsClient({
         keyPendingTtlDays: Number(policyTtl || 1),
         claimMode: policyClaimMode,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
       if (result.ok) {
         setPolicyDialog(null);
+        setInline(null);
+        toast(result.message, "success");
         router.refresh();
+      } else {
+        setInline(result.message);
       }
     });
   }
 
   function openCap(row?: HolderCapRow) {
+    setInline(null);
     setCapDialog({
       userId: row?.userId ?? members[0]?.id ?? "",
       holderCap: row?.holderCap === null || row?.holderCap === undefined ? "" : String(row.holderCap),
@@ -261,10 +424,13 @@ export function CrmSettingsClient({
         reason: capDialog.reason,
         validUntil: capDialog.validUntil,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
       if (result.ok) {
         setCapDialog(null);
+        setInline(null);
+        toast(result.message, "success");
         router.refresh();
+      } else {
+        setInline(result.message);
       }
     });
   }
@@ -276,194 +442,213 @@ export function CrmSettingsClient({
     const userId = removeTarget.userId;
     startTransition(async () => {
       const result = await removeHolderCap({ userId });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      setRemoveTarget(null);
       if (result.ok) {
+        setRemoveTarget(null);
+        setInline(null);
+        toast(result.message, "success");
         router.refresh();
+      } else {
+        setInline(result.message);
       }
     });
   }
 
   return (
-    <div className={pageWrap}>
-      <div className={headerRow}>
-        <div>
-          <h1 className={pageTitle}>CRM 设置</h1>
-          <p className={pageSubtitle}>
-            业务字典、编号规则与公共池策略的唯一入口 · 字典仅 L1 可改，公共池策略由 L1 或本部门 L2 维护
-          </p>
-        </div>
-      </div>
-
-      {notice ? (
-        <p className={`${alert(notice.kind)} mt-4`} role="status">
-          {notice.text}
-        </p>
-      ) : null}
-
-      {canDict ? (
-        <section className={`${card} mt-4`}>
-          <div className={cardHead}>
-            <div>
-              <h2 className={cardTitle}>业务字典</h2>
-              <p className={`${cardDesc} mb-0`}>
-                客户等级、来源、区域、客户类型等下拉选项都取自这里；停用后不再出现在新建表单中。
-              </p>
-            </div>
-            <button
-              type="button"
-              className={btnBlue}
-              onClick={openCreateDict}
-              disabled={!dictEditable || pending}
-            >
-              新增字典项
-            </button>
+    <div className="w-full">
+        <div className={headerRow}>
+          <div>
+            <h1 className={pageTitle}>CRM 设置</h1>
+            <p className={pageSubtitle}>
+              自定义选项、编号规则与策略的唯一入口 · 自定义选项仅 L1 可改，策略由 L1 或本部门 L2 维护
+            </p>
           </div>
+        </div>
 
-          {!dictEditable ? (
-            <p className={`${meta} mt-3`}>字典是租户级配置，当前账号只有查看权限。</p>
-          ) : null}
+        <div className="mt-5">
+          <div className={segWrap}>
+            {tabs.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={tab === item.key ? segActive : segIdle}
+                aria-current={tab === item.key ? "page" : undefined}
+                onClick={() => setTab(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-          {grouped.size === 0 ? (
-            <p className={`${emptyState} mt-4`}>还没有字典项。新增后即可在客户表单中选择。</p>
-          ) : (
-            <div className="mt-4 space-y-5">
-              {[...grouped.entries()].map(([type, items]) => (
-                <div key={type}>
-                  <div className="mb-2 flex items-center gap-2">
-                    <span className="text-[12px] font-semibold text-zinc-900">
-                      {CRM_DICTIONARY_TYPES.find((item) => item.key === type)?.label ?? type}
-                    </span>
-                    <span className="text-[11px] text-zinc-400">（{type}）</span>
-                    <span className={meta}>{items.length} 项</span>
-                  </div>
-                  <ul className="divide-y divide-black/[0.04] rounded-2xl bg-apple-canvas/60 px-3">
-                    {items.map((item) => (
-                      <li key={item.id} className="flex flex-wrap items-center gap-3 py-2">
-                        <span className="w-24 shrink-0 truncate text-[11px] text-zinc-400">
-                          {item.code}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-900">
-                          {item.label}
-                        </span>
-                        <span className={meta}>排序 {item.sort}</span>
-                        <span className={badge(item.enabled ? "ok" : "muted")}>
-                          {item.enabled ? "启用" : "停用"}
-                        </span>
-                        <button
-                          type="button"
-                          className={btnGhost}
-                          onClick={() => openEditDict(item)}
-                          disabled={!dictEditable || pending}
-                        >
-                          编辑
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+        {tab === "dict" && canDict ? (
+          <section className="mt-6">
+            <div className={sectionHead}>
+              <div>
+                <h2 className={sectionTitle}>自定义选项</h2>
+                <p className={sectionDesc}>
+                  客户等级、来源、区域、客户类型、产品、置公原因等下拉选项都取自这里；停用后不再出现在新建表单中。
+                </p>
+              </div>
             </div>
-          )}
-        </section>
-      ) : null}
 
-      {canDict ? (
-        <section className={`${card} mt-4`}>
-          <div className={cardHead}>
+            {!dictEditable ? (
+              <p className={`${meta} mt-2`}>自定义选项是租户级配置，当前账号只有查看权限。</p>
+            ) : null}
+
+            {grouped.size === 0 ? (
+              <p className="mt-3 rounded-2xl border border-dashed border-black/10 bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
+                还没有自定义选项。新增后即可在客户表单中选择。
+              </p>
+            ) : (
+              <div className={`${bentoGrid} sm:grid-cols-2 xl:grid-cols-3`}>
+                {[...grouped.entries()].map(([type, items]) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => openDictSheet(type)}
+                    aria-haspopup="dialog"
+                    className={`${bentoCard} group text-left ${cardHover} active:scale-[0.995]`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-[14px] font-semibold tracking-tight text-zinc-900">
+                          {CRM_DICTIONARY_TYPES.find((item) => item.key === type)?.label ?? type}
+                        </p>
+                        <p className="mt-1 text-[11px] text-zinc-400">{type}</p>
+                      </div>
+                      <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500" />
+                    </div>
+                    <div className="mt-auto flex items-baseline gap-2 pt-6">
+                      <span className="text-[24px] font-semibold tracking-tight text-zinc-900">
+                        {items.length}
+                      </span>
+                      <span className="text-[11px] text-zinc-400">
+                        项 · {items.filter((item) => item.enabled).length} 启用
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+      {tab === "code" && canDict ? (
+        <section className="mt-6">
+          <div className={sectionHead}>
             <div>
-              <h2 className={cardTitle}>编号规则</h2>
-              <p className={`${cardDesc} mb-0`}>
+              <h2 className={sectionTitle}>编号规则</h2>
+              <p className={sectionDesc}>
                 编号格式为「前缀 + 年月 + 4 位序号」；保存后只影响之后生成的新编号，历史编号不变。
               </p>
             </div>
           </div>
-          <ul className="divide-y divide-black/[0.04]">
+          <div className={`${bentoGrid} sm:grid-cols-2 lg:grid-cols-4`}>
             {codeRules.map((rule) => (
-              <li key={rule.codeType} className="flex flex-wrap items-center gap-3 py-2.5">
-                <span className="w-24 shrink-0 text-[13px] font-medium text-zinc-900">
-                  {rule.label}
-                </span>
-                <input
-                  className={`${input} w-24`}
-                  value={codePrefixes[rule.codeType] ?? ""}
-                  maxLength={4}
-                  disabled={!dictEditable || pending}
-                  onChange={(event) =>
-                    setCodePrefixes((current) => ({
-                      ...current,
-                      [rule.codeType]: event.target.value.toUpperCase(),
-                    }))
-                  }
-                  aria-label={`${rule.label}前缀`}
-                />
-                <span className={meta}>
-                  示例：{(codePrefixes[rule.codeType] || rule.prefix) + "2026110001"}
-                </span>
-                <span className={badge(rule.configured ? "blue" : "muted")}>
-                  {rule.configured ? "已自定义" : "默认前缀"}
-                </span>
-                <button
-                  type="button"
-                  className={`${btnGhost} ml-auto`}
-                  onClick={() => submitCodeRule(rule)}
-                  disabled={!dictEditable || pending}
-                >
-                  保存
-                </button>
-              </li>
+              <div key={rule.codeType} className={bentoCard}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-zinc-900">{rule.label}</span>
+                  <span className={`${badge(rule.configured ? "blue" : "muted")} shrink-0`}>
+                    {rule.configured ? "已自定义" : "默认前缀"}
+                  </span>
+                </div>
+                <p className="mt-5 truncate text-lg font-semibold tracking-tight text-slate-700">
+                  {(codePrefixes[rule.codeType] || rule.prefix) + "2026110001"}
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-400">前缀 + 年月 + 4 位序号</p>
+                <div className="mt-auto pt-5">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                      前缀
+                    </span>
+                    <span className="text-[10px] text-zinc-300">最多 4 位</span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <input
+                      className={codePrefixInput}
+                      value={codePrefixes[rule.codeType] ?? ""}
+                      maxLength={4}
+                      disabled={!dictEditable || pending}
+                      onChange={(event) =>
+                        setCodePrefixes((current) => ({
+                          ...current,
+                          [rule.codeType]: event.target.value.toUpperCase(),
+                        }))
+                      }
+                      aria-label={`${rule.label}前缀`}
+                    />
+                    <button
+                      type="button"
+                      className={ghostAction}
+                      onClick={() => submitCodeRule(rule)}
+                      disabled={!dictEditable || pending}
+                    >
+                      保存
+                    </button>
+                  </div>
+                </div>
+              </div>
             ))}
-          </ul>
+          </div>
         </section>
       ) : null}
 
-      {canPool ? (
-        <section className={`${card} mt-4`}>
-          <div className={cardHead}>
+      {tab === "policy" && canPool ? (
+        <section className="mt-6">
+          <div className={sectionHead}>
             <div>
-              <h2 className={cardTitle}>公共池策略</h2>
-              <p className={`${cardDesc} mb-0`}>
+              <h2 className={sectionTitle}>公共池策略</h2>
+              <p className={sectionDesc}>
                 按部门配置私海上限、重点池阈值与候选有效期；成员个体上限优先于这里。
               </p>
             </div>
           </div>
 
-          <ul className="divide-y divide-black/[0.04]">
+          <div className={`${bentoGrid} md:grid-cols-2 lg:grid-cols-3`}>
             {policies.map((row) => (
-              <li key={row.departmentId} className="flex flex-wrap items-center gap-3 py-2.5">
-                <span className="w-32 shrink-0 truncate text-[13px] font-medium text-zinc-900">
-                  {row.departmentName}
-                </span>
-                <span className={meta}>
-                  成员上限 {row.holderCap} · 主管上限 {row.managerHolderCap} · 重点池 ≥
-                  {row.keyGradeThreshold} · 候选 {row.keyPendingTtlDays} 天
-                </span>
-                <span className={badge(row.configured ? "blue" : "muted")}>
-                  {row.configured ? "已配置" : "默认值"}
-                </span>
-                <span className="ml-auto flex items-center gap-2">
-                  <span className={meta}>{CLAIM_MODE_LABEL[row.claimMode] ?? row.claimMode}</span>
+              <div key={row.departmentId} className={bentoCard}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[14px] font-semibold tracking-tight text-zinc-900">
+                        {row.departmentName}
+                      </span>
+                      <span className={`${badge(row.configured ? "blue" : "muted")} shrink-0`}>
+                        {row.configured ? "已配置" : "默认值"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      领取方式 · {CLAIM_MODE_LABEL[row.claimMode] ?? row.claimMode}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    className={btnGhost}
+                    className={ghostAction}
                     onClick={() => openPolicy(row)}
                     disabled={!row.canWrite || pending}
                   >
                     配置
                   </button>
-                </span>
-              </li>
+                </div>
+
+                <dl className="mt-4 grid grid-cols-2 gap-2">
+                  <PolicyStat label="成员上限" value={row.holderCap} />
+                  <PolicyStat label="主管上限" value={row.managerHolderCap} />
+                  <PolicyStat label="重点池阈值" value={`≥ ${row.keyGradeThreshold}`} />
+                  <PolicyStat label="候选期（天）" value={row.keyPendingTtlDays} />
+                </dl>
+              </div>
             ))}
-          </ul>
+          </div>
         </section>
       ) : null}
 
-      {canCap ? (
-        <section className={`${card} mt-4`}>
-          <div className={cardHead}>
+      {tab === "policy" && canCap ? (
+        <section className="mt-6">
+          <div className={sectionHead}>
             <div>
-              <h2 className={cardTitle}>个体私海上限</h2>
-              <p className={`${cardDesc} mb-0`}>
+              <h2 className={sectionTitle}>个体私海上限</h2>
+              <p className={sectionDesc}>
                 单独覆盖某个成员的持有上限，留空表示沿用部门策略；可带失效时间，到期自动回落。
               </p>
             </div>
@@ -473,135 +658,279 @@ export function CrmSettingsClient({
           </div>
 
           {caps.length === 0 ? (
-            <p className={emptyState}>还没有个体上限覆盖，所有成员都按部门策略计算。</p>
+            <p className="mt-3 rounded-2xl border border-dashed border-black/10 bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
+              还没有个体上限覆盖，所有成员都按部门策略计算。
+            </p>
           ) : (
-            <ul className="divide-y divide-black/[0.04]">
+            <div className={`${bentoGrid} md:grid-cols-2 lg:grid-cols-3`}>
               {caps.map((row) => (
-                <li key={row.userId} className="flex flex-wrap items-center gap-3 py-2.5">
-                  <span className="w-28 shrink-0 truncate text-[13px] font-medium text-zinc-900">
-                    {row.userName}
-                  </span>
-                  <span className={meta}>
-                    {row.holderCap === null ? "按部门策略" : `上限 ${row.holderCap}`}
-                  </span>
-                  <span className={meta}>{formatDay(row.validUntil)}</span>
-                  {row.reason ? (
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-500">
-                      {row.reason}
+                <div key={row.userId} className={bentoCard}>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 truncate text-[14px] font-semibold tracking-tight text-zinc-900">
+                      {row.userName}
                     </span>
-                  ) : (
-                    <span className="min-w-0 flex-1" />
-                  )}
-                  <span className="ml-auto flex items-center gap-2">
-                    <button
-                      type="button"
-                      className={btnGhost}
-                      onClick={() => openCap(row)}
-                      disabled={pending}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className={btnGhost}
-                      onClick={() => setRemoveTarget(row)}
-                      disabled={pending}
-                    >
-                      清除
-                    </button>
-                  </span>
-                </li>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas disabled:opacity-40"
+                        onClick={() => openCap(row)}
+                        disabled={pending}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        onClick={() => {
+                          setInline(null);
+                          setRemoveTarget(row);
+                        }}
+                        disabled={pending}
+                      >
+                        清除
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="mt-4 text-[24px] font-semibold tracking-tight text-zinc-900">
+                    {row.holderCap === null ? "按部门" : row.holderCap}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    {row.holderCap === null ? "沿用部门策略，不单独覆盖" : "私海上限"}
+                  </p>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-black/[0.04] pt-2.5">
+                    <span className="shrink-0 text-[11px] text-zinc-400">
+                      {formatDay(row.validUntil)}
+                    </span>
+                    <span className="min-w-0 truncate text-[11px] text-zinc-500">
+                      {row.reason || "无备注"}
+                    </span>
+                  </div>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
       ) : null}
 
-      <Modal
-        open={dictDialog !== null}
-        title={dictDialog?.mode === "edit" ? "编辑字典项" : "新增字典项"}
-        description="同一类型下编码唯一；编码创建后不可修改"
-        pending={pending}
-        onClose={() => {
-          if (!pending) {
-            setDictDialog(null);
-          }
-        }}
-        footer={
-          <>
-            <button type="button" className={btnGhost} onClick={() => setDictDialog(null)} disabled={pending}>
-              取消
-            </button>
-            <button
-              type="button"
-              className={btnBlue}
-              onClick={submitDict}
-              disabled={pending || !dictType.trim() || !dictLabel.trim()}
-            >
-              {pending ? "保存中…" : "保存"}
-            </button>
-          </>
-        }
-      >
-        <div className={formGrid}>
-          <label>
-            <span className={fieldLabel}>字典类型 *</span>
-            <Select
-              value={dictType}
-              onValueChange={setDictType}
-              className="w-full"
-              options={typeOptions}
-            />
-            <span className={meta}>
-              {dictDialog?.mode === "edit"
-                ? "改类型会把该选项移到另一组；已在客户档案中用它的记录仍保留原编码"
-                : "决定这组选项用在哪里；括号里是程序内部标识"}
-            </span>
-          </label>
-          <label>
-            <span className={fieldLabel}>编码</span>
-            <input
-              className={input}
-              value={dictCode}
-              onChange={(event) => setDictCode(event.target.value)}
-              maxLength={40}
-              disabled={dictDialog?.mode === "edit"}
-              placeholder="留空自动按显示名称生成"
-            />
-            <span className={meta}>真正存进数据库的值，创建后不可修改</span>
-          </label>
-          <label>
-            <span className={fieldLabel}>显示名称 *</span>
-            <input
-              className={input}
-              value={dictLabel}
-              onChange={(event) => setDictLabel(event.target.value)}
-              maxLength={80}
-              placeholder="如：A 级（重点客户）"
-            />
-          </label>
-          <label>
-            <span className={fieldLabel}>排序</span>
-            <input
-              className={input}
-              type="number"
-              min={0}
-              max={9999}
-              value={dictSort}
-              onChange={(event) => setDictSort(event.target.value)}
-            />
-          </label>
-          <label className="flex items-center gap-2 sm:col-span-2">
-            <input
-              type="checkbox"
-              className="h-4 w-4 rounded border-zinc-300"
-              checked={dictEnabled}
-              onChange={(event) => setDictEnabled(event.target.checked)}
-            />
-            <span className="text-[12px] text-zinc-600">启用（停用后不再出现在新建表单）</span>
-          </label>
+      {dictSheetType ? (
+        <div
+          className="fixed inset-0 z-[80]"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${sheetLabel} 自定义选项`}
+        >
+          <button
+            type="button"
+            aria-label="关闭"
+            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
+            onClick={() => {
+              if (!pending) {
+                closeDictSheet();
+              }
+            }}
+          />
+          <aside className="absolute inset-y-0 right-0 flex w-full max-w-md animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-[15px] font-semibold tracking-tight text-zinc-900">
+                  {sheetLabel}
+                  <span className="ml-1.5 text-[12px] font-normal text-zinc-400">
+                    （{sheetItems.length} 项）
+                  </span>
+                </h2>
+                <p className="mt-0.5 text-[11px] text-zinc-500">{dictSheetType}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!pending) {
+                    closeDictSheet();
+                  }
+                }}
+                aria-label="关闭"
+                className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {inline ? (
+              <p className="border-b border-rose-100 bg-rose-50 px-5 py-2 text-[12px] leading-relaxed text-rose-600">
+                {inline}
+              </p>
+            ) : null}
+
+            {dictDialog ? (
+              <>
+                <div className="flex-1 overflow-y-auto px-5 py-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[13px] font-semibold text-zinc-900">
+                      {dictDialog.mode === "edit" ? "编辑选项" : "新增选项"}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setDictDialog(null)}
+                      disabled={pending}
+                      className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800 disabled:opacity-40"
+                    >
+                      返回列表
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                    同一类型下编码唯一；改编码会把客户档案里的旧编码一并改掉
+                  </p>
+
+                  <div className="mt-4 grid gap-3.5">
+                    <label>
+                      <span className={fieldLabel}>选项类型 *</span>
+                      <Select
+                        value={dictType}
+                        onValueChange={setDictType}
+                        className="w-full"
+                        disabled={dictUsage > 0}
+                        options={typeOptions}
+                      />
+                      <span className={meta}>
+                        {dictUsage > 0
+                          ? `已有 ${dictUsage} 条客户档案使用该选项，不能更换类型`
+                          : editingDict
+                            ? nextTypeCode
+                              ? `改类型后编码会自动变为 ${nextTypeCode}`
+                              : "改类型会把该选项移到另一组"
+                            : "决定这组选项用在哪里；括号里是程序内部标识"}
+                      </span>
+                    </label>
+                    <label>
+                      <span className={fieldLabel}>编码</span>
+                      <input
+                        className={input}
+                        value={dictCode}
+                        onChange={(event) => setDictCode(event.target.value.toLowerCase())}
+                        maxLength={CRM_DICTIONARY_CODE_MAX}
+                        placeholder="留空自动生成，如 ct_jxs"
+                      />
+                      <span className={meta}>
+                        {editingDict && dictUsage > 0 && dictCodeTouched
+                          ? `保存后这 ${dictUsage} 条客户档案的编码会一并改为 ${dictCode.trim() || "新编码"}`
+                          : editingDict
+                            ? `当前 ${dictUsage} 条客户档案使用该编码；建议 2~8 位，改动会同步档案`
+                            : "存进数据库的值，建议 2~8 位短码；留空按「类型别名_拼音首字母」生成"}
+                      </span>
+                    </label>
+                    <label>
+                      <span className={fieldLabel}>显示名称 *</span>
+                      <input
+                        className={input}
+                        value={dictLabel}
+                        onChange={(event) => setDictLabel(event.target.value)}
+                        maxLength={80}
+                        placeholder="如：A 级（重点客户）"
+                      />
+                    </label>
+                    <label>
+                      <span className={fieldLabel}>排序</span>
+                      <input
+                        className={input}
+                        type="number"
+                        min={0}
+                        max={9999}
+                        value={dictSort}
+                        onChange={(event) => setDictSort(event.target.value)}
+                      />
+                    </label>
+                    <div className="flex items-center justify-between gap-3 rounded-xl bg-apple-canvas px-3.5 py-2.5">
+                      <div>
+                        <p className="text-[12px] font-medium text-zinc-900">启用该选项</p>
+                        <p className="mt-0.5 text-[11px] text-zinc-500">停用后不再出现在新建表单</p>
+                      </div>
+                      <Switch checked={dictEnabled} onChange={setDictEnabled} label="启用该选项" />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2.5 border-t border-black/[0.05] px-5 py-3.5">
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => setDictDialog(null)}
+                    disabled={pending}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className={btnBlue}
+                    onClick={submitDict}
+                    disabled={pending || !dictType.trim() || !dictLabel.trim()}
+                  >
+                    {pending ? "保存中…" : "保存"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-3 px-5 py-3">
+                  <p className="text-[11px] text-zinc-500">
+                    {sheetEnabled} 启用 · {sheetItems.length - sheetEnabled} 停用
+                  </p>
+                  <button
+                    type="button"
+                    className={btnBlue}
+                    onClick={openCreateDict}
+                    disabled={!dictEditable || pending}
+                  >
+                    新增选项
+                  </button>
+                </div>
+                <ul className="flex-1 divide-y divide-black/[0.04] overflow-y-auto border-t border-black/[0.05]">
+                  {sheetItems.length === 0 ? (
+                    <li className="px-5 py-12 text-center text-[12px] text-zinc-500">
+                      该分类下还没有选项。
+                    </li>
+                  ) : (
+                    sheetItems.map((item) => (
+                      <li key={item.id} className="flex items-center gap-3 px-5 py-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[13px] text-zinc-900">{item.label}</p>
+                          <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                            {item.code} · {item.usage > 0 ? `${item.usage} 条在用` : "未使用"}
+                          </p>
+                        </div>
+                        <Switch
+                          checked={item.enabled}
+                          onChange={() => toggleDictEnabled(item)}
+                          disabled={!dictEditable || pending}
+                          label={`${item.enabled ? "停用" : "启用"} ${item.label}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => openEditDict(item)}
+                          disabled={!dictEditable || pending}
+                          className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:opacity-40"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInline(null);
+                            setDictDeleteTarget(item);
+                          }}
+                          disabled={!dictEditable || pending || item.usage > 0}
+                          className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        >
+                          删除
+                        </button>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </>
+            )}
+          </aside>
         </div>
-      </Modal>
+      ) : null}
 
       <Modal
         open={policyDialog !== null}
@@ -615,6 +944,9 @@ export function CrmSettingsClient({
         }}
         footer={
           <>
+            {inline ? (
+              <p className="mr-auto max-w-[62%] text-[12px] leading-relaxed text-rose-600">{inline}</p>
+            ) : null}
             <button type="button" className={btnGhost} onClick={() => setPolicyDialog(null)} disabled={pending}>
               取消
             </button>
@@ -694,6 +1026,9 @@ export function CrmSettingsClient({
         }}
         footer={
           <>
+            {inline ? (
+              <p className="mr-auto max-w-[62%] text-[12px] leading-relaxed text-rose-600">{inline}</p>
+            ) : null}
             <button type="button" className={btnGhost} onClick={() => setCapDialog(null)} disabled={pending}>
               取消
             </button>
@@ -778,7 +1113,31 @@ export function CrmSettingsClient({
             setRemoveTarget(null);
           }
         }}
-      />
+      >
+        {inline ? (
+          <p className="mt-1 text-[12px] leading-relaxed text-rose-600">{inline}</p>
+        ) : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dictDeleteTarget !== null}
+        title={`删除选项「${dictDeleteTarget?.label ?? ""}」？`}
+        description={`编码 ${dictDeleteTarget?.code ?? ""} 未被客户档案引用，删除后不可恢复；只是不想再选到它时用「停用」即可。`}
+        confirmLabel="删除"
+        danger
+        pending={pending}
+        onConfirm={confirmDeleteDict}
+        onCancel={() => {
+          if (!pending) {
+            setDictDeleteTarget(null);
+          }
+        }}
+      >
+        {inline ? (
+          <p className="mt-1 text-[12px] leading-relaxed text-rose-600">{inline}</p>
+        ) : null}
+      </ConfirmDialog>
+
     </div>
   );
 }

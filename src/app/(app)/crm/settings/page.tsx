@@ -37,6 +37,12 @@ interface DictionaryQueryRow {
   enabled: boolean;
 }
 
+interface DictionaryUsageQueryRow {
+  dict_type: string;
+  code: string;
+  total: number;
+}
+
 interface DepartmentQueryRow {
   id: string;
   name: string;
@@ -88,66 +94,100 @@ export default async function CrmSettingsPage() {
       return null;
     }
 
-    const [dictionaries, departments, policies, caps, members, codeRules] = await Promise.all([
+    // 同一个事务连接上不能并发执行查询（pg@9 会直接报错），这里按顺序串行读取
+    const dictionaries =
       canDict || canPool || canCap
-        ? client.query<DictionaryQueryRow>(
+        ? await client.query<DictionaryQueryRow>(
             `select id, dict_type, code, label, sort, enabled
                from trade_dictionaries
               where tenant_id = $1
               order by dict_type, sort, code`,
             [context.tenantId],
           )
-        : Promise.resolve({ rows: [] as DictionaryQueryRow[] }),
-      canPool
-        ? client.query<DepartmentQueryRow>(
-            `select id, name, app.can_write(id) as can_write
-               from departments
-              where tenant_id = $1
-              order by name`,
-            [context.tenantId],
-          )
-        : Promise.resolve({ rows: [] as DepartmentQueryRow[] }),
-      canPool
-        ? client.query<PolicyQueryRow>(
-            `select department_id, holder_cap, manager_holder_cap,
-                    key_grade_threshold, key_pending_ttl_days, claim_mode
-               from crm_pool_policies
-              where tenant_id = $1`,
-            [context.tenantId],
-          )
-        : Promise.resolve({ rows: [] as PolicyQueryRow[] }),
-      canCap
-        ? client.query<HolderCapQueryRow>(
-            `select c.user_id, u.name as user_name, c.holder_cap, c.reason, c.valid_until
-               from crm_holder_caps c
-               left join users u on u.id = c.user_id
-              where c.tenant_id = $1
-              order by u.name nulls last`,
-            [context.tenantId],
-          )
-        : Promise.resolve({ rows: [] as HolderCapQueryRow[] }),
-      canCap
-        ? client.query<MemberQueryRow>(
-            `select u.id, u.name, d.name as department_name
-               from memberships m
-               join users u on u.id = m.user_id
-               join departments d on d.id = m.department_id
-              where m.tenant_id = $1
-                and m.status = 'active'
-                and u.status = 'active'
-              order by d.name, u.name nulls last`,
-            [context.tenantId],
-          )
-        : Promise.resolve({ rows: [] as MemberQueryRow[] }),
-      canDict
-        ? client.query<CodeRuleQueryRow>(
-            `select code_type, prefix
-               from trade_code_rules
-              where tenant_id = $1`,
-            [context.tenantId],
-          )
-        : Promise.resolve({ rows: [] as CodeRuleQueryRow[] }),
-    ]);
+        : { rows: [] as DictionaryQueryRow[] };
+    const dictionaryUsage = canDict
+      ? await client.query<DictionaryUsageQueryRow>(
+          `select 'customer_grade' as dict_type, grade as code, count(*)::int as total
+             from crm_accounts
+            where tenant_id = $1 and coalesce(grade, '') <> ''
+            group by grade
+           union all
+           select 'customer_type', customer_type, count(*)::int
+             from crm_accounts
+            where tenant_id = $1 and coalesce(customer_type, '') <> ''
+            group by customer_type
+           union all
+           select 'customer_source', source, count(*)::int
+             from crm_accounts
+            where tenant_id = $1 and coalesce(source, '') <> ''
+            group by source
+           union all
+           select 'customer_region', region, count(*)::int
+             from crm_accounts
+            where tenant_id = $1 and coalesce(region, '') <> ''
+            group by region
+           union all
+           select 'customer_country', country, count(*)::int
+             from crm_accounts
+            where tenant_id = $1 and coalesce(country, '') <> ''
+            group by country
+           union all
+           select 'pool_release_reason', released_reason, count(*)::int
+             from crm_accounts
+            where tenant_id = $1 and coalesce(released_reason, '') <> ''
+            group by released_reason`,
+          [context.tenantId],
+        )
+      : { rows: [] as DictionaryUsageQueryRow[] };
+    const departments = canPool
+      ? await client.query<DepartmentQueryRow>(
+          `select id, name, app.can_write(id) as can_write
+             from departments
+            where tenant_id = $1
+            order by name`,
+          [context.tenantId],
+        )
+      : { rows: [] as DepartmentQueryRow[] };
+    const policies = canPool
+      ? await client.query<PolicyQueryRow>(
+          `select department_id, holder_cap, manager_holder_cap,
+                  key_grade_threshold, key_pending_ttl_days, claim_mode
+             from crm_pool_policies
+            where tenant_id = $1`,
+          [context.tenantId],
+        )
+      : { rows: [] as PolicyQueryRow[] };
+    const caps = canCap
+      ? await client.query<HolderCapQueryRow>(
+          `select c.user_id, u.name as user_name, c.holder_cap, c.reason, c.valid_until
+             from crm_holder_caps c
+             left join users u on u.id = c.user_id
+            where c.tenant_id = $1
+            order by u.name nulls last`,
+          [context.tenantId],
+        )
+      : { rows: [] as HolderCapQueryRow[] };
+    const members = canCap
+      ? await client.query<MemberQueryRow>(
+          `select u.id, u.name, d.name as department_name
+             from memberships m
+             join users u on u.id = m.user_id
+             join departments d on d.id = m.department_id
+            where m.tenant_id = $1
+              and m.status = 'active'
+              and u.status = 'active'
+            order by d.name, u.name nulls last`,
+          [context.tenantId],
+        )
+      : { rows: [] as MemberQueryRow[] };
+    const codeRules = canDict
+      ? await client.query<CodeRuleQueryRow>(
+          `select code_type, prefix
+             from trade_code_rules
+            where tenant_id = $1`,
+          [context.tenantId],
+        )
+      : { rows: [] as CodeRuleQueryRow[] };
 
     return {
       canDict,
@@ -155,6 +195,7 @@ export default async function CrmSettingsPage() {
       canCap,
       isL1: context.accessLevel === "L1",
       dictionaries: dictionaries.rows,
+      dictionaryUsage: dictionaryUsage.rows,
       departments: departments.rows,
       policies: policies.rows,
       caps: caps.rows,
@@ -171,6 +212,10 @@ export default async function CrmSettingsPage() {
     );
   }
 
+  const usageByKey = new Map(
+    data.dictionaryUsage.map((row) => [`${row.dict_type}:${row.code}`, row.total]),
+  );
+
   const dictionaries: DictionaryItem[] = data.dictionaries.map((row) => ({
     id: row.id,
     dictType: row.dict_type,
@@ -178,6 +223,7 @@ export default async function CrmSettingsPage() {
     label: row.label,
     sort: row.sort,
     enabled: row.enabled,
+    usage: usageByKey.get(`${row.dict_type}:${row.code}`) ?? 0,
   }));
 
   const policyByDepartment = new Map(data.policies.map((row) => [row.department_id, row]));

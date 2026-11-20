@@ -31,6 +31,21 @@ export async function requestCancel(context: UserContext, runId: string): Promis
       return false;
     }
 
+    // 排队中的任务由业务侧直接收口：没有 worker 消费时，只写 cancel 标记
+    // 会让 run 永远停在 queued，前端输入框也会一直处于锁定状态。
+    if (row.status === "queued") {
+      const updated = await client.query(
+        `update runs
+            set status = 'cancelled',
+                cancel_requested_at = coalesce(cancel_requested_at, now()),
+                finished_at = now(),
+                lease_until = null
+          where id = $1 and status = 'queued'`,
+        [runId],
+      );
+      return (updated.rowCount ?? 0) > 0;
+    }
+
     await client.query(
       `update runs set cancel_requested_at = now() where id = $1 and cancel_requested_at is null`,
       [runId],

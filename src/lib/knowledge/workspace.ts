@@ -125,27 +125,28 @@ const NODE_LIMIT = 500;
 /** 左侧目录：共享区 + 部门 → 岗位 → 10 个标准目录 */
 export async function loadWorkspaceTree(context: UserContext): Promise<WorkspaceTree> {
   return withUserContext(context, async (client) => {
-    const [departments, roles, documents, cards] = await Promise.all([
-      client.query<DepartmentRow>(`select id, name from departments order by sort_order, name`),
-      client.query<RoleRow>(
-        `select distinct department_id, trim(position) as role
-           from memberships
-          where status = 'active' and nullif(trim(position), '') is not null`,
-      ),
-      client.query<NodeRow>(
-        `select id, title, status, department_id, role_key, folder_key, visibility, deleted_at
-           from documents
-          order by created_at desc
-          limit ${NODE_LIMIT}`,
-      ),
-      client.query<NodeRow>(
-        `select id, title, status, department_id, role_key, folder_key, visibility
-           from knowledge_cards
-          where status in ('pending', 'confirmed', 'dropped')
-          order by created_at desc
-          limit ${NODE_LIMIT}`,
-      ),
-    ]);
+    // 同一个事务连接上不能并发执行查询（pg@9 会直接报错），这里按顺序串行读取
+    const departments = await client.query<DepartmentRow>(
+      `select id, name from departments order by sort_order, name`,
+    );
+    const roles = await client.query<RoleRow>(
+      `select distinct department_id, trim(position) as role
+         from memberships
+        where status = 'active' and nullif(trim(position), '') is not null`,
+    );
+    const documents = await client.query<NodeRow>(
+      `select id, title, status, department_id, role_key, folder_key, visibility, deleted_at
+         from documents
+        order by created_at desc
+        limit ${NODE_LIMIT}`,
+    );
+    const cards = await client.query<NodeRow>(
+      `select id, title, status, department_id, role_key, folder_key, visibility
+         from knowledge_cards
+        where status in ('pending', 'confirmed', 'dropped')
+        order by created_at desc
+        limit ${NODE_LIMIT}`,
+    );
 
     const sharedFolders = folderMap();
     const deptTree = new Map<
@@ -654,19 +655,18 @@ const GRAPH_DOCUMENT_LIMIT = 24;
 /** 图谱关系：卡片 ↔ 证据 ↔ 文档，外加卡片之间的冲突边 */
 export async function loadKnowledgeGraph(context: UserContext): Promise<GraphData> {
   return withUserContext(context, async (client) => {
-    const [cards, totals] = await Promise.all([
-      client.query<{ id: string; title: string; status: string; conflict_with: string[] }>(
-        `select id, title, status, conflict_with
-           from knowledge_cards
-          where status in ('pending', 'confirmed')
-          order by (status = 'confirmed') desc, updated_at desc
-          limit ${GRAPH_CARD_LIMIT}`,
-      ),
-      client.query<{ cards: string; documents: string }>(
-        `select (select count(*) from knowledge_cards where status in ('pending', 'confirmed'))::text as cards,
-                (select count(*) from documents)::text as documents`,
-      ),
-    ]);
+    // 同一个事务连接上不能并发执行查询（pg@9 会直接报错），这里按顺序串行读取
+    const cards = await client.query<{ id: string; title: string; status: string; conflict_with: string[] }>(
+      `select id, title, status, conflict_with
+         from knowledge_cards
+        where status in ('pending', 'confirmed')
+        order by (status = 'confirmed') desc, updated_at desc
+        limit ${GRAPH_CARD_LIMIT}`,
+    );
+    const totals = await client.query<{ cards: string; documents: string }>(
+      `select (select count(*) from knowledge_cards where status in ('pending', 'confirmed'))::text as cards,
+              (select count(*) from documents)::text as documents`,
+    );
 
     const cardIds = cards.rows.map((row) => row.id);
     const nodes = new Map<string, GraphNode>();

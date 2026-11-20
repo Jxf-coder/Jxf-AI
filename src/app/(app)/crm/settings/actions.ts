@@ -6,6 +6,11 @@ import { pinyin } from "pinyin-pro";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import {
+  CRM_DICTIONARY_CODE_MAX,
+  crmDictionaryCodePrefix,
+  findCrmDictionaryType,
+} from "@/lib/crm/dictionary";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -14,22 +19,35 @@ type ActionResult = { ok: true; message: string } | { ok: false; message: string
 
 const CLAIM_MODES = new Set(["self", "assign"]);
 
-/** 由显示名称生成编码：「经销商」→ jing-xiao-shang，纯符号时退回 item-<时间> */
-function codeFromLabel(label: string): string {
+/** 取显示名称的拼音首字母：「经销商」→ jxs；非中文连续串按整段取首字母 */
+function initialsFromLabel(label: string): string {
   const syllables = pinyin(label, {
     toneType: "none",
     type: "array",
     nonZh: "consecutive",
   });
-  const slug = syllables
-    .join("-")
+  return syllables
+    .map((syllable) => syllable.trim().charAt(0))
+    .join("")
     .toLowerCase()
-    .replace(/ü/g, "v")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-  return slug || `item-${Date.now().toString(36)}`;
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, CRM_DICTIONARY_CODE_MAX - 3);
+}
+
+/** 默认编码：类型别名 + 首字母，如经销商 → ct_jxs；纯符号时退回随机短码 */
+function defaultDictionaryCode(dictType: string, label: string): string {
+  const prefix = crmDictionaryCodePrefix(dictType);
+  const initials = initialsFromLabel(label) || Date.now().toString(36).slice(-4);
+  return `${prefix}${initials}`.slice(0, CRM_DICTIONARY_CODE_MAX);
+}
+
+function assertDictionaryCode(code: string): void {
+  if (!code || code.length > CRM_DICTIONARY_CODE_MAX) {
+    throw new Error(`选项编码必填且不超过 ${CRM_DICTIONARY_CODE_MAX} 个字符`);
+  }
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(code)) {
+    throw new Error("选项编码只能使用小写字母、数字、下划线和短横线");
+  }
 }
 
 function text(value: unknown): string {
@@ -50,9 +68,10 @@ function toInt(value: unknown, field: string, min: number, max: number): number 
 function refresh(): void {
   revalidatePath("/crm/settings");
   revalidatePath("/crm/accounts");
+  revalidatePath("/crm/archives");
 }
 
-/** 字典项新增 / 修改：租户级配置，库策略只允许 L1 写入 */
+/** 自定义选项新增 / 修改：租户级配置，库策略只允许 L1 写入 */
 export async function saveDictionaryItem(input: {
   id?: string;
   dictType: string;
@@ -68,24 +87,169 @@ export async function saveDictionaryItem(input: {
 
     const id = text(input.id);
     const dictType = text(input.dictType);
-    const rawCode = text(input.code);
+    const rawCode = text(input.code).toLowerCase();
     const label = text(input.label);
     const sort = toInt(input.sort ?? 0, "排序", 0, 9999);
     const enabled = Boolean(input.enabled);
-    const autoCode = !id && !rawCode;
-    const code = rawCode || (id ? "" : codeFromLabel(label));
 
     if (!dictType || dictType.length > 40) {
-      throw new Error("字典类型必填且不超过 40 字符");
-    }
-    if (!id && (!code || code.length > 40)) {
-      throw new Error("字典编码必填且不超过 40 字符");
+      throw new Error("选项类型必填且不超过 40 字符");
     }
     if (!label || label.length > 80) {
       throw new Error("显示名称必填且不超过 80 字符");
     }
     if (context.accessLevel !== "L1") {
-      throw new Error("字典是租户级配置，只有 L1 可以保存");
+      throw new Error("自定义选项是租户级配置，只有 L1 可以保存");
+    }
+
+    let message = "选项已新增";
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      if (!id) {
+        const code = rawCode || defaultDictionaryCode(dictType, label);
+        assertDictionaryCode(code);
+        try {
+          await client.query(
+            `insert into trade_dictionaries (tenant_id, dict_type, code, label, sort, enabled)
+             values ($1, $2, $3, $4, $5, $6)`,
+            [context.tenantId, dictType, code, label, sort, enabled],
+          );
+        } catch (error) {
+          if ((error as { code?: string }).code === "23505") {
+            throw new Error("同一类型下该编码已存在");
+          }
+          throw error;
+        }
+
+        await auditInTx(client, context, {
+          actorUserId: context.userId,
+          departmentId: context.activeDepartmentId,
+          action: "crm.dictionary_created",
+          targetType: "trade_dictionary",
+          payload: { dictType, code, label, sort, enabled },
+        });
+        message = rawCode ? "选项已新增" : `选项已新增，编码为 ${code}`;
+        return;
+      }
+
+      const existing = await client.query<{ dict_type: string; code: string }>(
+        "select dict_type, code from trade_dictionaries where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      const row = existing.rows[0];
+      if (!row) {
+        throw new Error("选项不存在或无权修改");
+      }
+
+      const previousType = row.dict_type;
+      const previousCode = row.code;
+      const meta = findCrmDictionaryType(previousType);
+
+      // 引用面：该编码在客户档案对应列里被多少条记录使用
+      let usage = 0;
+      if (meta) {
+        const used = await client.query<{ total: number }>(
+          `select count(*)::int as total
+             from crm_accounts
+            where tenant_id = $1 and ${meta.column} = $2`,
+          [context.tenantId, previousCode],
+        );
+        usage = used.rows[0]?.total ?? 0;
+      }
+
+      if (dictType !== previousType && usage > 0) {
+        throw new Error(`该选项已有 ${usage} 条客户档案使用，不能更换选项类型`);
+      }
+
+      let code = rawCode || previousCode;
+      if (!rawCode && dictType !== previousType) {
+        const oldPrefix = crmDictionaryCodePrefix(previousType);
+        const rest = previousCode.startsWith(oldPrefix)
+          ? previousCode.slice(oldPrefix.length)
+          : previousCode;
+        code = `${crmDictionaryCodePrefix(dictType)}${rest}`.slice(0, CRM_DICTIONARY_CODE_MAX);
+      }
+      assertDictionaryCode(code);
+
+      const codeChanged = code !== previousCode;
+      let affected = 0;
+
+      try {
+        const updated = await client.query(
+          `update trade_dictionaries
+              set dict_type = $1, code = $2, label = $3, sort = $4, enabled = $5, updated_at = now()
+            where id = $6 and tenant_id = $7`,
+          [dictType, code, label, sort, enabled, id, context.tenantId],
+        );
+        if (updated.rowCount === 0) {
+          throw new Error("选项不存在或无权修改");
+        }
+        if (codeChanged && meta) {
+          const cascade = await client.query(
+            `update crm_accounts
+                set ${meta.column} = $1
+              where tenant_id = $2 and ${meta.column} = $3`,
+            [code, context.tenantId, previousCode],
+          );
+          affected = cascade.rowCount ?? 0;
+        }
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") {
+          throw new Error("同一类型下该编码已存在");
+        }
+        throw error;
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "crm.dictionary_updated",
+        targetType: "trade_dictionary",
+        targetId: id,
+        payload: {
+          dictType,
+          code,
+          label,
+          sort,
+          enabled,
+          previousDictType: previousType,
+          previousCode,
+          affectedAccounts: affected,
+        },
+      });
+
+      message =
+        affected > 0
+          ? `选项已更新，${affected} 条客户档案的编码已同步为 ${code}`
+          : "选项已更新";
+    });
+
+    refresh();
+    return { ok: true, message };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 自定义选项删除：只允许删除没有任何客户档案引用的项，引用中的请先停用 */
+export async function deleteDictionaryItem(input: { id: string }): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(input.id);
+
+    if (!id) {
+      throw new Error("缺少选项");
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("自定义选项是租户级配置，只有 L1 可以删除");
     }
 
     await withUserContext(context, async (client) => {
@@ -95,57 +259,46 @@ export async function saveDictionaryItem(input: {
         departmentId: context.activeDepartmentId,
       });
 
-      if (id) {
-        try {
-          const updated = await client.query(
-            `update trade_dictionaries
-                set dict_type = $1, label = $2, sort = $3, enabled = $4, updated_at = now()
-              where id = $5 and tenant_id = $6`,
-            [dictType, label, sort, enabled, id, context.tenantId],
-          );
-          if (updated.rowCount === 0) {
-            throw new Error("字典项不存在或无权修改");
-          }
-        } catch (error) {
-          if ((error as { code?: string }).code === "23505") {
-            throw new Error("目标类型下该编码已存在，请先停用或修改另一条");
-          }
-          throw error;
-        }
-      } else {
-        try {
-          await client.query(
-            `insert into trade_dictionaries (tenant_id, dict_type, code, label, sort, enabled)
-             values ($1, $2, $3, $4, $5, $6)`,
-            [context.tenantId, dictType, code, label, sort, enabled],
-          );
-        } catch (error) {
-          if ((error as { code?: string }).code === "23505") {
-            throw new Error("同一字典类型下该编码已存在");
-          }
-          throw error;
+      const existing = await client.query<{ dict_type: string; code: string; label: string }>(
+        "select dict_type, code, label from trade_dictionaries where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      const row = existing.rows[0];
+      if (!row) {
+        throw new Error("选项不存在或无权删除");
+      }
+
+      const meta = findCrmDictionaryType(row.dict_type);
+      if (meta) {
+        const used = await client.query<{ total: number }>(
+          `select count(*)::int as total
+             from crm_accounts
+            where tenant_id = $1 and ${meta.column} = $2`,
+          [context.tenantId, row.code],
+        );
+        const usage = used.rows[0]?.total ?? 0;
+        if (usage > 0) {
+          throw new Error(`该选项仍有 ${usage} 条客户档案在用，不能删除；可以先停用`);
         }
       }
+
+      await client.query("delete from trade_dictionaries where id = $1 and tenant_id = $2", [
+        id,
+        context.tenantId,
+      ]);
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId: context.activeDepartmentId,
-        action: id ? "crm.dictionary_updated" : "crm.dictionary_created",
+        action: "crm.dictionary_deleted",
         targetType: "trade_dictionary",
-        targetId: id || undefined,
-        payload: { dictType, code, label, sort, enabled },
+        targetId: id,
+        payload: { dictType: row.dict_type, code: row.code, label: row.label },
       });
     });
 
     refresh();
-    return {
-      ok: true,
-      message: id
-        ? "字典项已更新"
-        : autoCode
-          ? `字典项已新增，编码为 ${code}`
-          : "字典项已新增",
-    };
+    return { ok: true, message: "选项已删除" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

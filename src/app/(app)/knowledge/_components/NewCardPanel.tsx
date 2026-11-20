@@ -47,7 +47,7 @@ export function NewCardPanel() {
 
   return (
     <details className="mt-3 rounded-2xl border border-dashed border-black/[0.08] px-3.5 py-3">
-      <summary className="cursor-pointer text-[13px] font-medium text-zinc-800">手写一张知识卡</summary>
+      <summary className="cursor-pointer text-[13px] font-medium text-zinc-800 transition-colors hover:text-zinc-950">手写一张知识卡</summary>
 
       <div className={`${formGrid} mt-3`}>
         <Field label="类型">

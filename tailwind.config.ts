@@ -31,6 +31,15 @@ const config: Config = {
         pill: "0 1px 2px rgba(0, 0, 0, 0.06)",
         "focus-blue": "0 0 0 3px rgba(0, 113, 227, 0.18)",
       },
+      keyframes: {
+        "sheet-in": {
+          from: { transform: "translateX(100%)" },
+          to: { transform: "translateX(0)" },
+        },
+      },
+      animation: {
+        "sheet-in": "sheet-in 0.26s cubic-bezier(0.25, 0.8, 0.3, 1)",
+      },
     },
   },
 };

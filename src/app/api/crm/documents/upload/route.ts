@@ -151,7 +151,7 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, error: toPermissionMessage(error) }, { status: 400 });
   }
 
-  revalidatePath(`/crm/accounts/${accountId}`);
+  revalidatePath(`/crm/archives/${accountId}`);
   return Response.json({ ok: true, message: `已上传「${name}」` });
 }
 

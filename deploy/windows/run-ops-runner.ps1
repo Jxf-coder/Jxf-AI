@@ -14,7 +14,7 @@ $logFile = Join-Path $logDir "ops-runner.log"
 
 while ($true) {
   "[$(Get-Date -Format o)] starting ops:runner" | Out-File -FilePath $logFile -Append -Encoding utf8
-  & npm.cmd run ops:runner *>> $logFile
+  & npm.cmd run ops:runner 2>&1 | Out-File -FilePath $logFile -Append -Encoding utf8
   $code = $LASTEXITCODE
   "[$(Get-Date -Format o)] ops:runner exited with $code, restart in 10s" |
     Out-File -FilePath $logFile -Append -Encoding utf8

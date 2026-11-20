@@ -5,7 +5,17 @@ const nextConfig: NextConfig = {
   output: "standalone",
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["pg"],
+  serverExternalPackages: ["pg", "imapflow", "mailparser"],
+  experimental: {
+    // 写邮件附件经 Server Action 上传：单封最多 40MB，留一点表单开销
+    serverActions: {
+      bodySizeLimit: "45mb",
+    },
+    // 中间件会克隆请求体再转发，Next 默认只保留前 10MB，
+    // 超限时正文被静默截断，Server Action 会报 "Unexpected end of form"。
+    // 必须高于上面的 45MB 上限，否则带附件发信会在解析阶段失败。
+    middlewareClientMaxBodySize: "50mb",
+  },
   logging: {
     fetches: { fullUrl: false },
   },

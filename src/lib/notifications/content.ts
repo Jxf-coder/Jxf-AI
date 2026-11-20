@@ -7,7 +7,7 @@
  * - 企微：markdown 消息
  */
 
-export const SUBSCRIPTION_EVENTS = ["mcp_health", "ops_task", "pipeline"] as const;
+export const SUBSCRIPTION_EVENTS = ["mcp_health", "ops_task", "pipeline", "mail_reminder"] as const;
 
 export type SubscriptionEventKey = (typeof SUBSCRIPTION_EVENTS)[number];
 
@@ -18,6 +18,7 @@ export const SUBSCRIPTION_EVENT_LABELS: Record<SubscriptionEventKey, string> = {
   mcp_health: "连接器异常/恢复",
   ops_task: "运维任务失败",
   pipeline: "产线失败",
+  mail_reminder: "客户邮件未回复",
 };
 
 export type NotificationSeverity = "info" | "warn" | "error";
@@ -60,6 +61,18 @@ export interface PipelineFailureLike {
   step: string | null;
   error: string | null;
   runId?: string | null;
+}
+
+export interface MailUnrepliedItem {
+  subject: string;
+  fromAddr: string;
+  accountEmail: string;
+  crmAccountName: string;
+  receivedAt: string;
+}
+
+export interface MailUnrepliedLike {
+  items: MailUnrepliedItem[];
 }
 
 const PREFIX = "[Jxf-AI]";
@@ -155,6 +168,40 @@ export function buildPipelineFailure(input: PipelineFailureLike): NotificationCo
       ...fields.map((field) => `${field.label}：${field.value}`),
       "",
       "后续步骤已停止；已派出的任务与交付物保留。可在「自动化」页查看运行记录。",
+      "",
+      "此消息由系统自动发送，请勿直接回复。",
+    ]),
+  };
+}
+
+/** 客户邮件超过 24 小时未回复的汇总提醒 */
+export function buildMailUnreplied(input: MailUnrepliedLike): NotificationContent {
+  const count = input.items.length;
+  const summary = `有 ${count} 封客户邮件超过 24 小时未回复。`;
+  const fields: NotificationField[] = input.items.slice(0, 5).map((item) => ({
+    label: item.crmAccountName || item.fromAddr,
+    value: `${item.subject}（${item.accountEmail}）`,
+  }));
+  if (count > fields.length) {
+    fields.push({ label: "其余", value: `还有 ${count - fields.length} 封未列出` });
+  }
+  return {
+    event: "mail_reminder",
+    title: `客户邮件未回复（${count}）`,
+    severity: "warn",
+    summary,
+    fields,
+    path: "/crm/mail?folder=unreplied",
+    text: joinText([
+      summary,
+      "",
+      ...input.items.slice(0, 5).map(
+        (item) =>
+          `- ${item.crmAccountName || item.fromAddr}：${item.subject}（${item.accountEmail}，${formatUtc(item.receivedAt)}）`,
+      ),
+      count > 5 ? `- 其余 ${count - 5} 封请到邮件中心查看` : null,
+      "",
+      "可在邮件中心「待回复」文件夹集中处理，回复后会自动从未回复列表移除。",
       "",
       "此消息由系统自动发送，请勿直接回复。",
     ]),

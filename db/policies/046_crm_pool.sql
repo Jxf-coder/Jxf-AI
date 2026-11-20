@@ -132,6 +132,7 @@ begin
          pool_status = 'private',
          protection_until = now() + interval '90 days',
          released_reason = null,
+         key_pending_at = null,
          updated_at = now()
    where id = p_account_id;
 
@@ -199,6 +200,7 @@ begin
          owner_user_id = null,
          protection_until = null,
          released_reason = v_reason,
+         key_pending_at = null,
          updated_at = now()
    where id = p_account_id;
 
@@ -279,6 +281,7 @@ begin
          pool_status = 'private',
          protection_until = now() + interval '90 days',
          released_reason = null,
+         key_pending_at = null,
          updated_at = now()
    where id = p_account_id;
 
@@ -365,6 +368,7 @@ begin
      set pool_status = v_next,
          owner_user_id = null,
          protection_until = null,
+         key_pending_at = null,
          updated_at = now()
    where id = p_account_id;
 
