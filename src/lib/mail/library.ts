@@ -10,6 +10,7 @@ import type { PoolClient } from "pg";
 import type { UserContext } from "@/lib/db/user-context";
 
 import type { MailComposeLibrary } from "./types";
+import { normalizeSignatureImageUrl } from "./signature";
 
 export async function loadMailComposeLibrary(
   client: PoolClient,
@@ -39,10 +40,11 @@ export async function loadMailComposeLibrary(
     is_default: boolean;
     image_name: string | null;
     image_storage_key: string | null;
+    image_url: string | null;
     updated_at: Date;
   }>(
     `select s.id, s.name, s.content, s.account_id, a.email as account_email,
-            s.is_default, s.image_name, s.image_storage_key, s.updated_at
+            s.is_default, s.image_name, s.image_storage_key, s.image_url, s.updated_at
        from mail_signatures s
        left join mail_accounts a on a.id = s.account_id
       where s.tenant_id = $1 and s.user_id = $2
@@ -69,20 +71,26 @@ export async function loadMailComposeLibrary(
       updatedAt: row.updated_at.toISOString(),
     })),
     quickReplies: quickReplies.rows,
-    signatures: signatures.rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      text: row.content,
-      accountId: row.account_id,
-      accountEmail: row.account_email ?? "",
-      isDefault: row.is_default,
-      // 带版本号，替换图片后浏览器不会继续用旧缓存
-      imageUrl:
-        row.image_storage_key && row.image_name
-          ? `/api/mail/signature/image/${row.id}?v=${row.updated_at.getTime()}`
-          : null,
-      imageName: row.image_name ?? "",
-      updatedAt: row.updated_at.toISOString(),
-    })),
+    signatures: signatures.rows.map((row) => {
+      // 公网图片地址优先：发信时按远程图片引用，不会出现在附件栏
+      const hostedImageUrl = normalizeSignatureImageUrl(row.image_url) || null;
+      return {
+        id: row.id,
+        name: row.name,
+        text: row.content,
+        accountId: row.account_id,
+        accountEmail: row.account_email ?? "",
+        isDefault: row.is_default,
+        // 带版本号，替换图片后浏览器不会继续用旧缓存
+        imageUrl:
+          hostedImageUrl ??
+          (row.image_storage_key && row.image_name
+            ? `/api/mail/signature/image/${row.id}?v=${row.updated_at.getTime()}`
+            : null),
+        hostedImageUrl,
+        imageName: row.image_name ?? "",
+        updatedAt: row.updated_at.toISOString(),
+      };
+    }),
   };
 }

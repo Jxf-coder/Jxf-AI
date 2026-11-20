@@ -1,12 +1,13 @@
 /**
- * 签名邮件正文的 HTML 版本：纯文本 + 一张内嵌图片。
+ * 签名邮件正文的 HTML 版本：纯文本 + 可选图片。
  *
- * 交互式发信与自动回复共用同一套渲染，保证两处字体、间距与 cid 一致。
+ * 交互式发信与自动回复共用同一套渲染，保证两处字体、间距一致。
  *
- * 内嵌图片要真正“贴在正文里”，必须同时满足：
- * - Content-ID 是带域名的合法 msg-id，否则 Foxmail / 网易 / Outlook 等客户端解析不到引用，会退回附件；
- * - 该 MIME 部分不带 filename，否则多数客户端会把签名图同时列进附件栏。
- * 因此 cid 每封信独立生成，附件部分用 `filename: false` 发送。
+ * 图片有两种引用方式，优先用公网 URL：
+ * - `buildSignatureUrlHtml`：`<img src="https://...">`，邮件里没有图片部件，
+ *   Gmail / Apple Mail / Outlook 都不会在附件栏列出签名图（推荐）；
+ * - `buildSignatureHtml`：cid 内嵌图片，离线也能看，但多数客户端会把它
+ *   额外列进附件栏（名称为图片文件名，某些客户端显示 noname）。
  */
 
 import { randomUUID } from "node:crypto";
@@ -20,15 +21,52 @@ export function signatureImageCid(domain: string): string {
   return `signature-${randomUUID()}@${host}`;
 }
 
-/** 正文纯文本 + 签名图片的 HTML 版本；保留原有换行 */
-export function buildSignatureHtml(text: string, cid: string): string {
-  const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** 只接受 http(s) 公网地址；不合法或过长时返回空串，由调用方回退到内嵌图片 */
+export function normalizeSignatureImageUrl(raw: string | null | undefined): string {
+  const value = (raw ?? "").trim();
+  if (!value || value.length > 2048) {
+    return "";
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return "";
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function escapeText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function wrapSignature(text: string, imageSrc: string): string {
   return [
     '<div style="white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang SC\',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">',
-    escaped,
+    escapeText(text),
     "</div>",
     '<div style="margin-top:12px">',
-    `<img src="cid:${cid}" alt="" style="max-width:480px;height:auto;border:0" />`,
+    `<img src="${escapeAttribute(imageSrc)}" alt="" style="max-width:480px;height:auto;border:0" />`,
     "</div>",
   ].join("");
+}
+
+/** 正文纯文本 + 签名图片的 HTML 版本；保留原有换行 */
+export function buildSignatureHtml(text: string, cid: string): string {
+  return wrapSignature(text, `cid:${cid}`);
+}
+
+/** 正文纯文本 + 公网图片地址的 HTML 版本；邮件里不带图片部件 */
+export function buildSignatureUrlHtml(text: string, url: string): string {
+  return wrapSignature(text, url);
 }

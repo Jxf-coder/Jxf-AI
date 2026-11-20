@@ -217,8 +217,9 @@ export interface OutgoingMail {
   /** 有内嵌图片时提供 HTML 版本，邮件客户端会优先渲染富文本 */
   html?: string;
   /**
-   * 附件列表。内嵌图片（签名）用 `cid` 引用时必须 `filename: false` 且 `inline`，
-   * 否则客户端会把它同时当作附件列出来。
+   * 附件列表。内嵌图片（签名）必须同时给 `cid`、`filename` 和 `inline`：
+   * 只给 cid 时 nodemailer 会把 related 放进 alternative，客户端还会把
+   * 内嵌图额外列成一个 `noname` 附件。
    */
   attachments?: {
     filename?: string | false;

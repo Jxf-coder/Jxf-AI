@@ -24,7 +24,7 @@ import { readMailAttachment } from "@/lib/mail/attachments";
 import { matchesMailBlocklist } from "@/lib/mail/blocklist";
 import { sendSmtpMail } from "@/lib/mail/connection";
 import { assertPublicMailHost } from "@/lib/mail/security";
-import { buildSignatureHtml, signatureImageCid } from "@/lib/mail/signature";
+import { buildSignatureHtml, buildSignatureUrlHtml, normalizeSignatureImageUrl, signatureImageCid } from "@/lib/mail/signature";
 import { decryptSecret } from "@/lib/settings/crypto";
 
 /** 单轮最多处理的邮箱数；每个邮箱最多回复几封，避免刚开启时瞬间群发 */
@@ -179,6 +179,11 @@ interface PreparedAccount {
   smtpHost: string;
   signatureText: string;
   signatureImageKey: string | null;
+  /** 公网图片地址：填了就按远程图片引用，邮件里不带图片部件 */
+  signatureImageUrl: string;
+  /** 签名图片原始文件名与类型：内嵌图必须带文件名，否则客户端会列为 noname 附件 */
+  signatureImageName: string;
+  signatureImageMime: string;
   replies: PreparedReply[];
 }
 
@@ -276,12 +281,18 @@ async function prepareAccount(
 
     let signatureText = "";
     let signatureImageKey: string | null = null;
+    let signatureImageUrl = "";
+    let signatureImageName = "";
+    let signatureImageMime = "";
     if (ruleRow.include_signature) {
       const signature = await client.query<{
         content: string;
         image_storage_key: string | null;
+        image_name: string | null;
+        image_mime: string | null;
+        image_url: string | null;
       }>(
-        `select content, image_storage_key
+        `select content, image_storage_key, image_name, image_mime, image_url
            from mail_signatures
           where tenant_id = $1 and user_id = $2 and is_default
             and (account_id = $3 or account_id is null)
@@ -291,6 +302,9 @@ async function prepareAccount(
       );
       signatureText = signature.rows[0]?.content?.trim() ?? "";
       signatureImageKey = signature.rows[0]?.image_storage_key ?? null;
+      signatureImageUrl = signature.rows[0]?.image_url ?? "";
+      signatureImageName = signature.rows[0]?.image_name ?? "";
+      signatureImageMime = signature.rows[0]?.image_mime ?? "";
     }
 
     const body = ruleRow.body.trim();
@@ -328,6 +342,9 @@ async function prepareAccount(
       cooldownHours: ruleRow.cooldown_hours,
       signatureText,
       signatureImageKey,
+      signatureImageUrl,
+      signatureImageName,
+      signatureImageMime,
       replies,
     };
   });
@@ -348,6 +365,9 @@ async function prepareAccount(
     smtpHost: prepared.smtpHost,
     signatureText: prepared.signatureText,
     signatureImageKey: prepared.signatureImageKey,
+    signatureImageUrl: prepared.signatureImageUrl,
+    signatureImageName: prepared.signatureImageName,
+    signatureImageMime: prepared.signatureImageMime,
     replies: prepared.replies,
   };
 }
@@ -359,11 +379,14 @@ async function claimAndSend(prepared: PreparedAccount, ownerUserId: string): Pro
   failed: number;
 }> {
   const smtpHost = await assertPublicMailHost(prepared.smtpHost);
-  const signatureImage = prepared.signatureImageKey
-    ? await readMailAttachment(prepared.signatureImageKey)
-        .then((object) => ({ bytes: object.body, mime: object.contentType || "image/png" }))
-        .catch(() => null)
-    : null;
+  // 公网图片地址优先：邮件里不带图片部件，收件端不会把签名图列成附件
+  const signatureUrl = normalizeSignatureImageUrl(prepared.signatureImageUrl);
+  const signatureImage =
+    !signatureUrl && prepared.signatureImageKey
+      ? await readMailAttachment(prepared.signatureImageKey)
+          .then((object) => ({ bytes: object.body, mime: object.contentType || "image/png" }))
+          .catch(() => null)
+      : null;
 
   const claimed = await withUserContext(prepared.context, async (client) => {
     const accepted: PreparedReply[] = [];
@@ -387,6 +410,11 @@ async function claimAndSend(prepared: PreparedAccount, ownerUserId: string): Pro
       const signatureCid = signatureImage
         ? signatureImageCid(prepared.config.email.split("@")[1] ?? "")
         : "";
+      // 内嵌图必须带文件名：缺名时客户端会把签名图额外列为 noname 附件
+      const signatureFilename = signatureImage
+        ? (prepared.signatureImageName || "").replace(/[\\/\r\n"]/g, "_").trim().slice(0, 120) ||
+          `signature.${((prepared.signatureImageMime || signatureImage.mime).split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png"}`
+        : "";
       const message = await sendSmtpMail(
         {
           host: smtpHost,
@@ -399,13 +427,19 @@ async function claimAndSend(prepared: PreparedAccount, ownerUserId: string): Pro
           from: prepared.config.email,
           to: [reply.fromAddr],
           subject: reply.subject,
-          text: reply.text,
-          html: signatureImage ? buildSignatureHtml(reply.text, signatureCid) : undefined,
+          // 同交互式发信：带内嵌签名图时只发 HTML，避免 related 被套进 alternative
+          // 导致客户端把签名图额外列为附件；公网图片地址可以同时带 text/plain
+          text: signatureImage ? "" : reply.text,
+          html: signatureUrl
+            ? buildSignatureUrlHtml(reply.text, signatureUrl)
+            : signatureImage
+              ? buildSignatureHtml(reply.text, signatureCid)
+              : undefined,
           attachments: signatureImage
             ? [
                 {
-                  // 签名图不能带 filename，否则客户端会把它同时列进附件栏
-                  filename: false as const,
+                  // 内嵌图必须同时有 cid 与文件名，缺名会客户端列为 noname 附件
+                  filename: signatureFilename,
                   content: Buffer.from(signatureImage.bytes),
                   contentType: signatureImage.mime,
                   cid: signatureCid,

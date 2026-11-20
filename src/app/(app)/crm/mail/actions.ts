@@ -14,7 +14,7 @@ import { mailAttachmentKey, putMailAttachment, readMailAttachment } from "@/lib/
 import { sendSmtpMail } from "@/lib/mail/connection";
 import { normalizeMailText, sanitizeMailHtml } from "@/lib/mail/sanitize";
 import { assertPublicMailHost } from "@/lib/mail/security";
-import { buildSignatureHtml, signatureImageCid } from "@/lib/mail/signature";
+import { buildSignatureHtml, buildSignatureUrlHtml, normalizeSignatureImageUrl, signatureImageCid } from "@/lib/mail/signature";
 import { recordSyncFailure, syncAccountMailboxes } from "@/lib/mail/sync-store";
 import type { MailBackfillTaskItem, MailMessageDetail } from "@/lib/mail/types";
 import { errorMessage, log } from "@/lib/logger";
@@ -296,28 +296,50 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
         ? await client.query<{
             image_storage_key: string | null;
             image_mime: string | null;
+            image_name: string | null;
+            image_url: string | null;
           }>(
-            `select image_storage_key, image_mime
+            `select image_storage_key, image_mime, image_name, image_url
                from mail_signatures
               where id = $1 and tenant_id = $2 and user_id = $3`,
             [signatureId, context.tenantId, context.userId],
           )
-        : { rows: [] as { image_storage_key: string | null; image_mime: string | null }[] };
+        : {
+            rows: [] as {
+              image_storage_key: string | null;
+              image_mime: string | null;
+              image_name: string | null;
+              image_url: string | null;
+            }[],
+          };
       return { account, secret, draft, signature: signature.rows[0] ?? null };
     });
 
-    // 签名图片从存储读取（不属于数据库事务）；读不到时退回纯文本发信
-    const signatureImage = loaded.signature?.image_storage_key
-      ? await readMailAttachment(loaded.signature.image_storage_key)
-          .then((object) => ({
-            bytes: object.body,
-            mime: loaded.signature?.image_mime || object.contentType || "image/png",
-          }))
-          .catch(() => null)
-      : null;
+    // 公网图片地址优先：邮件里只写 <img src="https://...">，不带图片部件，
+    // 收件端（Gmail / Outlook / Apple Mail）就不会把签名图列进附件栏
+    const signatureUrl = normalizeSignatureImageUrl(loaded.signature?.image_url);
+    // 没有公网地址时才退回 cid 内嵌；签名图片从存储读取（不属于数据库事务），读不到时退回纯文本发信
+    const signatureImage =
+      !signatureUrl && loaded.signature?.image_storage_key
+        ? await readMailAttachment(loaded.signature.image_storage_key)
+            .then((object) => ({
+              bytes: object.body,
+              mime: loaded.signature?.image_mime || object.contentType || "image/png",
+              filename: loaded.signature?.image_name || "",
+            }))
+            .catch(() => null)
+        : null;
     // 每封信独立的 Content-ID（带域名），HTML 引用与 MIME 头必须完全一致
     const signatureCid = signatureImage
       ? signatureImageCid(loaded.account.email.split("@")[1] ?? "")
+      : "";
+    // 内嵌图片必须带文件名：Gmail 会把「inline 但没有名字」的图片额外列为 noname 附件
+    const signatureFilename = signatureImage
+      ? (signatureImage.filename || "")
+          .replace(/[\\/\r\n"]/g, "_")
+          .trim()
+          .slice(0, 120) ||
+        `signature.${(signatureImage.mime.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png"}`
       : "";
 
     const smtpHost = await assertPublicMailHost(loaded.account.smtp_host);
@@ -335,8 +357,17 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
         cc,
         bcc,
         subject,
-        text: body,
-        html: signatureImage ? buildSignatureHtml(body, signatureCid) : undefined,
+        // 带内嵌签名图时只发 HTML：若同时给 text/plain，nodemailer 会把
+        // multipart/related 套进 multipart/alternative，Gmail 会把内嵌图
+        // 同时列成一个「noname」附件；只给 HTML 时 related 位于外层，
+        // 与 Gmail 自己发出的签名邮件结构一致，图片只出现在正文里。
+        // 公网图片地址不带图片部件，text/plain 与 html 可以并存。
+        text: signatureImage ? "" : body,
+        html: signatureUrl
+          ? buildSignatureUrlHtml(body, signatureUrl)
+          : signatureImage
+            ? buildSignatureHtml(body, signatureCid)
+            : undefined,
         dsnRequested,
         readReceiptRequested: mdnRequested,
         attachments: [
@@ -348,8 +379,9 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
           ...(signatureImage
             ? [
                 {
-                  // 签名图不能带 filename，否则客户端会把它同时列进附件栏
-                  filename: false as const,
+                  // 内嵌图必须同时有 cid 与文件名：缺名时 Gmail 会额外列出 noname 附件，
+                  // 只有 cid 缺文件名或文件名不在 inline 部件上都会出现同样问题
+                  filename: signatureFilename,
                   content: Buffer.from(signatureImage.bytes),
                   contentType: signatureImage.mime,
                   cid: signatureCid,

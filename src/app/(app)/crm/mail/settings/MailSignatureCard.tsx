@@ -44,6 +44,7 @@ export function MailSignatureCard({
   const [accountId, setAccountId] = useState("");
   const [isDefault, setIsDefault] = useState(false);
   const [content, setContent] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -76,8 +77,11 @@ export function MailSignatureCard({
     return () => URL.revokeObjectURL(url);
   }, [imageFile]);
 
-  /** 当前应当展示的图片：新选文件 > 已有图片（未标记移除） */
-  const previewUrl = imagePreview ?? (!removeImage && editing?.imageUrl ? editing.imageUrl : null);
+  /** 当前应当展示的图片：新选文件 > 公网地址 > 已有图片（未标记移除） */
+  const previewUrl =
+    imagePreview ?? (imageUrl.trim() || (!removeImage && editing?.imageUrl ? editing.imageUrl : null));
+  const previewLabel =
+    imageFile?.name || (imageUrl.trim() ? "公网图片" : editing?.imageName || "签名图片");
 
   function resetForm() {
     setEditingId("");
@@ -85,6 +89,7 @@ export function MailSignatureCard({
     setAccountId("");
     setIsDefault(false);
     setContent("");
+    setImageUrl("");
     setImageFile(null);
     setRemoveImage(false);
     if (fileRef.current) {
@@ -98,6 +103,7 @@ export function MailSignatureCard({
     setAccountId(item.accountId ?? "");
     setIsDefault(item.isDefault);
     setContent(item.text);
+    setImageUrl(item.hostedImageUrl ?? "");
     setImageFile(null);
     setRemoveImage(false);
     if (fileRef.current) {
@@ -115,6 +121,7 @@ export function MailSignatureCard({
     formData.set("accountId", accountId);
     formData.set("isDefault", isDefault ? "1" : "0");
     formData.set("removeImage", removeImage ? "1" : "0");
+    formData.set("imageUrl", imageUrl.trim());
     if (imageFile) {
       formData.set("image", imageFile);
     }
@@ -147,7 +154,8 @@ export function MailSignatureCard({
     });
   }
 
-  const canSave = Boolean(name.trim()) && Boolean(content.trim() || imageFile || previewUrl);
+  const canSave =
+    Boolean(name.trim()) && Boolean(content.trim() || imageUrl.trim() || imageFile || previewUrl);
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-stretch">
@@ -316,19 +324,35 @@ export function MailSignatureCard({
 
           <div>
             <span className={fieldLabel}>签名图片</span>
+            <label className="mt-1 block">
+              <input
+                className={input}
+                value={imageUrl}
+                onChange={(event) => setImageUrl(event.target.value)}
+                maxLength={2048}
+                placeholder="https://www.example.com/wp-content/uploads/logo.png"
+                aria-label="签名图片公网地址"
+              />
+              <span className="mt-1 block text-[11px] leading-relaxed text-slate-400">
+                填公网图片地址最省事：发信按远程图片引用，Gmail / Outlook 不会把签名图列进附件栏；
+                留空才用下面上传的图片内嵌。
+              </span>
+            </label>
             {previewUrl ? (
               <div className="mt-1 flex items-center gap-3 rounded-xl border border-slate-200/70 bg-[#FAFAFB] p-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={previewUrl}
-                  alt={imageFile?.name || editing?.imageName || "签名图片"}
+                  alt={previewLabel}
                   className="h-14 w-auto max-w-[160px] rounded-lg bg-white object-contain p-1 ring-1 ring-black/5"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12px] font-medium text-slate-700">
-                    {imageFile?.name || editing?.imageName || "签名图片"}
+                  <p className="truncate text-[12px] font-medium text-slate-700">{previewLabel}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {imageUrl.trim()
+                      ? "按公网地址引用，不进附件栏"
+                      : "未填公网地址时内嵌在正文，部分客户端会列进附件栏"}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">发送时内嵌在正文末尾，不超过 2MB</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button

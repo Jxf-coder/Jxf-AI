@@ -12,6 +12,7 @@ import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/
 import { putMailAttachment } from "@/lib/mail/attachments";
 import { testMailboxConnections } from "@/lib/mail/connection";
 import { assertPublicMailHost, assertSecureMailEndpoint, GMAIL_IMAP_HOST, GMAIL_IMAP_PORT, GMAIL_SMTP_HOST, GMAIL_SMTP_PORT } from "@/lib/mail/security";
+import { normalizeSignatureImageUrl } from "@/lib/mail/signature";
 import type { MailProvider, MailShareCapability, MailVisibility } from "@/lib/mail/types";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -883,6 +884,13 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
     const accountId = rawAccountId || null;
     const isDefault = text(formData.get("isDefault")) === "1";
     const removeImage = text(formData.get("removeImage")) === "1";
+    // 公网图片地址（可选）：填了以后发信按远程图片引用，邮件里不再内嵌图片部件，
+    // 收件端就不会把签名图列进附件栏
+    const rawImageUrl = text(formData.get("imageUrl"));
+    const imageUrl = rawImageUrl ? normalizeSignatureImageUrl(rawImageUrl) : "";
+    if (rawImageUrl && !imageUrl) {
+      throw new Error("图片地址必须是 http(s) 开头的完整链接，且不超过 2048 字");
+    }
 
     const file = formData.get("image");
     let upload: {
@@ -949,6 +957,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
                     image_name = coalesce($8, case when $6 then null else image_name end),
                     image_size_bytes = coalesce($9, case when $6 then null else image_size_bytes end),
                     image_sha256 = coalesce($10, case when $6 then null else image_sha256 end),
+                    image_url = $14,
                     updated_at = now()
               where id = $11 and tenant_id = $12 and user_id = $13`,
             [
@@ -965,6 +974,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
               signatureId,
               context.tenantId,
               context.userId,
+              imageUrl || null,
             ],
           );
         } else {
@@ -974,8 +984,9 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
           const inserted = await client.query<{ id: string }>(
             `insert into mail_signatures
                (tenant_id, user_id, name, content, account_id, is_default,
-                image_storage_key, image_mime, image_name, image_size_bytes, image_sha256, updated_at)
-             values ($1, $2, $3, $4, $5::uuid, $6, $7, $8, $9, $10, $11, now())
+                image_storage_key, image_mime, image_name, image_size_bytes, image_sha256,
+                image_url, updated_at)
+             values ($1, $2, $3, $4, $5::uuid, $6, $7, $8, $9, $10, $11, $12, now())
              returning id`,
             [
               context.tenantId,
@@ -989,6 +1000,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
               upload?.filename ?? null,
               upload?.size ?? null,
               upload?.sha256 ?? null,
+              imageUrl || null,
             ],
           );
           savedId = inserted.rows[0]?.id ?? "";
@@ -996,7 +1008,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
 
         // 文本与图片至少保留一项，避免出现完全空白的签名
         const filled = await client.query<{ has_image: boolean; has_text: boolean }>(
-          `select (image_storage_key is not null) as has_image,
+          `select (image_storage_key is not null or image_url is not null) as has_image,
                   (length(btrim(content)) > 0) as has_text
              from mail_signatures
             where id = $1 and tenant_id = $2 and user_id = $3`,
@@ -1012,7 +1024,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
           action: "mail.signature_saved",
           targetType: "mail_signature",
           targetId: savedId,
-          payload: { name, accountId, isDefault, hasImage: Boolean(upload) },
+          payload: { name, accountId, isDefault, hasImage: Boolean(upload) || Boolean(imageUrl) },
         });
       });
     } catch (error) {

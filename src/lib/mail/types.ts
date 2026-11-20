@@ -211,8 +211,10 @@ export interface MailSignatureItem {
   accountId: string | null;
   accountEmail: string;
   isDefault: boolean;
-  /** 有图片时给出可直接用于 <img> 的站内地址 */
+  /** 有图片时给出可直接用于 <img> 的地址：优先公网图片 URL，其次站内读取地址 */
   imageUrl: string | null;
+  /** 公网图片地址；非空时发信按远程图片引用，邮件里不带图片部件 */
+  hostedImageUrl: string | null;
   imageName: string;
   updatedAt: string;
 }
