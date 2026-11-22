@@ -14,6 +14,23 @@ export type ProductActionResult =
   | { ok: true; message: string; productId?: string }
   | { ok: false; message: string };
 
+export interface ProductPriceInput {
+  currency: string;
+  price: string;
+  minQty: string;
+  validFrom: string;
+  validTo: string;
+}
+
+export interface ProductPriceRow {
+  id: string;
+  currency: string;
+  price: string;
+  minQty: string;
+  validFrom: string;
+  validTo: string;
+}
+
 export interface ProductInput {
   id?: string;
   code: string;
@@ -39,6 +56,7 @@ export interface ProductInput {
   purchasePrice: string;
   floorPrice: string;
   minMargin: string;
+  prices?: ProductPriceInput[];
 }
 
 export interface ProductPricing {
@@ -51,6 +69,7 @@ export interface ProductPricing {
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
 const STATUS_VALUES = new Set(["active", "inactive"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function text(value: unknown, max = 200): string {
   return (typeof value === "string" ? value.trim() : "").slice(0, max);
@@ -69,10 +88,34 @@ function optionalNumber(value: unknown, label: string, max: number): number | nu
   return parsed;
 }
 
+function optionalDate(value: unknown, label: string): string | null {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return null;
+  }
+  if (!DATE_PATTERN.test(raw) || Number.isNaN(new Date(`${raw}T00:00:00Z`).getTime())) {
+    throw new Error(`${label}格式必须是 YYYY-MM-DD`);
+  }
+  return raw;
+}
+
 function refresh(): void {
   revalidatePath("/crm/products");
   revalidatePath("/crm/products/categories");
   revalidatePath("/crm/products/query");
+}
+
+/** 唯一约束冲突（23505）转成可读文案，其他错误沿用统一权限/业务提示 */
+function uniqueMessage(error: unknown, duplicateMessage: string): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: string }).code === "23505"
+  ) {
+    return duplicateMessage;
+  }
+  return toPermissionMessage(error);
 }
 
 async function loadProductDepartment(
@@ -128,6 +171,42 @@ export async function loadProductPricing(productId: string): Promise<ProductPric
   }
 }
 
+/** 读取多价格表：跟随产品可见性；读取失败由调用方决定是否保留原值 */
+export async function loadProductPrices(productId: string): Promise<ProductPriceRow[]> {
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+  const id = text(productId, 64);
+  if (!UUID_PATTERN.test(id)) {
+    return [];
+  }
+  return withUserContext(context, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      currency: string;
+      price: string;
+      min_qty: string;
+      valid_from: string | null;
+      valid_to: string | null;
+    }>(
+      `select id, currency, price::text as price, min_qty::text as min_qty,
+              valid_from::text as valid_from, valid_to::text as valid_to
+         from product_prices
+        where product_id = $1 and tenant_id = $2
+        order by currency, min_qty`,
+      [id, context.tenantId],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      currency: row.currency,
+      price: row.price,
+      minQty: row.min_qty,
+      validFrom: row.valid_from ?? "",
+      validTo: row.valid_to ?? "",
+    }));
+  });
+}
+
 /**
  * 新建 / 编辑产品。
  * 敏感价格不直接写表：通过 app.save_product_pricing 按 trade:price_read /
@@ -180,6 +259,26 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
     const floorPrice = optionalNumber(input.floorPrice, "底价", 99999999999);
     const minMarginPercent = optionalNumber(input.minMargin, "最低毛利率", 100);
     const minMargin = minMarginPercent === null ? null : minMarginPercent / 100;
+
+    const managePrices = input.prices !== undefined;
+    const priceRows = (input.prices ?? []).map((row, index) => {
+      const line = index + 1;
+      const currency = text(row.currency, 3).toUpperCase() || "USD";
+      if (!CURRENCY_PATTERN.test(currency)) {
+        throw new Error(`第 ${line} 行价格币种必须是 3 位大写字母`);
+      }
+      const price = optionalNumber(row.price, `第 ${line} 行单价`, 99999999999);
+      if (price === null) {
+        throw new Error(`第 ${line} 行单价必填`);
+      }
+      const minQty = optionalNumber(row.minQty, `第 ${line} 行起订量`, 999999999) ?? 0;
+      const validFrom = optionalDate(row.validFrom, `第 ${line} 行有效期起`);
+      const validTo = optionalDate(row.validTo, `第 ${line} 行有效期止`);
+      if (validFrom && validTo && validTo < validFrom) {
+        throw new Error(`第 ${line} 行有效期止不能早于有效期起`);
+      }
+      return { currency, price, minQty, validFrom, validTo };
+    });
 
     const productId = text(input.id, 64);
     const editing = Boolean(productId);
@@ -326,6 +425,29 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
         );
       }
 
+      if (managePrices) {
+        await client.query(
+          "delete from product_prices where product_id = $1 and tenant_id = $2",
+          [savedId, context.tenantId],
+        );
+        for (const row of priceRows) {
+          await client.query(
+            `insert into product_prices
+               (tenant_id, product_id, currency, price, min_qty, valid_from, valid_to)
+             values ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              context.tenantId,
+              savedId,
+              row.currency,
+              row.price,
+              row.minQty,
+              row.validFrom,
+              row.validTo,
+            ],
+          );
+        }
+      }
+
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId,
@@ -337,6 +459,7 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
           name,
           status,
           pricing_changed: wantsPrice || wantsFloor,
+          prices_changed: managePrices,
         },
       });
     });
@@ -348,7 +471,7 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
       message: editing ? `已保存产品：${name}` : `已新增产品：${name}`,
     };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: uniqueMessage(error, "产品代码已存在，请更换后重试") };
   }
 }
 
@@ -525,7 +648,7 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
     refresh();
     return { ok: true, message: categoryId ? "类别已保存" : "类别已新增" };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: uniqueMessage(error, "类别代码已存在，请更换后重试") };
   }
 }
 

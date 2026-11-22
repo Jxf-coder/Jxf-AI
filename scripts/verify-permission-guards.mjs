@@ -140,6 +140,10 @@ const WHITELIST = new Map([
     "只读敏感价格：app.product_pricing 在库内按 trade:price_read / trade:floor_price_read 与部门可见性返回，无权限返回 null",
   ],
   [
+    "src/app/(app)/crm/products/actions.ts::loadProductPrices",
+    "只读多价格表：withUserContext + product_prices RLS 跟随产品可见性，越权返回空结果",
+  ],
+  [
     "src/app/api/crm/products/image/[id]/route.ts::GET",
     "产品图片只读：RLS 按产品可见范围判定，越权与不存在统一 404",
   ],

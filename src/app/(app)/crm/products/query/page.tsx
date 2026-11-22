@@ -3,10 +3,13 @@ import { headers } from "next/headers";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ProductQueryClient, type ProductQueryFilters, type ProductQueryRow } from "./ProductQueryClient";
 
 export const dynamic = "force-dynamic";
+
+const PAGE_SIZE = 50;
 
 interface ProductQueryDbRow {
   id: string;
@@ -49,6 +52,7 @@ export default async function CrmProductQueryPage({
     category: single(raw.category),
     q: single(raw.q),
   };
+  const page = Math.max(1, Number.parseInt(single(raw.page), 10) || 1);
 
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -70,6 +74,8 @@ export default async function CrmProductQueryPage({
         order by sort, code`,
       [context.tenantId],
     );
+
+    const permissions = await resolveContextPermissions(client, context);
 
     const values: unknown[] = [context.tenantId];
     const conditions: string[] = ["p.tenant_id = $1"];
@@ -135,12 +141,31 @@ export default async function CrmProductQueryPage({
          left join product_categories c on c.id = p.category_id
         where ${conditions.join(" and ")}
         order by p.code
-        limit 300`,
+        limit $${values.length + 1} offset $${values.length + 2}`,
+      [...values, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+    );
+    const total = await client.query<{ total: number }>(
+      `${withSql} select count(*)::int as total
+         from products p
+        where ${conditions.join(" and ")}`,
       values,
     );
 
-    return { rows, categories: categories.rows };
+    return {
+      rows,
+      categories: categories.rows,
+      total: total.rows[0]?.total ?? 0,
+      canRead: permissions.grants.has("trade:product_read"),
+    };
   });
+
+  if (!data.canRead) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有「查看产品」权限，无法查询产品。</div>
+      </section>
+    );
+  }
 
   const products: ProductQueryRow[] = data.rows.map((row) => ({
     id: row.id,
@@ -169,6 +194,9 @@ export default async function CrmProductQueryPage({
         name: row.name,
       }))}
       filters={filters}
+      total={data.total}
+      page={page}
+      pageSize={PAGE_SIZE}
     />
   );
 }

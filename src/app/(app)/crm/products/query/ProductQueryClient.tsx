@@ -82,12 +82,28 @@ export function ProductQueryClient({
   products,
   categories,
   filters,
+  total,
+  page,
+  pageSize,
 }: {
   products: ProductQueryRow[];
   categories: ProductQueryCategory[];
   filters: ProductQueryFilters;
+  total: number;
+  page: number;
+  pageSize: number;
 }) {
   const categoryOptions = flattenCategories(categories);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const buildHref = (target: number) => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, value);
+    }
+    if (target > 1) params.set("page", String(target));
+    const query = params.toString();
+    return query ? `/crm/products/query?${query}` : "/crm/products/query";
+  };
 
   return (
     <section className={pageWrap}>
@@ -158,7 +174,7 @@ export function ProductQueryClient({
           <Link href="/crm/products/query" className={btnGhost}>
             重置
           </Link>
-          <span className="ml-auto text-[11px] text-zinc-500">共 {products.length} 条（最多显示 300 条）</span>
+          <span className="ml-auto text-[11px] text-zinc-500">共 {total} 条</span>
         </div>
       </form>
 
@@ -222,6 +238,25 @@ export function ProductQueryClient({
             </table>
           </div>
         )}
+        {totalPages > 1 ? (
+          <div className="mt-3 flex items-center justify-end gap-2 text-[12px] text-zinc-500">
+            <Link
+              href={buildHref(Math.max(1, page - 1))}
+              className={`${btnGhost} ${page <= 1 ? "pointer-events-none opacity-40" : ""}`}
+            >
+              上一页
+            </Link>
+            <span className="tabular-nums">
+              {page} / {totalPages}
+            </span>
+            <Link
+              href={buildHref(Math.min(totalPages, page + 1))}
+              className={`${btnGhost} ${page >= totalPages ? "pointer-events-none opacity-40" : ""}`}
+            >
+              下一页
+            </Link>
+          </div>
+        ) : null}
       </div>
     </section>
   );

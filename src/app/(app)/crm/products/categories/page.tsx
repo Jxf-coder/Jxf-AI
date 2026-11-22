@@ -43,9 +43,18 @@ export default async function CrmProductCategoriesPage() {
     );
     return {
       rows,
+      canRead: permissions.grants.has("trade:product_read"),
       canWrite: permissions.grants.has("trade:product_write"),
     };
   });
+
+  if (!data.canRead) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有「查看产品」权限，无法查看产品类别。</div>
+      </section>
+    );
+  }
 
   const categories: CategoryRow[] = data.rows.map((row) => ({
     id: row.id,

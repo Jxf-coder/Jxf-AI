@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
   badge,
@@ -129,7 +130,7 @@ export function CategoriesClient({
         <div>
           <h1 className={pageTitle}>产品类别设置</h1>
           <p className={pageSubtitle}>
-            类别为租户级多级树，产品通过类别归类；删除前需先清空子类别与产品。
+            类别是租户级共享主数据，L2 及以上可维护；删除前需先清空子类别与产品。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -274,20 +275,20 @@ export function CategoriesClient({
           </label>
           <label className="block">
             <span className={fieldLabel}>上级类别</span>
-            <select
-              className={`${input} appearance-none`}
+            <Select
+              field
               value={parentId}
-              onChange={(event) => setParentId(event.target.value)}
-            >
-              <option value="">（根级）</option>
-              {categories
-                .filter((category) => category.id !== editingId)
-                .map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.code} {category.name}
-                  </option>
-                ))}
-            </select>
+              onValueChange={setParentId}
+              options={[
+                { value: "", label: "（根级）" },
+                ...categories
+                  .filter((category) => category.id !== editingId)
+                  .map((category) => ({
+                    value: category.id,
+                    label: `${category.code} ${category.name}`,
+                  })),
+              ]}
+            />
           </label>
         </div>
       </Modal>

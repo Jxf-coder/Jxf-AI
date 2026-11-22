@@ -148,11 +148,20 @@ export default async function CrmProductsPage({
       categories: categories.rows,
       rows: rows.rows,
       total: total.rows[0]?.total ?? 0,
+      canRead: permissions.grants.has("trade:product_read"),
       canWrite: permissions.grants.has("trade:product_write"),
       canPrice: permissions.grants.has("trade:price_read"),
       canFloor: permissions.grants.has("trade:floor_price_read"),
     };
   });
+
+  if (!data.canRead) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有「查看产品」权限，无法查看产品档案。</div>
+      </section>
+    );
+  }
 
   const categories: ProductCategoryNode[] = data.categories.map((row) => ({
     id: row.id,

@@ -34,12 +34,22 @@ import { CategoryTree, type CategoryNode } from "./CategoryTree";
 import {
   deleteProduct,
   loadProductPricing,
+  loadProductPrices,
   saveProduct,
   type ProductInput,
   type ProductPricing,
 } from "./actions";
 
 export type ProductCategoryNode = CategoryNode;
+
+interface PriceFormRow {
+  key: string;
+  currency: string;
+  price: string;
+  minQty: string;
+  validFrom: string;
+  validTo: string;
+}
 
 export interface ProductRow {
   id: string;
@@ -205,6 +215,8 @@ export function ProductsClient({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [pricingLoading, setPricingLoading] = useState(false);
+  const [prices, setPrices] = useState<PriceFormRow[]>([]);
+  const [pricesReady, setPricesReady] = useState(true);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductRow | null>(null);
@@ -222,6 +234,27 @@ export function ProductsClient({
     }
     let alive = true;
     setPricingLoading(true);
+    loadProductPrices(editingId)
+      .then((rows) => {
+        if (!alive) return;
+        setPrices(
+          rows.map((row) => ({
+            key: row.id,
+            currency: row.currency,
+            price: row.price,
+            minQty: row.minQty,
+            validFrom: row.validFrom,
+            validTo: row.validTo,
+          })),
+        );
+        setPricesReady(true);
+      })
+      .catch(() => {
+        if (alive) {
+          setPrices([]);
+          setPricesReady(false);
+        }
+      });
     loadProductPricing(editingId)
       .then((pricing: ProductPricing | null) => {
         if (!alive) return;
@@ -255,9 +288,33 @@ export function ProductsClient({
     };
   }, [imagePreview]);
 
+  /** 抽屉打开期间锁定页面滚动，并支持 Esc 关闭（保存中不关闭） */
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !pending) {
+        setOpen(false);
+        setPrices([]);
+        setImageFile(null);
+        setImagePreview(null);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, pending]);
+
   function openCreate() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setPrices([]);
+    setPricesReady(true);
     setImageFile(null);
     setImagePreview(null);
     setOpen(true);
@@ -290,6 +347,8 @@ export function ProductsClient({
       floorPrice: "",
       minMargin: "",
     });
+    setPrices([]);
+    setPricesReady(false);
     setImageFile(null);
     setImagePreview(null);
     setOpen(true);
@@ -298,6 +357,7 @@ export function ProductsClient({
   function closeDrawer() {
     if (pending) return;
     setOpen(false);
+    setPrices([]);
     setImageFile(null);
     setImagePreview(null);
   }
@@ -306,13 +366,41 @@ export function ProductsClient({
     setForm((current) => ({ ...current, [key]: value }));
   }
 
+  function addPrice() {
+    setPrices((current) => [
+      ...current,
+      {
+        key: `price-${Date.now()}-${current.length}`,
+        currency: form.currency || "USD",
+        price: "",
+        minQty: "0",
+        validFrom: "",
+        validTo: "",
+      },
+    ]);
+  }
+
+  function patchPrice(index: number, key: keyof Omit<PriceFormRow, "key">, value: string) {
+    setPrices((current) =>
+      current.map((row, rowIndex) => (rowIndex === index ? { ...row, [key]: value } : row)),
+    );
+  }
+
+  function removePrice(index: number) {
+    setPrices((current) => current.filter((_, rowIndex) => rowIndex !== index));
+  }
+
   function selectCategory(id: string) {
     router.push(buildHref(filters, id));
   }
 
   function submit() {
     startTransition(async () => {
-      const payload: ProductInput = { ...form, id: editingId ?? undefined };
+      const payload: ProductInput = {
+        ...form,
+        id: editingId ?? undefined,
+        ...(pricesReady ? { prices: prices.map(({ key, ...row }) => row) } : {}),
+      };
       const result = await saveProduct(payload);
       if (!result.ok) {
         toast(result.message, "error");
@@ -328,6 +416,7 @@ export function ProductsClient({
         if (!json.ok) {
           toast(`产品已保存，但图片上传失败：${json.error ?? "未知错误"}`, "error");
           setOpen(false);
+          setPrices([]);
           router.refresh();
           return;
         }
@@ -335,6 +424,7 @@ export function ProductsClient({
       }
       toast(message);
       setOpen(false);
+      setPrices([]);
       setImageFile(null);
       setImagePreview(null);
       router.refresh();
@@ -575,10 +665,15 @@ export function ProductsClient({
           <button
             type="button"
             aria-label="关闭"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
+            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px] motion-reduce:animate-none"
             onClick={closeDrawer}
           />
-          <aside className="absolute right-0 top-0 flex h-full w-full max-w-[600px] animate-sheet-in flex-col bg-white shadow-2xl sm:rounded-l-2xl">
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingId ? "编辑产品" : "新增产品"}
+            className="absolute right-0 top-0 flex h-full w-full max-w-[600px] animate-sheet-in flex-col bg-white shadow-2xl motion-reduce:animate-none sm:rounded-l-2xl"
+          >
             <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
               <div>
                 <h3 className="text-[15px] font-semibold tracking-tight text-zinc-900">
@@ -867,6 +962,99 @@ export function ProductsClient({
                   )}
                 </div>
               ) : null}
+
+              <div className="mt-5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-[12px] font-semibold text-zinc-800">多价格表</h4>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      按币种与起订量维护阶梯价；保存时整表替换。
+                    </p>
+                  </div>
+                  {canWrite && pricesReady ? (
+                    <button type="button" onClick={addPrice} className={btnGhost}>
+                      <Plus className="h-3.5 w-3.5" />
+                      添加价格
+                    </button>
+                  ) : null}
+                </div>
+                {prices.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-zinc-500">
+                    {pricesReady
+                      ? "未配置多价格表；列表与查询仍使用上方「参考售价」。"
+                      : "价格表读取失败，本次保存不会改动已有价格；请重新打开后再试。"}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-[76px_minmax(0,1fr)_92px_128px_128px_28px] gap-2 px-1 text-[10px] text-zinc-500">
+                      <span>币种</span>
+                      <span>单价</span>
+                      <span>起订量</span>
+                      <span>有效期起</span>
+                      <span>有效期止</span>
+                      <span />
+                    </div>
+                    {prices.map((row, index) => (
+                      <div
+                        key={row.key}
+                        className="grid grid-cols-[76px_minmax(0,1fr)_92px_128px_128px_28px] items-center gap-2"
+                      >
+                        <input
+                          className={`${input} h-9 text-center uppercase`}
+                          value={row.currency}
+                          maxLength={3}
+                          disabled={!canWrite}
+                          onChange={(event) => patchPrice(index, "currency", event.target.value.toUpperCase())}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          className={`${input} h-9`}
+                          value={row.price}
+                          disabled={!canWrite}
+                          onChange={(event) => patchPrice(index, "price", event.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          className={`${input} h-9`}
+                          value={row.minQty}
+                          disabled={!canWrite}
+                          onChange={(event) => patchPrice(index, "minQty", event.target.value)}
+                        />
+                        <input
+                          type="date"
+                          className={`${input} h-9`}
+                          value={row.validFrom}
+                          disabled={!canWrite}
+                          onChange={(event) => patchPrice(index, "validFrom", event.target.value)}
+                        />
+                        <input
+                          type="date"
+                          className={`${input} h-9`}
+                          value={row.validTo}
+                          disabled={!canWrite}
+                          onChange={(event) => patchPrice(index, "validTo", event.target.value)}
+                        />
+                        {canWrite ? (
+                          <button
+                            type="button"
+                            onClick={() => removePrice(index)}
+                            className="inline-flex h-9 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="删除这一行"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="mt-5">
                 <span className={fieldLabel}>产品图片</span>

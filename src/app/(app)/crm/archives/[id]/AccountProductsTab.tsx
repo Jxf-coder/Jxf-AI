@@ -250,8 +250,12 @@ export function AccountProductsTab({
               {items.map((row) => (
                 <tr key={row.id} className="border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60">
                   <td className="px-3 py-2.5 text-[12px]">
-                    <span className="font-medium text-zinc-900">{row.productName || "未关联产品"}</span>
-                    <span className="ml-1.5 text-[11px] text-zinc-500">{row.productCode}</span>
+                    <span className="font-medium text-zinc-900">
+                      {row.productName || row.customerName || "未关联产品"}
+                    </span>
+                    {row.productCode ? (
+                      <span className="ml-1.5 text-[11px] text-zinc-500">{row.productCode}</span>
+                    ) : null}
                   </td>
                   <td className={TD}>{row.customerSku || "—"}</td>
                   <td className={`${TD} max-w-[160px] truncate`} title={row.customerName}>
@@ -328,20 +332,23 @@ export function AccountProductsTab({
       >
         <div className="grid gap-3.5 sm:grid-cols-2">
           <label className="block sm:col-span-2">
-            <span className={fieldLabel}>产品 *</span>
+            <span className={fieldLabel}>产品</span>
             <Select
               field
               value={form.productId}
               disabled={!canWrite}
               onValueChange={(value) => patch("productId", value)}
               options={[
-                { value: "", label: "请选择产品" },
+                { value: "", label: "不关联产品（手动填写）" },
                 ...options.map((product) => ({
                   value: product.id,
                   label: `${product.code} ${product.name}${product.nameCn ? `（${product.nameCn}）` : ""}`,
                 })),
               ]}
             />
+            <span className="mt-1 block text-[11px] text-zinc-500">
+              不关联产品时，请至少填写客户货号或客户方名称。
+            </span>
           </label>
           <label className="block">
             <span className={fieldLabel}>客户货号</span>
@@ -506,7 +513,7 @@ export function AccountProductsTab({
               {options.find((item) => item.id === form.productId)?.unit || "单位未设置"}
             </span>
           ) : (
-            "选择产品后可带出参考售价与包装方式。"
+            "不关联产品时，列表的产品列显示客户方名称；建议至少填写客户货号。"
           )}
         </p>
       </Modal>

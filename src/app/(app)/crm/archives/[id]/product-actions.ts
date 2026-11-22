@@ -359,15 +359,15 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
     if (rowId && !UUID_PATTERN.test(rowId)) {
       throw new Error("商品信息标识格式不正确");
     }
-    if (!productId) {
-      throw new Error("请选择产品");
-    }
-    if (!UUID_PATTERN.test(productId)) {
+    if (productId && !UUID_PATTERN.test(productId)) {
       throw new Error("产品标识格式不正确");
     }
 
     const customerSku = text(input.customerSku, 80);
     const customerName = text(input.customerName, 160);
+    if (!productId && !customerSku && !customerName) {
+      throw new Error("未关联产品时，请填写客户货号或客户方名称");
+    }
     const currency = text(input.currency, 3).toUpperCase() || "USD";
     if (!CURRENCY_PATTERN.test(currency)) {
       throw new Error("币种必须是 3 位大写字母，如 USD / CNY");
@@ -407,12 +407,14 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
         ownerUserId: row.owner_user_id,
       });
 
-      const product = await client.query(
-        "select 1 from products where id = $1 and tenant_id = $2",
-        [productId, context.tenantId],
-      );
-      if (!product.rowCount) {
-        throw new Error("产品不存在或你无权使用");
+      if (productId) {
+        const product = await client.query(
+          "select 1 from products where id = $1 and tenant_id = $2",
+          [productId, context.tenantId],
+        );
+        if (!product.rowCount) {
+          throw new Error("产品不存在或你无权使用");
+        }
       }
 
       let savedId = rowId;
@@ -425,7 +427,7 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
                   net_weight = $13, qty_per_carton = $14, remark = $15, updated_at = now()
             where id = $16 and account_id = $17 and tenant_id = $18`,
           [
-            productId,
+            productId || null,
             customerSku || null,
             customerName || null,
             price,
@@ -463,7 +465,7 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
             context.tenantId,
             row.department_id,
             accountId,
-            productId,
+            productId || null,
             customerSku || null,
             customerName || null,
             price,
@@ -493,7 +495,7 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
         action: rowId ? "crm.customer_product.updated" : "crm.customer_product.created",
         targetType: "crm_customer_product",
         targetId: savedId,
-        payload: { account_id: accountId, product_id: productId, customer_sku: customerSku },
+        payload: { account_id: accountId, product_id: productId || null, customer_sku: customerSku },
       });
     });
 
