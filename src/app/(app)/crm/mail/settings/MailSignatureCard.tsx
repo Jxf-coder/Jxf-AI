@@ -318,7 +318,7 @@ export function MailSignatureCard({
               value={content}
               onChange={(event) => setContent(event.target.value)}
               maxLength={4000}
-              placeholder={"例如：\nJames · BD Sales\njames@example.com"}
+              placeholder={"例如：\n张三 · 销售部\nname@example.com"}
             />
           </label>
 

@@ -622,7 +622,7 @@ export function ProfileClient({
                     type="email"
                     value={emailInput}
                     onChange={(event) => setEmailInput(event.target.value)}
-                    placeholder="project_a@jxf.com"
+                    placeholder="project_a@example.com"
                     maxLength={254}
                     required
                   />
