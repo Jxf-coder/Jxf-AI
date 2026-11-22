@@ -1,11 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Eye, ImageIcon, Search, SlidersHorizontal, X } from "lucide-react";
 
+import { ColumnSettingsModal } from "../../accounts/ColumnSettingsModal";
 import { Select } from "@/components/ui/select";
+import { useColumnResize } from "@/components/ui/use-column-resize";
+import {
+  PRODUCT_QUERY_COLUMNS,
+  PRODUCT_QUERY_COLUMN_DEFINITIONS,
+  useProductQueryColumnSettings,
+  type ProductQueryColumnKey,
+} from "../columns";
 import {
   btnBlue,
   btnGhost,
@@ -61,6 +69,8 @@ export interface ProductQueryCategory {
 const panel = "rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
 const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
+/** 右侧操作列固定宽度，不参与列设置 */
+const ACTION_COL_WIDTH = 104;
 
 function flattenCategories(categories: ProductQueryCategory[]): { value: string; label: string }[] {
   const byParent = new Map<string | null, ProductQueryCategory[]>();
@@ -106,6 +116,22 @@ export function ProductQueryClient({
   );
   const [preview, setPreview] = useState<ProductQueryRow | null>(null);
 
+  const columnState = useProductQueryColumnSettings();
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const shownColumns = columnState.settings
+    .filter((item) => item.visible)
+    .map((item) => ({
+      ...item,
+      label: PRODUCT_QUERY_COLUMNS.find((column) => column.key === item.key)?.label ?? item.key,
+    }));
+  const tableMinWidth =
+    shownColumns.reduce((total, item) => total + item.width, 0) + ACTION_COL_WIDTH;
+  const startResize = useColumnResize(
+    columnState.settings,
+    columnState.setSettings,
+    columnState.clampWidth,
+  );
+
   /** 预览抽屉打开期间锁定页面滚动，Esc 关闭 */
   useEffect(() => {
     if (!preview) {
@@ -134,6 +160,63 @@ export function ProductQueryClient({
     const query = params.toString();
     return query ? `/crm/products/query?${query}` : "/crm/products/query";
   };
+
+  function renderCell(row: ProductQueryRow, key: ProductQueryColumnKey): ReactNode {
+    switch (key) {
+      case "image":
+        return row.hasImage ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/api/crm/products/image/${row.id}?v=${encodeURIComponent(row.imageVersion)}`}
+            alt={row.name}
+            className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
+          />
+        ) : (
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
+            <ImageIcon className="h-4 w-4" />
+          </span>
+        );
+      case "code":
+        return <span className="block truncate tabular-nums">{row.code}</span>;
+      case "name":
+        return (
+          <span className="block truncate font-medium text-zinc-900" title={row.name}>
+            {row.name}
+            {row.nameCn ? (
+              <span className="ml-1 text-[11px] font-normal text-zinc-500">{row.nameCn}</span>
+            ) : null}
+          </span>
+        );
+      case "specCn":
+        return (
+          <span className="block truncate" title={row.specCn}>
+            {row.specCn || "—"}
+          </span>
+        );
+      case "categoryName":
+        return <span className="block truncate">{row.categoryName || "—"}</span>;
+      case "packaging":
+        return <span className="block truncate">{row.packaging || "—"}</span>;
+      case "packUnit":
+        return <span className="block truncate">{row.packUnit || "—"}</span>;
+      case "refPrice":
+        return (
+          <span className="block truncate tabular-nums">
+            {row.refPrice ? `${row.refPrice} ${row.currency}` : "—"}
+          </span>
+        );
+      case "hsCode":
+        return <span className="block truncate">{row.hsCode || "—"}</span>;
+      case "description":
+        return (
+          <span className="block truncate" title={row.description}>
+            {row.description || "—"}
+          </span>
+        );
+      default:
+        return null;
+    }
+  }
 
   return (
     <section className={pageWrap}>
@@ -236,6 +319,10 @@ export function ProductQueryClient({
             <SlidersHorizontal className="h-4 w-4" />
             {advanced ? "收起高级" : "高级查询"}
           </button>
+          <button type="button" className={btnGhost} onClick={() => setColumnsOpen(true)}>
+            <SlidersHorizontal className="h-4 w-4" />
+            列显示设置
+          </button>
           <Link href="/crm/products/query" className={btnGhost}>
             重置
           </Link>
@@ -247,21 +334,47 @@ export function ProductQueryClient({
         <h2 className={`${cardTitle} mb-3 text-[13px]`}>查询结果</h2>
         {products.length === 0 ? (
           <div className={emptyState}>没有匹配的产品，调整条件后再试。</div>
+        ) : !columnState.ready ? (
+          <div className="animate-pulse" role="status" aria-label="正在读取列配置">
+            <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1">
+              {Array.from({ length: 6 }).map((_, index) => (
+                <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
+              ))}
+            </div>
+            <div className="divide-y divide-black/[0.04]">
+              {Array.from({ length: 8 }).map((_, row) => (
+                <div key={row} className="grid grid-cols-6 items-center gap-4 py-3.5">
+                  {Array.from({ length: 6 }).map((_, col) => (
+                    <span key={col} className="h-3 rounded-full bg-black/[0.05]" />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-collapse">
+            <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
+              <colgroup>
+                {shownColumns.map((column) => (
+                  <col key={column.key} style={{ width: column.width }} />
+                ))}
+                <col style={{ width: ACTION_COL_WIDTH }} />
+              </colgroup>
               <thead>
                 <tr className="border-b border-black/[0.06]">
-                  <th className={TH}>产品图片</th>
-                  <th className={TH}>产品代码</th>
-                  <th className={TH}>产品名称</th>
-                  <th className={TH}>中文规格</th>
-                  <th className={TH}>类别</th>
-                  <th className={TH}>包装方式</th>
-                  <th className={TH}>包装单位</th>
-                  <th className={TH}>参考售价</th>
-                  <th className={TH}>海关代码</th>
-                  <th className={TH}>货物描述</th>
+                  {shownColumns.map((column) => (
+                    <th key={column.key} className={`${TH} relative`}>
+                      <span className="block truncate">{column.label}</span>
+                      <span
+                        role="separator"
+                        aria-label={`调整${column.label}列宽`}
+                        onMouseDown={(event) => startResize(column.key, event)}
+                        className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
+                      >
+                        <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
+                      </span>
+                    </th>
+                  ))}
                   <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
                     操作
                   </th>
@@ -273,36 +386,11 @@ export function ProductQueryClient({
                     key={row.id}
                     className="group border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60"
                   >
-                    <td className="px-3 py-2">
-                      {row.hasImage ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={`/api/crm/products/image/${row.id}?v=${encodeURIComponent(row.imageVersion)}`}
-                          alt={row.name}
-                          className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
-                        />
-                      ) : (
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
-                          <ImageIcon className="h-4 w-4" />
-                        </span>
-                      )}
-                    </td>
-                    <td className={TD}>{row.code}</td>
-                    <td className={`${TD} max-w-[200px] truncate font-medium text-zinc-900`} title={row.name}>
-                      {row.name}
-                      {row.nameCn ? <span className="ml-1 text-[11px] font-normal text-zinc-500">{row.nameCn}</span> : null}
-                    </td>
-                    <td className={`${TD} max-w-[180px] truncate`} title={row.specCn}>
-                      {row.specCn || "—"}
-                    </td>
-                    <td className={TD}>{row.categoryName || "—"}</td>
-                    <td className={TD}>{row.packaging || "—"}</td>
-                    <td className={TD}>{row.packUnit || "—"}</td>
-                    <td className={TD}>{row.refPrice ? `${row.refPrice} ${row.currency}` : "—"}</td>
-                    <td className={TD}>{row.hsCode || "—"}</td>
-                    <td className={`${TD} max-w-[240px] truncate`} title={row.description}>
-                      {row.description || "—"}
-                    </td>
+                    {shownColumns.map((column) => (
+                      <td key={column.key} className={TD}>
+                        {renderCell(row, column.key)}
+                      </td>
+                    ))}
                     <td className="sticky right-0 z-[1] bg-white px-3 py-2 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
                       <button
                         type="button"
@@ -339,6 +427,17 @@ export function ProductQueryClient({
           </div>
         ) : null}
       </div>
+
+      <ColumnSettingsModal
+        open={columnsOpen}
+        columns={columnState.settings}
+        definitions={PRODUCT_QUERY_COLUMN_DEFINITIONS}
+        onClose={() => setColumnsOpen(false)}
+        onConfirm={(next) => {
+          columnState.setSettings(next);
+          setColumnsOpen(false);
+        }}
+      />
 
       {preview ? (
         <div className="fixed inset-0 z-[80]">

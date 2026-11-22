@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 
 import {
   Check,
@@ -16,14 +16,17 @@ import {
   Plus,
   QrCode,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
 
+import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { useColumnResize } from "@/components/ui/use-column-resize";
 import {
   badge,
   btnBlue,
@@ -41,6 +44,12 @@ import {
 } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "./CategoryTree";
+import {
+  PRODUCT_COLUMNS,
+  PRODUCT_COLUMN_DEFINITIONS,
+  useProductColumnSettings,
+  type ProductColumnKey,
+} from "./columns";
 import { MailComposeDrawer } from "../mail/MailComposeDrawer";
 import {
   deleteProduct,
@@ -182,6 +191,9 @@ const FILTER_STATUS_OPTIONS = [{ value: "", label: "全部状态" }, ...STATUS_O
 const panel = "rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
 const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
+/** 固定列宽：勾选列与右侧操作列不参与列设置 */
+const CHECKBOX_COL_WIDTH = 40;
+const ACTION_COL_WIDTH = 156;
 
 function formatNumber(value: string): string {
   if (!value) {
@@ -305,6 +317,24 @@ export function ProductsClient({
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
   const canSendMail = mailAccounts.some((account) => account.canSend);
+
+  const columnState = useProductColumnSettings();
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const shownColumns = columnState.settings
+    .filter((item) => item.visible)
+    .map((item) => ({
+      ...item,
+      label: PRODUCT_COLUMNS.find((column) => column.key === item.key)?.label ?? item.key,
+    }));
+  const tableMinWidth =
+    shownColumns.reduce((total, item) => total + item.width, 0) +
+    (canWrite ? CHECKBOX_COL_WIDTH : 0) +
+    ACTION_COL_WIDTH;
+  const startResize = useColumnResize(
+    columnState.settings,
+    columnState.setSettings,
+    columnState.clampWidth,
+  );
 
   useEffect(() => {
     setKeyword(filters.q);
@@ -656,6 +686,84 @@ export function ProductsClient({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const imageUrl = editing?.hasImage ? `/api/crm/products/image/${editing.id}?v=${encodeURIComponent(editing.imageVersion)}` : null;
 
+  function renderCell(row: ProductRow, key: ProductColumnKey): ReactNode {
+    switch (key) {
+      case "code":
+        return <span className="block truncate tabular-nums">{row.code}</span>;
+      case "name":
+        return (
+          <span className="block truncate font-medium text-zinc-900" title={row.name}>
+            {row.name}
+          </span>
+        );
+      case "nameCn":
+        return (
+          <span className="block truncate" title={row.nameCn}>
+            {row.nameCn || "—"}
+          </span>
+        );
+      case "category":
+        return <span className="block truncate">{row.categoryName || "—"}</span>;
+      case "weight":
+        return <span className="block truncate tabular-nums">{formatNumber(row.weight)}</span>;
+      case "unit":
+        return <span className="block truncate">{row.unit || "—"}</span>;
+      case "refPrice":
+        return (
+          <span className="block truncate tabular-nums">
+            {row.refPrice ? `${formatNumber(row.refPrice)} ${row.currency}` : "—"}
+          </span>
+        );
+      case "cartonGross":
+        return <span className="block truncate tabular-nums">{formatNumber(row.cartonGross)}</span>;
+      case "packQty":
+        return <span className="block truncate tabular-nums">{formatNumber(row.packQty)}</span>;
+      case "volume":
+        return <span className="block truncate tabular-nums">{formatNumber(row.volume)}</span>;
+      case "image":
+        return row.hasImage ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/api/crm/products/image/${row.id}?v=${encodeURIComponent(row.imageVersion)}`}
+            alt={row.name}
+            className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
+          />
+        ) : (
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
+            <ImageIcon className="h-4 w-4" />
+          </span>
+        );
+      case "remark":
+        return (
+          <span className="block truncate" title={row.remark}>
+            {row.remark || "—"}
+          </span>
+        );
+      case "qr":
+        return row.qrPayload ? (
+          <button
+            type="button"
+            onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
+            className="inline-flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-white ring-1 ring-black/[0.06] transition-shadow hover:ring-apple-blue/30"
+            title={`查看二维码：${row.qrPayload}`}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={qrUrl(row.qrPayload, 120)} alt={`${row.name} 二维码`} className="h-8 w-8" />
+          </button>
+        ) : (
+          <span className="text-[11px] text-zinc-400">—</span>
+        );
+      case "status":
+        return (
+          <span className={badge(row.status === "active" ? "ok" : "muted")}>
+            {row.status === "active" ? "启用" : "停用"}
+          </span>
+        );
+      default:
+        return null;
+    }
+  }
+
   return (
     <section className={pageWrap}>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -731,6 +839,10 @@ export function ProductsClient({
                 缩略图
               </button>
             </div>
+            <button type="button" className={btnGhost} onClick={() => setColumnsOpen(true)}>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              列显示设置
+            </button>
             {canWrite ? (
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <span className="text-[11px] tabular-nums text-zinc-500">
@@ -868,9 +980,33 @@ export function ProductsClient({
                 </article>
               ))}
             </div>
+          ) : !columnState.ready ? (
+            <div className="animate-pulse" role="status" aria-label="正在读取列配置">
+              <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1">
+                {Array.from({ length: 6 }).map((_, index) => (
+                  <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
+                ))}
+              </div>
+              <div className="divide-y divide-black/[0.04]">
+                {Array.from({ length: 8 }).map((_, row) => (
+                  <div key={row} className="grid grid-cols-6 items-center gap-4 py-3.5">
+                    {Array.from({ length: 6 }).map((_, col) => (
+                      <span key={col} className="h-3 rounded-full bg-black/[0.05]" />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1240px] border-collapse">
+              <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
+                <colgroup>
+                  {canWrite ? <col style={{ width: CHECKBOX_COL_WIDTH }} /> : null}
+                  {shownColumns.map((column) => (
+                    <col key={column.key} style={{ width: column.width }} />
+                  ))}
+                  <col style={{ width: ACTION_COL_WIDTH }} />
+                </colgroup>
                 <thead>
                   <tr className="border-b border-black/[0.06]">
                     <th className={`${TH} w-10`}>
@@ -878,20 +1014,19 @@ export function ProductsClient({
                         <SelectBox checked={allSelected} label="全选当前页" onToggle={toggleSelectAll} />
                       ) : null}
                     </th>
-                    <th className={TH}>产品代码</th>
-                    <th className={TH}>产品名称</th>
-                    <th className={TH}>中文简称</th>
-                    <th className={TH}>类别</th>
-                    <th className={TH}>产品重量</th>
-                    <th className={TH}>计价单位</th>
-                    <th className={TH}>参考售价</th>
-                    <th className={TH}>每箱毛重</th>
-                    <th className={TH}>包装数量</th>
-                    <th className={TH}>体积</th>
-                    <th className={TH}>产品图片</th>
-                    <th className={TH}>备注</th>
-                    <th className={TH}>二维码</th>
-                    <th className={TH}>状态</th>
+                    {shownColumns.map((column) => (
+                      <th key={column.key} className={`${TH} relative`}>
+                        <span className="block truncate">{column.label}</span>
+                        <span
+                          role="separator"
+                          aria-label={`调整${column.label}列宽`}
+                          onMouseDown={(event) => startResize(column.key, event)}
+                          className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
+                        >
+                          <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
+                        </span>
+                      </th>
+                    ))}
                     <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
                       操作
                     </th>
@@ -912,63 +1047,11 @@ export function ProductsClient({
                           />
                         ) : null}
                       </td>
-                      <td className={TD}>{row.code}</td>
-                      <td className={`${TD} max-w-[220px] truncate font-medium text-zinc-900`} title={row.name}>
-                        {row.name}
-                      </td>
-                      <td className={`${TD} max-w-[160px] truncate`} title={row.nameCn}>
-                        {row.nameCn || "—"}
-                      </td>
-                      <td className={TD}>{row.categoryName || "—"}</td>
-                      <td className={TD}>{formatNumber(row.weight)}</td>
-                      <td className={TD}>{row.unit || "—"}</td>
-                      <td className={TD}>
-                        {row.refPrice ? `${formatNumber(row.refPrice)} ${row.currency}` : "—"}
-                      </td>
-                      <td className={TD}>{formatNumber(row.cartonGross)}</td>
-                      <td className={TD}>{formatNumber(row.packQty)}</td>
-                      <td className={TD}>{formatNumber(row.volume)}</td>
-                      <td className="px-3 py-2">
-                        {row.hasImage ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={`/api/crm/products/image/${row.id}?v=${encodeURIComponent(row.imageVersion)}`}
-                            alt={row.name}
-                            className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
-                          />
-                        ) : (
-                          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
-                            <ImageIcon className="h-4 w-4" />
-                          </span>
-                        )}
-                      </td>
-                      <td className={`${TD} max-w-[180px] truncate`} title={row.remark}>
-                        {row.remark || "—"}
-                      </td>
-                      <td className="px-3 py-2">
-                        {row.qrPayload ? (
-                          <button
-                            type="button"
-                            onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
-                            className="inline-flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-white ring-1 ring-black/[0.06] transition-shadow hover:ring-apple-blue/30"
-                            title={`查看二维码：${row.qrPayload}`}
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={qrUrl(row.qrPayload, 120)}
-                              alt={`${row.name} 二维码`}
-                              className="h-8 w-8"
-                            />
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-zinc-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        <span className={badge(row.status === "active" ? "ok" : "muted")}>
-                          {row.status === "active" ? "启用" : "停用"}
-                        </span>
-                      </td>
+                      {shownColumns.map((column) => (
+                        <td key={column.key} className={TD}>
+                          {renderCell(row, column.key)}
+                        </td>
+                      ))}
                       <td className="sticky right-0 z-[1] bg-white px-3 py-2 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
                         <div className="flex items-center gap-1">
                           {row.qrPayload ? (
@@ -1490,6 +1573,17 @@ export function ProductsClient({
           </aside>
         </div>
       ) : null}
+
+      <ColumnSettingsModal
+        open={columnsOpen}
+        columns={columnState.settings}
+        definitions={PRODUCT_COLUMN_DEFINITIONS}
+        onClose={() => setColumnsOpen(false)}
+        onConfirm={(next) => {
+          columnState.setSettings(next);
+          setColumnsOpen(false);
+        }}
+      />
 
       <MailComposeDrawer
         open={mailOpen}
