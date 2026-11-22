@@ -154,6 +154,7 @@ export default async function MailCenterPage({
     const permissions = await resolveContextPermissions(client, context);
     const canRead = permissions.grants.has("mail:account_read");
     const canManagePermission = permissions.grants.has("mail:account_manage");
+    const canSuppressionManage = permissions.grants.has("mail:suppression_manage");
     if (!canRead && !canManagePermission) {
       return null;
     }
@@ -279,13 +280,14 @@ export default async function MailCenterPage({
       messages: messages.rows,
       crmOptions: crmOptions.rows,
       library,
+      canSuppressionManage,
     };
   });
 
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮件查看权限，请联系 L1 授权。</div>
+        <div className={emptyState}>当前账号没有邮件查看权限，请联系上级管理员授权。</div>
       </section>
     );
   }
@@ -363,6 +365,7 @@ export default async function MailCenterPage({
       crmOptions={crmOptions}
       library={data.library}
       canOrganize={canOrganize}
+      canSuppressionManage={Boolean(data.canSuppressionManage)}
       canSend={accounts.some((account) => account.canSend)}
     />
   );

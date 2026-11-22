@@ -63,7 +63,7 @@ export function authorize(
   }
 
   if (!isWithinCeiling(actor.level, key)) {
-    return deny(`当前等级 ${actor.level} 不允许「${node.nameZh}」`, { missingKey: key });
+    return deny(`当前权限层级不允许「${node.nameZh}」`, { missingKey: key });
   }
 
   if (actor.denies.has(key)) {
@@ -72,7 +72,7 @@ export function authorize(
 
   const scope = actor.grants.get(key);
   if (!scope) {
-    return deny(`缺少权限点「${node.nameZh}」(${key})`, { missingKey: key });
+    return deny(`缺少权限点「${node.nameZh}」`, { missingKey: key });
   }
 
   // 没有资源上下文时只做「是否拥有该权限点」的预检；
@@ -110,7 +110,7 @@ export function authorizeProtected(
 
   const def = getProtectedCapability(capability);
   if (actor.level !== "L1") {
-    return deny(`「${def.nameZh}」属于系统保护区，仅 L1 可操作`);
+    return deny(`「${def.nameZh}」属于系统保护区，仅最高管理员可操作`);
   }
 
   return allow({ grantedScope: "ALL" });

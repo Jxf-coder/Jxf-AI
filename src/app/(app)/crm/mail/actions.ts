@@ -10,12 +10,9 @@ import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { archiveInteraction, findCrmTarget } from "@/lib/mail/archive";
-import { mailAttachmentKey, putMailAttachment, readMailAttachment } from "@/lib/mail/attachments";
-import { sendSmtpMail } from "@/lib/mail/connection";
-import { normalizeMailText, sanitizeMailHtml } from "@/lib/mail/sanitize";
-import { assertPublicMailHost } from "@/lib/mail/security";
-import { buildSignatureHtml, buildSignatureUrlHtml, normalizeSignatureImageUrl, signatureImageCid } from "@/lib/mail/signature";
+import { normalizeMailText, sanitizeMailHtml, sanitizeRichMailHtml } from "@/lib/mail/sanitize";
 import { recordSyncFailure, syncAccountMailboxes } from "@/lib/mail/sync-store";
+import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
 import type { MailBackfillTaskItem, MailMessageDetail } from "@/lib/mail/types";
 import { errorMessage, log } from "@/lib/logger";
 import { toPermissionMessage } from "@/lib/permissions/guard";
@@ -63,18 +60,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** 单次同步最多处理的邮箱数与每个邮箱的邮件数 */
 const SYNC_MAX_ACCOUNTS = 5;
 const SYNC_BATCH_SIZE = 30;
-
-interface SendAccountRow {
-  id: string;
-  department_id: string;
-  owner_user_id: string | null;
-  email: string;
-  display_name: string | null;
-  username: string;
-  smtp_host: string;
-  smtp_port: number;
-  status: string;
-}
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -130,6 +115,50 @@ function normalizeBlockPattern(raw: string): string {
   return value;
 }
 
+/** 黑名单联动的正文匹配阈值：过短正文（问候语、签名）不参与批量移动 */
+const BLOCK_CONTENT_MATCH_MIN_CHARS = 80;
+
+/** 正文比对前做 NFKC 与空白/换行归一化，避免排版差异导致漏匹配 */
+function normalizeBodyForBlockMatch(raw: string | null): string {
+  if (!raw) {
+    return "";
+  }
+  return raw.normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+
+function normalizeSenderAddress(raw: string | null): string {
+  return (raw ?? "").trim().toLowerCase();
+}
+
+/** 从落库的原始头里读取指定头行；头行由收信同步按白名单保存 */
+function readHeaderLine(rawHeaders: unknown, name: string): string {
+  if (!Array.isArray(rawHeaders)) {
+    return "";
+  }
+  const prefix = `${name.toLowerCase()}:`;
+  for (const line of rawHeaders) {
+    if (typeof line !== "string") {
+      continue;
+    }
+    const normalized = line.trim();
+    if (normalized.toLowerCase().startsWith(prefix)) {
+      return normalized.slice(prefix.length).trim();
+    }
+  }
+  return "";
+}
+
+/** 提取 From 头里的发件人显示名；没有显示名时返回空串，仅按邮箱匹配 */
+function senderDisplayName(rawHeaders: unknown): string {
+  const from = readHeaderLine(rawHeaders, "from");
+  if (!from) {
+    return "";
+  }
+  const match = /^(.*?)<[^>]*>\s*$/.exec(from);
+  const name = (match?.[1] ?? "").trim().replace(/^"(.*)"$/, "$1").trim();
+  return name.normalize("NFKC").replace(/\s+/g, " ").toLowerCase();
+}
+
 interface PreparedAttachment {
   filename: string;
   mime: string;
@@ -169,57 +198,6 @@ async function readAttachments(formData: FormData): Promise<PreparedAttachment[]
   return prepared;
 }
 
-async function loadSendAccount(
-  client: PoolClient,
-  context: UserContext,
-  accountId: string,
-): Promise<SendAccountRow> {
-  const { rows } = await client.query<SendAccountRow>(
-    `select id, department_id, owner_user_id, email, display_name, username,
-            smtp_host, smtp_port, status
-       from mail_accounts
-      where id = $1 and tenant_id = $2`,
-    [accountId, context.tenantId],
-  );
-  const account = rows[0];
-  if (!account) {
-    throw new Error("邮箱账号不存在或你无权访问");
-  }
-  if (account.status !== "active") {
-    throw new Error("该邮箱已停用，请先在邮件设置中启用");
-  }
-
-  const capability = await client.query<{ allowed: boolean }>(
-    "select app.has_resource_capability('mail_account', $1, 'send') as allowed",
-    [accountId],
-  );
-  if (!capability.rows[0]?.allowed) {
-    await requireContextPermission(client, context, "mail:send", {
-      kind: "mail_account",
-      id: account.id,
-      departmentId: account.department_id,
-      ownerUserId: account.owner_user_id,
-    });
-  }
-  return account;
-}
-
-async function loadSecret(client: PoolClient, accountId: string): Promise<string> {
-  const { rows } = await client.query<{ secret_enc: string | null }>(
-    "select app.mail_account_secret($1) as secret_enc",
-    [accountId],
-  );
-  const encrypted = rows[0]?.secret_enc;
-  if (!encrypted) {
-    throw new Error("该邮箱没有可用凭据，请到邮件设置重新填写密码");
-  }
-  const secret = decryptSecret(encrypted);
-  if (!secret) {
-    throw new Error("邮箱凭据无法解密，请到邮件设置重新填写密码");
-  }
-  return secret;
-}
-
 /** 发信：事务外 SMTP，成功后落邮件、附件元数据、联系记录与审计 */
 export async function sendMail(formData: FormData): Promise<ActionResult> {
   try {
@@ -249,6 +227,17 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
       throw new Error("正文过长");
     }
     const body = rawBody.replace(/\r\n/g, "\n");
+    // 富文本正文（群发页）：服务端白名单清洗后再发信与留档，避免注入
+    const rawBodyHtml = typeof formData.get("bodyHtml") === "string" ? String(formData.get("bodyHtml")) : "";
+    if (rawBodyHtml.length > MAX_BODY_LENGTH) {
+      throw new Error("正文过长");
+    }
+    const bodyHtml = rawBodyHtml.trim() ? sanitizeRichMailHtml(rawBodyHtml).trim() : "";
+    // 回复地址：留空时客户端默认用发件邮箱
+    const replyTo = text(formData.get("replyTo"));
+    if (replyTo && (replyTo.length > 320 || !EMAIL_PATTERN.test(replyTo))) {
+      throw new Error("回复地址格式不正确");
+    }
     const crmAccountId = text(formData.get("crmAccountId"));
     const crmContactId = text(formData.get("crmContactId"));
     const rawDraftId = text(formData.get("draftId"));
@@ -264,24 +253,8 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
     const attachments = await readAttachments(formData);
 
     const loaded = await withUserContext(context, async (client) => {
-      // 退信抑制：硬退信过的地址不再发送，避免继续伤害发信信誉
-      const recipients = [...new Set([...to, ...cc, ...bcc])];
-      const suppressed = await client.query<{ email: string }>(
-        `select email from mail_suppressions
-          where tenant_id = $1 and email = any($2::text[])`,
-        [context.tenantId, recipients],
-      );
-      if (suppressed.rows.length > 0) {
-        const list = suppressed.rows
-          .map((row) => row.email)
-          .slice(0, 5)
-          .join("、");
-        const more = suppressed.rows.length > 5 ? ` 等 ${suppressed.rows.length} 个地址` : "";
-        throw new Error(`${list}${more} 曾硬退信，已被抑制，请移除后再发送`);
-      }
-
       const account = await loadSendAccount(client, context, accountId);
-      const secret = await loadSecret(client, accountId);
+      const secret = await loadMailSecret(client, accountId);
       let draft: { id: string; account_id: string } | null = null;
       if (draftId) {
         const { rows } = await client.query<{ id: string; account_id: string }>(
@@ -315,275 +288,34 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
       return { account, secret, draft, signature: signature.rows[0] ?? null };
     });
 
-    // 公网图片地址优先：邮件里只写 <img src="https://...">，不带图片部件，
-    // 收件端（Gmail / Outlook / Apple Mail）就不会把签名图列进附件栏
-    const signatureUrl = normalizeSignatureImageUrl(loaded.signature?.image_url);
-    // 没有公网地址时才退回 cid 内嵌；签名图片从存储读取（不属于数据库事务），读不到时退回纯文本发信
-    const signatureImage =
-      !signatureUrl && loaded.signature?.image_storage_key
-        ? await readMailAttachment(loaded.signature.image_storage_key)
-            .then((object) => ({
-              bytes: object.body,
-              mime: loaded.signature?.image_mime || object.contentType || "image/png",
-              filename: loaded.signature?.image_name || "",
-            }))
-            .catch(() => null)
-        : null;
-    // 每封信独立的 Content-ID（带域名），HTML 引用与 MIME 头必须完全一致
-    const signatureCid = signatureImage
-      ? signatureImageCid(loaded.account.email.split("@")[1] ?? "")
-      : "";
-    // 内嵌图片必须带文件名：Gmail 会把「inline 但没有名字」的图片额外列为 noname 附件
-    const signatureFilename = signatureImage
-      ? (signatureImage.filename || "")
-          .replace(/[\\/\r\n"]/g, "_")
-          .trim()
-          .slice(0, 120) ||
-        `signature.${(signatureImage.mime.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png"}`
-      : "";
-
-    const smtpHost = await assertPublicMailHost(loaded.account.smtp_host);
-    const sent = await sendSmtpMail(
-      {
-        host: smtpHost,
-        port: loaded.account.smtp_port,
-        username: loaded.account.username,
-        secret: loaded.secret,
-      },
-      {
-        fromName: loaded.account.display_name ?? undefined,
-        from: loaded.account.email,
-        to,
-        cc,
-        bcc,
-        subject,
-        // 带内嵌签名图时只发 HTML：若同时给 text/plain，nodemailer 会把
-        // multipart/related 套进 multipart/alternative，Gmail 会把内嵌图
-        // 同时列成一个「noname」附件；只给 HTML 时 related 位于外层，
-        // 与 Gmail 自己发出的签名邮件结构一致，图片只出现在正文里。
-        // 公网图片地址不带图片部件，text/plain 与 html 可以并存。
-        text: signatureImage ? "" : body,
-        html: signatureUrl
-          ? buildSignatureUrlHtml(body, signatureUrl)
-          : signatureImage
-            ? buildSignatureHtml(body, signatureCid)
-            : undefined,
-        dsnRequested,
-        readReceiptRequested: mdnRequested,
-        attachments: [
-          ...attachments.map((item) => ({
-            filename: item.filename,
-            content: Buffer.from(item.bytes),
-            contentType: item.mime,
-          })),
-          ...(signatureImage
-            ? [
-                {
-                  // 内嵌图必须同时有 cid 与文件名：缺名时 Gmail 会额外列出 noname 附件，
-                  // 只有 cid 缺文件名或文件名不在 inline 部件上都会出现同样问题
-                  filename: signatureFilename,
-                  content: Buffer.from(signatureImage.bytes),
-                  contentType: signatureImage.mime,
-                  cid: signatureCid,
-                  contentDisposition: "inline" as const,
-                },
-              ]
-            : []),
-        ],
-      },
-    );
-
-    const messageUuid = randomUUID();
-    const messageId = sent.messageId && sent.messageId.length <= 998 ? sent.messageId : `sent-${messageUuid}@local`;
-    const sentAt = new Date().toISOString();
-
-    // 附件文件先落盘，再在事务内写元数据；文件写入不属于数据库事务
-    const storedAttachments: { key: string; item: PreparedAttachment }[] = [];
-    const failedAttachments: string[] = [];
-    for (const item of attachments) {
-      try {
-        const key = mailAttachmentKey({
-          accountId,
-          messageId: messageUuid,
-          filename: item.filename,
-          sha256: item.sha256,
-        });
-        await putMailAttachment(key, item.bytes);
-        storedAttachments.push({ key, item });
-      } catch {
-        failedAttachments.push(item.filename);
-      }
-    }
-
-    let archived = false;
-    let linkedAccountId: string | null = null;
-    let linkedContactId: string | null = null;
-
-    try {
-      await withUserContext(context, async (client) => {
-      // 若来自草稿：优先把草稿原地转为已发送，避免重复记录；账号不一致则把草稿移入垃圾箱
-      let persistedId: string = messageUuid;
-      let draftReused = false;
-      if (loaded.draft) {
-        try {
-          const updated = await client.query(
-            `update mail_messages
-                set account_id = $1, message_id = $2, direction = 'out', folder = 'sent',
-                    from_addr = $3, to_addrs = $4::text[], cc_addrs = $5::text[], bcc_addrs = $6::text[],
-                    subject = $7, body_text = $8, body_html = null, sent_at = $9::timestamptz,
-                    is_read = true, has_attachments = $10, raw_headers = null, thread_key = $14,
-                    dsn_requested = $15, dsn_status = null, dsn_at = null, dsn_detail = null,
-                    mdn_requested = $16, mdn_status = null, mdn_at = null
-              where id = $11 and tenant_id = $12 and account_id = $13
-                and folder in ('draft', 'outbox')`,
-            [
-              accountId,
-              messageId,
-              loaded.account.email,
-              to,
-              cc,
-              bcc,
-              subject,
-              body,
-              sentAt,
-              storedAttachments.length > 0,
-              loaded.draft.id,
-              context.tenantId,
-              loaded.draft.account_id,
-              threadKey,
-              dsnRequested,
-              mdnRequested,
-            ],
-          );
-          if ((updated.rowCount ?? 0) > 0) {
-            draftReused = true;
-            persistedId = loaded.draft.id;
-          }
-        } catch (error) {
-          // 同一 Message-ID 已存在时退回新增记录
-          if ((error as { code?: string }).code !== "23505") {
-            throw error;
-          }
-        }
-        if (!draftReused) {
-          await client.query(
-            "update mail_messages set folder = 'trash' where id = $1 and tenant_id = $2 and folder in ('draft', 'outbox')",
-            [loaded.draft.id, context.tenantId],
-          );
-        }
-      }
-
-      if (!draftReused) {
-        await client.query(
-          `insert into mail_messages
-             (id, tenant_id, account_id, message_id, thread_key, direction, folder, from_addr,
-              to_addrs, cc_addrs, bcc_addrs, subject, body_text, sent_at, is_read,
-              has_attachments, dsn_requested, mdn_requested, created_at)
-           values ($1, $2, $3, $4, $5, 'out', 'sent', $6, $7::text[], $8::text[], $9::text[],
-                   $10, $11, $12::timestamptz, true, $13, $14, $15, now())`,
-          [
-            messageUuid,
-            context.tenantId,
-            accountId,
-            messageId,
-            threadKey,
-            loaded.account.email,
-            to,
-            cc,
-            bcc,
-            subject,
-            body,
-            sentAt,
-            storedAttachments.length > 0,
-            dsnRequested,
-            mdnRequested,
-          ],
-        );
-      }
-
-      for (const stored of storedAttachments) {
-        await client.query(
-          `insert into mail_attachments
-             (tenant_id, message_id, filename, storage_key, mime, size_bytes, sha256)
-           values ($1, $2, $3, $4, $5, $6, $7)`,
-          [
-            context.tenantId,
-            persistedId,
-            stored.item.filename,
-            stored.key,
-            stored.item.mime,
-            stored.item.bytes.byteLength,
-            stored.item.sha256,
-          ],
-        );
-      }
-
-      let target: { accountId: string; contactId: string | null } | null = null;
-      if (crmAccountId) {
-        target = { accountId: crmAccountId, contactId: crmContactId || null };
-      } else {
-        target = await findCrmTarget(client, [...to, ...cc, ...bcc]);
-      }
-
-      if (target) {
-        archived = await archiveInteraction(client, context, {
-          messageId: persistedId,
-          crmAccountId: target.accountId,
-          crmContactId: target.contactId,
-          direction: "out",
-          subject,
-          content: body,
-          occurredAt: sentAt,
-        });
-        if (archived) {
-          linkedAccountId = target.accountId;
-          linkedContactId = target.contactId;
-          await client.query(
-            `update mail_messages
-                set crm_account_id = $1, crm_contact_id = $2, claimed_at = now(), claimed_by = $3
-              where id = $4 and tenant_id = $5`,
-            [target.accountId, target.contactId, context.userId, persistedId, context.tenantId],
-          );
-        }
-      }
-
-      await auditInTx(client, context, {
-        actorUserId: context.userId,
-        departmentId: loaded.account.department_id,
-        action: "mail.sent",
-        targetType: "mail_message",
-        targetId: persistedId,
-        payload: {
-          accountEmail: loaded.account.email,
-          toCount: to.length,
-          ccCount: cc.length,
-          bccCount: bcc.length,
-          subject,
-          attachmentCount: storedAttachments.length,
-          archived,
-          fromDraft: draftReused,
-          crmAccountId: linkedAccountId,
-          crmContactId: linkedContactId,
-        },
-      });
-      });
-    } catch (error) {
-      log("error", "mail_persist_failed", {
-        message_id: messageId,
-        error: errorMessage(error),
-      });
-      return { ok: true, message: "邮件已发送，但本地留档失败，请勿重复发送" };
-    }
+    const result = await sendMailCore({
+      context,
+      account: loaded.account,
+      secret: loaded.secret,
+      to,
+      cc,
+      bcc,
+      subject,
+      body,
+      bodyHtml,
+      replyTo,
+      signature: loaded.signature,
+      attachments: attachments.map((item) => ({
+        filename: item.filename,
+        mime: item.mime,
+        sha256: item.sha256,
+        bytes: item.bytes,
+      })),
+      dsnRequested,
+      mdnRequested,
+      threadKey,
+      draft: loaded.draft,
+      crmAccountId,
+      crmContactId,
+    });
 
     refresh();
-    const notes: string[] = ["邮件已发送"];
-    if (failedAttachments.length > 0) {
-      notes.push(`以下附件留档失败：${failedAttachments.join("、")}`);
-    }
-    if (!archived) {
-      notes.push("未匹配到可写客户，未写入联系记录");
-    }
-    return { ok: true, message: notes.join("；") };
+    return { ok: true, message: result.message };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -742,7 +474,8 @@ export async function moveMailMessages(input: {
             set folder = $1
           where id = any ($2::uuid[])
             and tenant_id = $3
-            and ($1 in ('inbox', 'trash') or direction = 'out')`,
+            and ($1 in ('inbox', 'trash') or direction = 'out')
+            and app.can_manage_mail_account(account_id)`,
         [input.folder, ids, context.tenantId],
       );
       affected = updated.rowCount ?? 0;
@@ -802,7 +535,11 @@ export async function deleteMailMessages(input: { ids: string[] }): Promise<Acti
       );
       deleted = removed.rowCount ?? 0;
       if (deleted > 0) {
-        storageKeys = attachments.rows.map((row) => row.storage_key);
+        // 群发批次附件按批次共享 storage_key，删单封邮件不能删文件；
+        // 批次文件由任务长期持有，重试与复核都要用。
+        storageKeys = attachments.rows
+          .map((row) => row.storage_key)
+          .filter((key) => !key.startsWith("uploads/mail/campaign/"));
         await auditInTx(client, context, {
           actorUserId: context.userId,
           departmentId: context.activeDepartmentId,
@@ -849,6 +586,12 @@ export async function addMailBlocklist(input: {
 
     let inserted = false;
     await withUserContext(context, async (client) => {
+      // 黑名单是全租户生效的配置，按 mail:suppression_manage 显式守卫
+      await requireContextPermission(client, context, "mail:suppression_manage", {
+        kind: "department",
+        id: departmentId,
+        departmentId,
+      });
       const result = await client.query<{ id: string }>(
         `insert into mail_blocklist (tenant_id, department_id, pattern, note, created_by)
          values ($1, $2, $3, $4, $5)
@@ -891,6 +634,11 @@ export async function removeMailBlocklist(input: { id: string }): Promise<Action
 
     let removed = 0;
     await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "mail:suppression_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
       const result = await client.query<{ pattern: string }>(
         "delete from mail_blocklist where id = $1 and tenant_id = $2 returning pattern",
         [id, context.tenantId],
@@ -916,7 +664,11 @@ export async function removeMailBlocklist(input: { id: string }): Promise<Action
   }
 }
 
-/** 详情页「拉黑发件人」：加入黑名单，并把当前这封来信移入垃圾箱 */
+/**
+ * 详情页「加入黑名单」：加入黑名单，并只在当前邮箱的收件箱内检索同类邮件：
+ * 发件人姓名相同、发件人邮箱相同（忽略大小写/首尾空格）、或正文归一化后相同。
+ * 明确避开垃圾箱、已发送、草稿等目录，避免误移动。
+ */
 export async function blockMailSender(input: {
   address: string;
   messageId?: string;
@@ -935,8 +687,120 @@ export async function blockMailSender(input: {
       throw new Error("当前账号没有有效任用，无法维护黑名单");
     }
 
-    let moved = false;
+    let inserted = false;
+    let matchedCount = 0;
+    let movedCount = 0;
+    let permissionLimited = false;
+    let triggerMissing = false;
+
     await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "mail:suppression_manage", {
+        kind: "department",
+        id: departmentId,
+        departmentId,
+      });
+
+      let accountId: string | null = null;
+      let senderName = "";
+      let normalizedBody = "";
+      let contentMatchEnabled = false;
+      const normalizedAddress = normalizeSenderAddress(address);
+
+      if (messageId && UUID_PATTERN.test(messageId)) {
+        const trigger = await client.query<{
+          account_id: string;
+          from_addr: string | null;
+          body_text: string | null;
+          raw_headers: unknown;
+        }>(
+          `select account_id, from_addr, body_text, raw_headers
+             from mail_messages
+            where id = $1 and tenant_id = $2`,
+          [messageId, context.tenantId],
+        );
+        const row = trigger.rows[0];
+        if (!row) {
+          triggerMissing = true;
+        } else {
+          accountId = row.account_id;
+          senderName = senderDisplayName(row.raw_headers);
+          normalizedBody = normalizeBodyForBlockMatch(row.body_text);
+          contentMatchEnabled = normalizedBody.length >= BLOCK_CONTENT_MATCH_MIN_CHARS;
+        }
+      }
+
+      let canMove = false;
+      if (accountId) {
+        const manage = await client.query<{ allowed: boolean }>(
+          "select app.can_manage_mail_account($1) as allowed",
+          [accountId],
+        );
+        canMove = Boolean(manage.rows[0]?.allowed);
+
+        const ids: string[] = [];
+        let cursor: string | null = null;
+        // 分页扫描当前邮箱收件箱，避免大邮箱一次性把全部正文读进内存
+        while (true) {
+          const pageRows: Array<{
+            id: string;
+            from_addr: string | null;
+            body_text: string | null;
+            raw_headers: unknown;
+          }> = (
+            await client.query<{
+              id: string;
+              from_addr: string | null;
+              body_text: string | null;
+              raw_headers: unknown;
+            }>(
+              `select id, from_addr, body_text, raw_headers
+                 from mail_messages
+                where tenant_id = $1
+                  and account_id = $2
+                  and direction = 'in'
+                  and folder = 'inbox'
+                  and ($3::uuid is null or id > $3::uuid)
+                order by id
+                limit 1000`,
+              [context.tenantId, accountId, cursor],
+            )
+          ).rows;
+
+          for (const row of pageRows) {
+            const addressMatch = normalizeSenderAddress(row.from_addr) === normalizedAddress;
+            const nameMatch = Boolean(senderName) && senderDisplayName(row.raw_headers) === senderName;
+            const contentMatch =
+              contentMatchEnabled && normalizeBodyForBlockMatch(row.body_text) === normalizedBody;
+            // 当前邮件本身也纳入移动范围；其余只在收件箱内按三类条件匹配
+            if (row.id === messageId || addressMatch || nameMatch || contentMatch) {
+              ids.push(row.id);
+            }
+          }
+
+          if (pageRows.length < 1000) {
+            break;
+          }
+          cursor = pageRows[pageRows.length - 1]?.id ?? null;
+        }
+        matchedCount = ids.length;
+
+        if (!canMove) {
+          permissionLimited = matchedCount > 0;
+        } else if (ids.length > 0) {
+          const updated = await client.query(
+            `update mail_messages
+                set folder = 'trash', is_read = true
+              where tenant_id = $1
+                and account_id = $2
+                and direction = 'in'
+                and folder = 'inbox'
+                and id = any($3::uuid[])`,
+            [context.tenantId, accountId, ids],
+          );
+          movedCount = updated.rowCount ?? 0;
+        }
+      }
+
       const result = await client.query<{ id: string }>(
         `insert into mail_blocklist (tenant_id, department_id, pattern, note, created_by)
          values ($1, $2, $3, $4, $5)
@@ -944,32 +808,45 @@ export async function blockMailSender(input: {
          returning id`,
         [context.tenantId, departmentId, address, "从邮件详情拉黑", context.userId],
       );
-      const inserted = (result.rowCount ?? 0) > 0;
-
-      if (messageId && UUID_PATTERN.test(messageId)) {
-        const updated = await client.query(
-          `update mail_messages
-              set folder = 'trash', is_read = true
-            where id = $1 and tenant_id = $2 and direction = 'in' and folder <> 'trash'`,
-          [messageId, context.tenantId],
-        );
-        moved = (updated.rowCount ?? 0) > 0;
-      }
+      inserted = (result.rowCount ?? 0) > 0;
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId,
         action: "mail.blocklist_added",
         targetType: "mail_blocklist",
-        payload: { pattern: address, messageId: messageId || null, moved, inserted },
+        payload: {
+          pattern: address,
+          messageId: messageId || null,
+          inserted,
+          matched: matchedCount,
+          moved: movedCount,
+          permissionLimited,
+        },
       });
     });
 
     refresh();
-    return {
-      ok: true,
-      message: moved ? `已拉黑 ${address}，当前邮件已移入垃圾箱` : `已拉黑 ${address}`,
-    };
+    const prefix = inserted ? `已将 ${address} 加入黑名单` : `${address} 已在黑名单中`;
+    if (permissionLimited) {
+      return {
+        ok: true,
+        message: `${prefix}；当前账号无权移动该邮箱的邮件，未移动相关邮件`,
+      };
+    }
+    if (triggerMissing) {
+      return { ok: true, message: `${prefix}；未找到当前邮件，未移动相关邮件` };
+    }
+    if (movedCount > 0) {
+      return { ok: true, message: `${prefix}；已将 ${movedCount} 封相关邮件移入垃圾箱` };
+    }
+    if (matchedCount > 0) {
+      return {
+        ok: true,
+        message: `${prefix}；相关邮件未能移动（可能已被移动或状态已变化）`,
+      };
+    }
+    return { ok: true, message: `${prefix}；没有需要移动的相关邮件` };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

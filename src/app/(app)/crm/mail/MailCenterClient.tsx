@@ -26,6 +26,7 @@ import {
 
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { createContact } from "@/app/(app)/crm/accounts/actions";
 import {
@@ -116,19 +117,45 @@ function folderCount(counts: MailFolderCounts, key: MailFolderKey): number {
   return counts.unclaimed;
 }
 
+/** 固定时区与手动拼接：服务端与浏览器输出一致，避免时间造成水合不一致 */
+const MAIL_DATETIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function mailTimeParts(value: string): Record<string, string> | null {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const parts = MAIL_DATETIME_FORMATTER.formatToParts(date);
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return {
+    year: pick("year"),
+    month: pick("month"),
+    day: pick("day"),
+    hour: pick("hour") === "24" ? "00" : pick("hour"),
+    minute: pick("minute"),
+  };
+}
+
 function formatDate(value: string | null): string {
   if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  const now = new Date();
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleString("zh-CN", {
-    year: sameYear ? undefined : "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const parts = mailTimeParts(value);
+  if (!parts) return "—";
+  const now = mailTimeParts(new Date().toISOString());
+  const year = now && parts.year === now.year ? "" : `${parts.year}/`;
+  return `${year}${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
+function formatDateTime(value: string): string {
+  const parts = mailTimeParts(value);
+  return parts ? `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}` : "—";
 }
 
 function mailFolderLabel(folder: string): string {
@@ -212,6 +239,7 @@ export function MailCenterClient({
   crmOptions,
   library,
   canOrganize,
+  canSuppressionManage,
   canSend,
 }: {
   accounts: MailAccountOption[];
@@ -234,6 +262,7 @@ export function MailCenterClient({
   /** 模板 / 常用语 / 签名：写邮件抽屉的插入素材 */
   library: MailComposeLibrary;
   canOrganize: boolean;
+  canSuppressionManage: boolean;
   canSend: boolean;
 }) {
   const router = useRouter();
@@ -245,6 +274,11 @@ export function MailCenterClient({
 
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [blockTarget, setBlockTarget] = useState<{
+    address: string;
+    messageId: string;
+    accountEmail: string;
+  } | null>(null);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [composePrefill, setComposePrefill] = useState<MailComposePrefill | null>(null);
@@ -302,6 +336,20 @@ export function MailCenterClient({
   const detailCanManage = detail
     ? accounts.find((item) => item.id === detail.accountId)?.canManage ?? false
     : false;
+  const currentAccountCanManage = accountId
+    ? accounts.find((item) => item.id === accountId)?.canManage ?? false
+    : false;
+  /** 未选定具体邮箱时按「存在可管理邮箱」判断；选定后只看当前邮箱 */
+  const canBackfill = accountId ? currentAccountCanManage : canOrganize;
+  const canSyncCurrent = accountId ? currentAccountCanManage : canOrganize;
+
+  // 批量整理/删除只对「选中的邮件全部可管理」时开放，避免只读/仅发信共享的邮箱出现可点但必失败
+  const canOrganizeSelection =
+    selected.length > 0 &&
+    selected.every((id) => {
+      const message = messages.find((item) => item.id === id);
+      return message ? (accounts.find((item) => item.id === message.accountId)?.canManage ?? false) : false;
+    });
 
   useEffect(() => {
     setSearch(query);
@@ -371,7 +419,7 @@ export function MailCenterClient({
   }, [claimAccountId, detail?.fromAddr]);
 
   useEffect(() => {
-    if (autoSyncStarted.current || !canOrganize) {
+    if (autoSyncStarted.current || !canSyncCurrent) {
       return;
     }
     autoSyncStarted.current = true;
@@ -411,7 +459,7 @@ export function MailCenterClient({
         setSyncing(false);
       }
     })();
-  }, [accountId, accounts, canOrganize, router]);
+  }, [accountId, accounts, canSyncCurrent, router]);
 
   useEffect(() => {
     if (!backfillOpen) {
@@ -648,7 +696,7 @@ export function MailCenterClient({
       `--- ${label} ---`,
       `发件人：${detail.fromAddr}`,
       detail.toAddrs.length > 0 ? `收件人：${detail.toAddrs.join(", ")}` : "",
-      at ? `时间：${new Date(at).toLocaleString("zh-CN")}` : "",
+      at ? `时间：${formatDateTime(at)}` : "",
       `主题：${detail.subject}`,
       "",
       detail.bodyText,
@@ -802,14 +850,23 @@ export function MailCenterClient({
 
   function blockSender() {
     if (!detail || !detail.fromAddr) return;
-    const address = detail.fromAddr;
-    if (!window.confirm(`将 ${address} 加入黑名单，并把当前邮件移入垃圾箱？`)) {
-      return;
-    }
+    setBlockTarget({
+      address: detail.fromAddr,
+      messageId: detail.id,
+      accountEmail: detail.accountEmail,
+    });
+  }
+
+  function confirmBlockSender() {
+    if (!blockTarget) return;
     startTransition(async () => {
-      const result = await blockMailSender({ address, messageId: detail.id });
+      const result = await blockMailSender({
+        address: blockTarget.address,
+        messageId: blockTarget.messageId,
+      });
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
+        setBlockTarget(null);
         setDetail(null);
         router.refresh();
       }
@@ -1006,7 +1063,8 @@ export function MailCenterClient({
               type="button"
               className={`${btnGhost} w-full justify-center`}
               onClick={syncMailbox}
-              disabled={pending || syncing}
+              disabled={pending || syncing || !canSyncCurrent}
+              title={canSyncCurrent ? "立即收信并同步当前邮箱" : "当前邮箱只读，无法同步"}
             >
               <span className="inline-flex items-center gap-1.5">
                 <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
@@ -1017,7 +1075,7 @@ export function MailCenterClient({
               type="button"
               className={`${btnGhost} w-full justify-center`}
               onClick={openBackfill}
-              disabled={pending || !canOrganize}
+              disabled={pending || !canBackfill}
             >
               <span className="inline-flex items-center gap-1.5">
                 <History className="h-3.5 w-3.5" />
@@ -1223,7 +1281,7 @@ export function MailCenterClient({
                 <button type="button" className={btnGhost} onClick={() => bulkRead(false)} disabled={pending}>
                   设为未读
                 </button>
-                {canOrganize ? (
+                {canOrganizeSelection ? (
                   <>
                     {folder === "trash" ? (
                       <button
@@ -1648,7 +1706,7 @@ export function MailCenterClient({
                     </div>
                   ) : null}
 
-                  {canOrganize && !detail.crmAccountName && crmOptions.length > 0 ? (
+                  {detailCanManage && !detail.crmAccountName && crmOptions.length > 0 ? (
                     <div className="mt-4 rounded-xl bg-apple-canvas px-3 py-3">
                       <p className={fieldLabel}>认领到客户</p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1777,12 +1835,12 @@ export function MailCenterClient({
                   <button type="button" className={btnGhost} onClick={markCurrentUnread} disabled={pending}>
                     标记未读
                   </button>
-                  {canOrganize && detail.direction === "in" && detail.fromAddr ? (
+                  {canSuppressionManage && detailCanManage && detail.direction === "in" && detail.fromAddr ? (
                     <button type="button" className={btnGhost} onClick={blockSender} disabled={pending}>
-                      拉黑发件人
+                      加入黑名单
                     </button>
                   ) : null}
-                  {canOrganize ? (
+                  {detailCanManage ? (
                     <div className="ml-auto flex items-center gap-2">
                       {detail.folder === "trash" ? (
                         <>
@@ -1961,6 +2019,37 @@ export function MailCenterClient({
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={blockTarget !== null}
+        title="加入黑名单"
+        danger
+        confirmLabel="确认加入黑名单"
+        pending={pending}
+        onCancel={() => {
+          if (!pending) {
+            setBlockTarget(null);
+          }
+        }}
+        onConfirm={confirmBlockSender}
+        description={
+          blockTarget
+            ? `发件人 ${blockTarget.address} 将加入黑名单，当前邮箱 ${blockTarget.accountEmail} 中的同类邮件会默认移入垃圾箱。`
+            : undefined
+        }
+      >
+        <div className="confirm-field">
+          <p className="font-medium text-zinc-700">检索范围仅限当前邮箱的收件箱：</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>发件人姓名相同；</li>
+            <li>发件人邮箱地址相同（忽略大小写与首尾空格）；</li>
+            <li>邮件正文内容相同（已忽略空白与换行，过短内容不参与匹配）。</li>
+          </ul>
+          <p className="text-zinc-400">
+            垃圾箱、已发送、草稿等目录不会被改动；后续来自该地址的新邮件也会直接进入垃圾箱。
+          </p>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

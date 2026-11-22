@@ -87,6 +87,54 @@ const WHITELIST = new Map([
     "src/app/api/webhooks/pipelines/[id]/route.ts::POST",
     "外部 Webhook：每产线独立令牌（库内只存 SHA-256 哈希，恒定时间比较），以产线发起人上下文运行",
   ],
+  [
+    "src/app/(app)/crm/archives/[id]/share-actions.ts::shareAccountRead",
+    "客户只读共享：函数内显式校验 L1 或客户负责人，且只允许 read 能力，写与管理仍走权限中心",
+  ],
+  [
+    "src/app/(app)/crm/archives/[id]/share-actions.ts::unshareAccountRead",
+    "撤销客户只读共享：函数内显式校验 L1 或客户负责人，只允许撤销 read 能力",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::setMailRead",
+    "已读标记走 SECURITY DEFINER 函数 app.mail_messages_set_read，按邮件所属账号四层规则判定，只更新 is_read",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::moveMailMessages",
+    "移动文件夹由 mail_accounts 写策略与邮件可见性在库内判定，更新 0 行视为无权",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::deleteMailMessages",
+    "彻底删除只允许垃圾箱内且需管理者，删除策略与附件归属在库内判定",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::openMailMessage",
+    "只读打开邮件：withUserContext + RLS 按所属邮箱判定可见性，越权按不存在处理",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::listCrmContacts",
+    "只读联系人候选：withUserContext + RLS 跟随 crm_accounts 可见性",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::syncMailAccount",
+    "同步只挑选 app.can_manage_mail_account() 为真的邮箱，无权邮箱在 SQL 层被过滤",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::listMailBackfillTasks",
+    "只读补拉任务：withUserContext + RLS 按创建者或邮箱管理者过滤",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::cancelMailBackfill",
+    "取消补拉由 RLS 更新策略限制为创建者或邮箱管理者，with check 只允许 status='cancelled'",
+  ],
+  [
+    "src/app/api/mail/attachments/[id]/route.ts::GET",
+    "邮件附件只读下载：RLS 按所属邮箱判定可见性，越权与不存在统一 404",
+  ],
+  [
+    "src/app/api/mail/signature/image/[id]/route.ts::GET",
+    "签名图片只读：查询条件带 user_id=当前用户，别人的签名一律 404",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;

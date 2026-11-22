@@ -89,10 +89,10 @@ export default async function CrmMailDistributionPage() {
 
   const data = await withUserContext(context, async (client) => {
     const permissions = await resolveContextPermissions(client, context);
-    const canRead = permissions.grants.has("mail:account_read");
     const canManage = permissions.grants.has("mail:account_manage");
     const canDistribute = permissions.grants.has("mail:distribute");
-    if (!canRead && !canManage && !canDistribute) {
+    // 分发页只服务于规则配置与人工分派；仅可读邮件的成员在邮件中心即可查看来信
+    if (!canManage && !canDistribute) {
       return null;
     }
 
@@ -172,7 +172,7 @@ export default async function CrmMailDistributionPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮件权限，请联系 L1 授权。</div>
+        <div className={emptyState}>当前账号没有邮件分发权限，请联系上级管理员授予「邮件分发」权限。</div>
       </section>
     );
   }

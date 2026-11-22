@@ -59,8 +59,8 @@ check(
 check("SELF 节点可用", checkSnapshot(snapshot, "profile:edit_self", "SELF").allowed);
 check("缺失节点默认拒绝", !checkSnapshot(snapshot, "org:manage").allowed);
 check(
-  "缺失节点原因带 key",
-  checkSnapshot(snapshot, "org:manage").reason.includes("org:manage"),
+  "缺失节点原因带中文名",
+  checkSnapshot(snapshot, "org:manage").reason.includes("管理组织架构"),
 );
 check("deny 覆盖 allow", !checkSnapshot(snapshot, "skill:edit").allowed);
 check(

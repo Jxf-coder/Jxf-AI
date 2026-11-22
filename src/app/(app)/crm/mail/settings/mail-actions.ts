@@ -39,6 +39,7 @@ interface AccountRow {
   smtp_host: string;
   smtp_port: number;
   status: string;
+  visibility: string;
 }
 
 function text(value: unknown): string {
@@ -96,6 +97,57 @@ async function canManageAccount(client: PoolClient, accountId: string): Promise<
   return Boolean(rows[0]?.allowed);
 }
 
+async function canWriteDepartment(client: PoolClient, departmentId: string | null): Promise<boolean> {
+  if (!departmentId) {
+    return false;
+  }
+  const { rows } = await client.query<{ allowed: boolean }>("select app.can_write($1) as allowed", [
+    departmentId,
+  ]);
+  return Boolean(rows[0]?.allowed);
+}
+
+/** 指定使用人必须是本租户在职成员，避免把邮箱交给离职或外部账号 */
+async function resolveOwnerUserId(
+  client: PoolClient,
+  context: UserContext,
+  ownerUserId: string,
+): Promise<string> {
+  if (!ownerUserId) {
+    return context.userId;
+  }
+  const { rows } = await client.query<{ id: string }>(
+    `select m.user_id as id
+       from memberships m
+       join users u on u.id = m.user_id
+      where m.user_id = $1
+        and m.tenant_id = $2
+        and m.status = 'active'
+        and u.status = 'active'
+      limit 1`,
+    [ownerUserId, context.tenantId],
+  );
+  if (!rows[0]) {
+    throw new Error("指定使用人不存在或没有有效任用");
+  }
+  return rows[0].id;
+}
+
+/** 更换使用人与 mail_accounts 的写策略保持同源：L1 / 本部门 L2 / 该邮箱管理者 */
+async function assertCanReassignOwner(
+  client: PoolClient,
+  context: UserContext,
+  account: Pick<AccountRow, "id" | "department_id">,
+): Promise<void> {
+  if (context.accessLevel === "L1" || (await hasResourceManage(client, account.id))) {
+    return;
+  }
+  if (context.accessLevel === "L2" && (await canWriteDepartment(client, account.department_id))) {
+    return;
+  }
+  throw new Error("只有上级管理员、本部门管理者或该邮箱管理者可以更换使用人");
+}
+
 /**
  * 管理权限判定：
  * - L1 / 负责人 / 本部门 L2 由权限节点 + 资源范围判定；
@@ -106,6 +158,10 @@ async function requireMailManage(
   context: UserContext,
   account: Pick<AccountRow, "id" | "department_id" | "owner_user_id"> | null,
 ): Promise<void> {
+  // 负责人与 RLS 的 owner 分支同源，L3 负责人也能维护自己的邮箱
+  if (account && account.owner_user_id === context.userId) {
+    return;
+  }
   if (account && (await hasResourceManage(client, account.id))) {
     return;
   }
@@ -120,7 +176,7 @@ async function requireMailManage(
 async function loadAccount(client: PoolClient, accountId: string): Promise<AccountRow> {
   const { rows } = await client.query<AccountRow>(
     `select id, tenant_id, department_id, owner_user_id, provider, email, display_name,
-            username, imap_host, imap_port, smtp_host, smtp_port, status
+            username, imap_host, imap_port, smtp_host, smtp_port, status, visibility
        from mail_accounts
       where id = $1 and tenant_id = $2`,
     [accountId, (await currentTenantId(client))],
@@ -158,6 +214,8 @@ export async function saveMailAccount(input: {
   charset: string;
   visibility: string;
   initialWindowDays: number | string;
+  /** 指定使用人；留空时新建默认当前登录人、编辑保持原使用人 */
+  ownerUserId?: string;
 }): Promise<ActionResult> {
   try {
     const session = await requireSession();
@@ -165,6 +223,7 @@ export async function saveMailAccount(input: {
     const context = await resolveUserContext(session.userId, requestId);
 
     const id = text(input.id);
+    const ownerUserIdInput = text(input.ownerUserId);
     const provider = text(input.provider) as MailProvider;
     if (!PROVIDERS.has(provider)) {
       throw new Error("请选择 Gmail 或通用 IMAP/SMTP");
@@ -216,12 +275,28 @@ export async function saveMailAccount(input: {
       if (id) {
         const existing = await loadAccount(client, id);
         await requireMailManage(client, context, existing);
+        // 可见范围会直接改变 RLS，非负责人/非管理者不能把部门邮箱改成私有或按共享名单
+        if (visibility !== existing.visibility) {
+          const canChangeVisibility =
+            context.accessLevel === "L1" ||
+            existing.owner_user_id === context.userId ||
+            (await hasResourceManage(client, existing.id));
+          if (!canChangeVisibility) {
+            throw new Error("只有上级管理员、账号负责人或该邮箱管理者可以修改可见范围");
+          }
+        }
+        let ownerUserId = existing.owner_user_id;
+        if (ownerUserIdInput && ownerUserIdInput !== existing.owner_user_id) {
+          await assertCanReassignOwner(client, context, existing);
+          ownerUserId = await resolveOwnerUserId(client, context, ownerUserIdInput);
+        }
         try {
           await client.query(
             `update mail_accounts
                 set provider = $1, email = $2, display_name = $3, username = $4,
                     imap_host = $5, imap_port = $6, smtp_host = $7, smtp_port = $8,
                     charset = $9, visibility = $10, initial_window_days = $11,
+                    owner_user_id = $16,
                     secret_last4 = coalesce($12, secret_last4),
                     updated_by = $13, updated_at = now()
               where id = $14 and tenant_id = $15`,
@@ -241,6 +316,7 @@ export async function saveMailAccount(input: {
               context.userId,
               id,
               context.tenantId,
+              ownerUserId,
             ],
           );
         } catch (error) {
@@ -267,6 +343,7 @@ export async function saveMailAccount(input: {
             smtpPort,
             visibility,
             initialWindowDays,
+            ownerUserId,
             secretRotated: Boolean(secretEnc),
           },
         });
@@ -278,6 +355,7 @@ export async function saveMailAccount(input: {
         throw new Error("当前账号没有有效任用，无法绑定邮箱");
       }
       const accountId = randomUUID();
+      const ownerUserId = await resolveOwnerUserId(client, context, ownerUserIdInput);
       try {
         await client.query(
           `insert into mail_accounts
@@ -285,12 +363,12 @@ export async function saveMailAccount(input: {
               username, secret_last4, imap_host, imap_port, imap_tls, smtp_host, smtp_port, smtp_tls,
               charset, visibility, initial_window_days, status, created_by, updated_by)
            values ($1, $2, $3, $4, $5, 'password', $6, $7, $8, $9, $10, $11, true, $12, $13, true,
-                   $14, $15, $16, 'active', $4, $4)`,
+                   $14, $15, $16, 'active', $17, $17)`,
           [
             accountId,
             context.tenantId,
             context.activeDepartmentId,
-            context.userId,
+            ownerUserId,
             provider,
             email,
             displayName || null,
@@ -303,6 +381,7 @@ export async function saveMailAccount(input: {
             charset,
             visibility,
             initialWindowDays,
+            context.userId,
           ],
         );
       } catch (error) {
@@ -328,6 +407,7 @@ export async function saveMailAccount(input: {
           smtpPort,
           visibility,
           initialWindowDays,
+          ownerUserId,
         },
       });
       message = "邮箱账号已绑定";
@@ -576,10 +656,10 @@ export async function shareMailAccount(input: {
       const isManager = context.accessLevel === "L1" || (await canManageAccount(client, accountId));
       const isOwner = account.owner_user_id === context.userId;
       if (capability === "manage" && !canGrantManage) {
-        throw new Error("只有 L1 或该邮箱管理者可以授予「管理」能力");
+        throw new Error("只有可管理该邮箱的成员才能授予「可管理」能力");
       }
       if (capability !== "manage" && !isManager && !isOwner) {
-        throw new Error("只有 L1、邮箱负责人或管理者可以共享此邮箱");
+        throw new Error("只有邮箱负责人或可管理该邮箱的成员可以共享此邮箱");
       }
 
       const grantee = await client.query<{ name: string | null }>(
@@ -638,7 +718,7 @@ export async function shareMailAccount(input: {
     });
 
     refresh();
-    return { ok: true, message: "共享已保存，被共享人只能看到账号配置与末 4 位" };
+    return { ok: true, message: "共享已保存，账号密码仍加密保存，页面仅展示末 4 位" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -680,7 +760,7 @@ export async function unshareMailAccount(input: {
         context.accessLevel === "L1" || (await canManageAccount(client, accountId));
       const isOwner = account.owner_user_id === context.userId;
       if (!isManager && !(isOwner && (row.capability === "read" || row.capability === "send"))) {
-        throw new Error("只有 L1、邮箱管理者或负责人可以撤销该共享");
+        throw new Error("只有邮箱管理者或负责人可以撤销该共享");
       }
 
       await client.query("delete from resource_shares where id = $1 and tenant_id = $2", [
@@ -735,6 +815,19 @@ function signatureImageKey(userId: string, sha256: string, filename: string): st
 function departmentResource(context: UserContext) {
   const departmentId = context.activeDepartmentId;
   return { kind: "department", id: departmentId ?? undefined, departmentId };
+}
+
+/**
+ * 签名与常用语是个人资产：SELF 作用域按「本人」判定。
+ * 只传部门资源会让 L3（mail:account_read = SELF）永远保存失败。
+ */
+function personalResource(context: UserContext, kind: "mail_signature" | "mail_quick_reply", id?: string) {
+  return {
+    kind,
+    id: id ?? context.userId,
+    departmentId: context.activeDepartmentId,
+    ownerUserId: context.userId,
+  };
 }
 
 /** 新建或更新邮件模板（团队共用，仅 L1/L2 可写） */
@@ -920,7 +1013,12 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
     let savedId = signatureId;
     try {
       await withUserContext(context, async (client) => {
-        await requireContextPermission(client, context, "mail:account_read", departmentResource(context));
+        await requireContextPermission(
+          client,
+          context,
+          "mail:account_read",
+          personalResource(context, "mail_signature", signatureId || undefined),
+        );
 
         // 绑定邮箱必须是当前用户可见的邮箱，避免把签名挂到无权访问的账号上
         if (accountId) {
@@ -1075,7 +1173,12 @@ export async function deleteMailSignature(input: { id: string }): Promise<Action
 
     let imageKey: string | null = null;
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "mail:account_read", departmentResource(context));
+      await requireContextPermission(
+        client,
+        context,
+        "mail:account_read",
+        personalResource(context, "mail_signature", signatureId),
+      );
       const deleted = await client.query<{ name: string; image_storage_key: string | null }>(
         `delete from mail_signatures
           where id = $1 and tenant_id = $2 and user_id = $3
@@ -1144,7 +1247,12 @@ export async function saveMailQuickReply(input: {
     const quickReplyId = text(input.id);
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "mail:account_read", departmentResource(context));
+      await requireContextPermission(
+        client,
+        context,
+        "mail:account_read",
+        personalResource(context, "mail_quick_reply", quickReplyId || undefined),
+      );
       let savedId = quickReplyId;
       if (quickReplyId) {
         const updated = await client.query(
@@ -1195,7 +1303,12 @@ export async function deleteMailQuickReply(input: { id: string }): Promise<Actio
     }
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "mail:account_read", departmentResource(context));
+      await requireContextPermission(
+        client,
+        context,
+        "mail:account_read",
+        personalResource(context, "mail_quick_reply", quickReplyId),
+      );
       const deleted = await client.query<{ title: string }>(
         `delete from mail_quick_replies
           where id = $1 and tenant_id = $2 and user_id = $3
@@ -1250,7 +1363,7 @@ export async function addMailSuppression(input: {
 
     let insertedId = "";
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "mail:account_manage", departmentResource(context));
+      await requireContextPermission(client, context, "mail:suppression_manage", departmentResource(context));
       const inserted = await client.query<{ id: string }>(
         `insert into mail_suppressions (tenant_id, department_id, email, reason, note, created_by)
          values ($1, $2, $3, 'manual', $4, $5)
@@ -1294,7 +1407,7 @@ export async function removeMailSuppression(input: { id: string }): Promise<Acti
 
     let removedEmail = "";
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "mail:account_manage", departmentResource(context));
+      await requireContextPermission(client, context, "mail:suppression_manage", departmentResource(context));
       const deleted = await client.query<{ email: string }>(
         `delete from mail_suppressions
           where id = $1 and tenant_id = $2
@@ -1317,6 +1430,77 @@ export async function removeMailSuppression(input: { id: string }): Promise<Acti
 
     refresh();
     return { ok: true, message: `已解除抑制 ${removedEmail}` };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+function csvCell(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+/** 导出退信抑制冷数据 CSV；受 mail:archive_export 保护 */
+export async function exportMailSuppressionsCsv(): Promise<
+  { ok: true; message: string; filename: string; csv: string } | { ok: false; message: string }
+> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const rows = await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "mail:archive_export");
+      const result = await client.query<{
+        email: string;
+        reason: string;
+        note: string | null;
+        source_email: string | null;
+        created_at: Date;
+      }>(
+        `select s.email, s.reason, s.note, a.email as source_email, s.created_at
+           from mail_suppressions s
+           left join mail_accounts a on a.id = s.source_account_id
+          where s.tenant_id = $1
+          order by s.created_at desc`,
+        [context.tenantId],
+      );
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "mail.suppressions_exported",
+        targetType: "mail_suppression",
+        payload: { count: result.rowCount ?? 0 },
+      });
+      return result.rows;
+    });
+
+    const header = ["邮箱", "原因", "备注", "来源邮箱", "加入时间(UTC)"];
+    const lines = rows.map((row) =>
+      [
+        row.email,
+        row.reason === "hard_bounce" ? "硬退信" : "手动",
+        row.note ?? "",
+        row.source_email ?? "",
+        row.created_at.toISOString().slice(0, 19).replace("T", " "),
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+    const csv = `\uFEFF${[header.map(csvCell).join(","), ...lines].join("\r\n")}`;
+    const stamp = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .format(new Date())
+      .replace(/-/g, "");
+    return {
+      ok: true,
+      message: `已导出 ${rows.length} 条退信抑制记录`,
+      filename: `mail-suppressions-${stamp}.csv`,
+      csv,
+    };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

@@ -4,13 +4,13 @@ import { useMemo, useState, useTransition } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { Ban, Search } from "lucide-react";
+import { Ban, Download, Search } from "lucide-react";
 
 import { toast } from "@/components/ui/toast";
 import { fieldLabel, input } from "@/components/knowledge/tokens";
 import type { MailSuppressionEntry } from "@/lib/mail/types";
 
-import { addMailSuppression, removeMailSuppression } from "./mail-actions";
+import { addMailSuppression, exportMailSuppressionsCsv, removeMailSuppression } from "./mail-actions";
 
 const panel =
   "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
@@ -29,9 +29,11 @@ const REASON_LABEL: Record<MailSuppressionEntry["reason"], string> = {
 export function MailSuppressionCard({
   entries,
   canManage,
+  canExport,
 }: {
   entries: MailSuppressionEntry[];
   canManage: boolean;
+  canExport: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -85,15 +87,46 @@ export function MailSuppressionCard({
     });
   }
 
+  function exportCsv() {
+    startTransition(async () => {
+      const result = await exportMailSuppressionsCsv();
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
+      }
+      const blob = new Blob([result.csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast(result.message, "success");
+    });
+  }
+
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-stretch">
       {/* 左：抑制名单 */}
       <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">退信抑制列表</h2>
-          <span className="shrink-0 text-[10px] tabular-nums text-slate-400">
-            {entries.length} 条
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-[10px] tabular-nums text-slate-400">{entries.length} 条</span>
+            {canExport ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+                onClick={exportCsv}
+                disabled={pending}
+              >
+                <Download className="h-3 w-3" />
+                导出 CSV
+              </button>
+            ) : null}
+          </div>
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
           硬退信的地址会自动加入这里；发信时命中名单会直接拦截，避免持续伤害发信信誉。
@@ -233,7 +266,7 @@ export function MailSuppressionCard({
               </div>
             ) : (
               <p className="mt-3 text-[11px] text-slate-500">
-                只有具备邮箱配置管理权限的成员可以解除抑制。
+                只有具备退信与黑名单管理权限的成员可以解除抑制。
               </p>
             )}
           </>
@@ -278,7 +311,7 @@ export function MailSuppressionCard({
               </form>
             ) : (
               <p className="mt-3 rounded-xl bg-slate-50 px-3 py-6 text-center text-[12px] leading-relaxed text-slate-500">
-                只有具备邮箱配置管理权限的成员可以维护抑制名单。
+                只有具备退信与黑名单管理权限的成员可以维护抑制名单。
               </p>
             )}
           </>

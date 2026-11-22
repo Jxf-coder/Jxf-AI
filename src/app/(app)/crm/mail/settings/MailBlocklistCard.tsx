@@ -250,7 +250,7 @@ export function MailBlocklistCard({
               </form>
             ) : (
               <p className="mt-3 rounded-xl bg-slate-50 px-3 py-6 text-center text-[12px] leading-relaxed text-slate-500">
-                只有具备邮箱配置管理权限的成员可以维护黑名单。
+                只有具备退信与黑名单管理权限的成员可以维护黑名单。
               </p>
             )}
           </>

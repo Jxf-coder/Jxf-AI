@@ -31,8 +31,9 @@ interface MailAccountQueryRow {
   display_name: string | null;
   provider: string;
   status: string;
-  department_name: string;
+  department_name: string | null;
   owner_name: string | null;
+  owner_user_id: string | null;
   imap_host: string;
   imap_port: number;
   smtp_host: string;
@@ -47,6 +48,7 @@ interface MailAccountQueryRow {
   last_sync_at: Date | null;
   last_sync_summary: unknown;
   can_manage: boolean;
+  can_grant_manage: boolean;
 }
 
 interface MailShareQueryRow {
@@ -107,21 +109,24 @@ export default async function CrmMailSettingsPage() {
     const permissions = await resolveContextPermissions(client, context);
     const canMailRead = permissions.grants.has("mail:account_read");
     const canMailManage = permissions.grants.has("mail:account_manage");
-    if (!canMailRead && !canMailManage) {
+    const canSuppression = permissions.grants.has("mail:suppression_manage");
+    const canArchiveExport = permissions.grants.has("mail:archive_export");
+    if (!canMailRead && !canMailManage && !canSuppression && !canArchiveExport) {
       return null;
     }
 
     // 同一个事务连接上不能并发执行查询，这里按顺序串行读取
     const accounts = await client.query<MailAccountQueryRow>(
       `select a.id, a.email, a.display_name, a.provider, a.status,
-              d.name as department_name, u.name as owner_name,
+              d.name as department_name, u.name as owner_name, a.owner_user_id,
               a.imap_host, a.imap_port, a.smtp_host, a.smtp_port,
               a.secret_last4, a.charset, a.visibility, a.initial_window_days,
               a.last_error, a.sync_fail_count, a.last_tested_at, a.last_sync_at,
               a.last_sync_summary,
-              app.can_manage_mail_account(a.id) as can_manage
+              app.can_manage_mail_account(a.id) as can_manage,
+              app.has_resource_manage('mail_account', a.id) as can_grant_manage
          from mail_accounts a
-         join departments d on d.id = a.department_id
+         left join departments d on d.id = a.department_id
          left join users u on u.id = a.owner_user_id
         where a.tenant_id = $1
         order by a.created_at desc`,
@@ -137,19 +142,20 @@ export default async function CrmMailSettingsPage() {
         order by s.created_at desc`,
       [context.tenantId],
     );
-    const members = canMailManage
-      ? await client.query<MemberQueryRow>(
-          `select u.id, u.name, d.name as department_name
-             from memberships m
-             join users u on u.id = m.user_id
-             join departments d on d.id = m.department_id
-            where m.tenant_id = $1
-              and m.status = 'active'
-              and u.status = 'active'
-            order by d.name, u.name nulls last`,
-          [context.tenantId],
-        )
-      : { rows: [] as MemberQueryRow[] };
+    const members =
+      canMailManage || accounts.rows.some((row) => Boolean(row.can_manage))
+        ? await client.query<MemberQueryRow>(
+            `select u.id, u.name, d.name as department_name
+               from memberships m
+               join users u on u.id = m.user_id
+               join departments d on d.id = m.department_id
+              where m.tenant_id = $1
+                and m.status = 'active'
+                and u.status = 'active'
+              order by d.name, u.name nulls last`,
+            [context.tenantId],
+          )
+        : { rows: [] as MemberQueryRow[] };
 
     const blocklist = await client.query<BlocklistQueryRow>(
       `select id, pattern, note, created_at
@@ -180,13 +186,16 @@ export default async function CrmMailSettingsPage() {
               cooldown_hours, updated_at
          from mail_auto_replies
         where tenant_id = $1
+          and account_id = any($2::uuid[])
         order by updated_at desc`,
-      [context.tenantId],
+      [context.tenantId, accounts.rows.map((row) => row.id)],
     );
 
     return {
       canMailRead,
       canMailManage,
+      canSuppression,
+      canArchiveExport,
       accounts: accounts.rows,
       shares: shares.rows,
       members: members.rows,
@@ -200,7 +209,7 @@ export default async function CrmMailSettingsPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮箱配置权限，请联系 L1 授权。</div>
+        <div className={emptyState}>当前账号没有邮箱配置权限，请联系上级管理员授权。</div>
       </section>
     );
   }
@@ -211,8 +220,9 @@ export default async function CrmMailSettingsPage() {
     displayName: row.display_name ?? "",
     provider: row.provider === "gmail" ? "gmail" : "custom",
     status: row.status === "active" ? "active" : row.status === "error" ? "error" : "disabled",
-    departmentName: row.department_name,
+    departmentName: row.department_name?.trim() || "—",
     ownerName: row.owner_name?.trim() || "未指定",
+    ownerUserId: row.owner_user_id,
     imapHost: row.imap_host,
     imapPort: row.imap_port,
     smtpHost: row.smtp_host,
@@ -228,6 +238,7 @@ export default async function CrmMailSettingsPage() {
     lastSyncAt: row.last_sync_at ? row.last_sync_at.toISOString() : null,
     lastSyncSummary: toMailSyncSummary(row.last_sync_summary),
     canManage: Boolean(row.can_manage),
+    canGrantManage: context.accessLevel === "L1" || Boolean(row.can_grant_manage),
   }));
 
   const mailShares: MailShareRow[] = data.shares.map((row) => ({
@@ -306,6 +317,8 @@ export default async function CrmMailSettingsPage() {
         signatures={data.library.signatures}
         quickReplies={data.library.quickReplies}
         canManage={data.canMailManage}
+        canSuppression={data.canSuppression}
+        canArchiveExport={data.canArchiveExport}
       />
     </section>
   );

@@ -12,6 +12,7 @@ import type {
   ResolvedPermissions,
 } from "@/types/permission";
 
+import { getPermissionNode } from "./catalog";
 import { PERMISSION_SCOPE_LABEL, scopeRank } from "./scope";
 
 /** 只下发「允许的 key + 最宽 Scope」与显式拒绝，不下发目录元数据。 */
@@ -49,12 +50,16 @@ export function checkSnapshot(
   }
 
   if (snapshot.denies.includes(key)) {
-    return { allowed: false, reason: `权限「${key}」已被显式拒绝`, missingKey: key };
+    return {
+      allowed: false,
+      reason: `权限「${getPermissionNode(key).nameZh}」已被显式拒绝`,
+      missingKey: key,
+    };
   }
 
   const granted = snapshot.grants[key];
   if (!granted) {
-    return { allowed: false, reason: `缺少权限点「${key}」`, missingKey: key };
+    return { allowed: false, reason: `缺少权限点「${getPermissionNode(key).nameZh}」`, missingKey: key };
   }
 
   if (scope && scopeRank(scope) > scopeRank(granted)) {

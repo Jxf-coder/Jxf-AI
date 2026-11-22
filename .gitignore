@@ -19,6 +19,14 @@ out/
 *.key
 *.p12
 *.pfx
+*.crt
+*.cer
+*.secret
+*.token
+*.kdbx
+id_rsa*
+id_ed25519*
+service-account*.json
 
 # 运行时数据与日志
 data/
@@ -42,6 +50,18 @@ Thumbs.db
 # 项目文档：只保留在工作区，不进入版本库与远程仓库
 docs/
 doc/
+
+# 办公文档与上传附件兜底：仅保留解析测试固件
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.ppt
+*.pptx
+*.pdf
+*.csv
+!scripts/fixtures/knowledge-sample.doc
+uploads/
 
 # AOCI 项目级 MCP 配置：含本机绝对路径与数据库连接串，只保留在本地
 .trae/mcp.json

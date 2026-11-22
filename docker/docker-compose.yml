@@ -3,7 +3,12 @@
 #
 # 使用方式（仓库根目录）：
 #   cp .env.example .env        # 然后修改所有 CHANGE_ME 值
-#   docker compose -f docker/docker-compose.yml --env-file .env up -d --build
+#
+#   实时版（默认，直接读源码、改代码即生效）：
+#     docker compose -f docker/docker-compose.yml --env-file .env up -d
+#   发布版（镜像构建，性能更好、不热更新）：
+#     docker compose -f docker/docker-compose.yml --env-file .env --profile prod up -d --build
+#   两个版本都占用宿主机 3000，互斥；切换前先执行 down（或停掉另一套）。
 #
 # 依赖关系（严格）：
 #   web    → postgres(healthy) + migrate(completed) + minio(healthy) + minio-init(completed)
@@ -148,9 +153,11 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
-  # Web（Next.js standalone）：唯一对外业务入口，经 caddy 反代
+  # Web 发布版（Next.js standalone）：唯一对外业务入口，经 caddy 反代
+  #   仅 --profile prod 启用；日常实时开发请用 web-dev
   # ---------------------------------------------------------------------------
   web:
+    profiles: ["prod"]
     build:
       context: ..
       dockerfile: docker/Dockerfile.web
@@ -264,6 +271,66 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
+  # 实时开发版（默认）：仓库源码挂载进容器 + next dev，保存即热更新
+  #   - 启动开关：docker compose ... up -d / stop web-dev
+  #   - 与发布版 web 互斥（都占用宿主机 3000）
+  #   - node_modules / .next 使用命名卷：首次启动自动安装依赖，之后复用
+  # ---------------------------------------------------------------------------
+  web-dev:
+    image: node:22-alpine
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    environment:
+      <<: *app-env
+      NODE_ENV: development
+      NEXT_TELEMETRY_DISABLED: "1"
+      # Windows 挂载目录的文件事件不可靠，强制轮询以触发热更新
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    command:
+      - /bin/sh
+      - -lc
+      - |
+        set -e
+        lock_sha="$$(sha256sum package-lock.json | cut -d' ' -f1)"
+        if [ ! -x node_modules/.bin/next ] || [ "$$(cat node_modules/.lock-sha 2>/dev/null)" != "$$lock_sha" ]; then
+          echo "[web-dev] 安装/更新依赖（较慢，仅锁文件变化时执行）…"
+          npm ci --no-audit --no-fund
+          echo "$$lock_sha" > node_modules/.lock-sha
+        fi
+        exec npm run dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${JXF_WEB_PORT:-3000}:3000"
+    volumes:
+      # 源码实时挂载：宿主机改动立即进入容器
+      - ..:/app
+      # 依赖与构建产物放命名卷，避免 Windows/Linux 二进制混用
+      - web_dev_node_modules:/app/node_modules
+      - web_dev_next:/app/.next
+      - uploads:/app/public/uploads
+      - ${JXF_BACKUP_DIR:-../backups}:/app/backups:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # 首次启动需要安装依赖，给足冷启动时间
+      start_period: 600s
+    networks:
+      - internal
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
   # Cloudflare Quick Tunnel：临时公网入口
   #   - 目标固定为容器网络别名 jxf-ai:3000（即 web 服务）
   #   - 访问地址在日志里：docker compose logs jxf-ai-tunnel | grep trycloudflare
@@ -271,6 +338,8 @@ services:
   # ---------------------------------------------------------------------------
   jxf-ai-tunnel:
     image: cloudflare/cloudflared:latest
+    # 公网入口依赖发布版 web，随 --profile prod 一起启用
+    profiles: ["prod"]
     # 与工作台一致：不自动重启，由使用者手动控制
     restart: "no"
     command: ["tunnel", "--no-autoupdate", "--url", "http://jxf-ai:3000"]
@@ -311,6 +380,8 @@ services:
   # Caddy：反向代理 + TLS + JSON 访问日志
   # ---------------------------------------------------------------------------
   caddy:
+    # 发布版边缘入口，随 --profile prod 一起启用
+    profiles: ["prod"]
     image: caddy:2.8.4-alpine
     restart: unless-stopped
     environment:
@@ -350,5 +421,8 @@ volumes:
   miniodata:
   # 知识库原件（public/uploads）：备份时必须与 pgdata 一起覆盖
   uploads:
+  # 实时开发版依赖与构建产物（不落 Windows 目录，避免跨平台二进制冲突）
+  web_dev_node_modules:
+  web_dev_next:
   caddy_data:
   caddy_config:

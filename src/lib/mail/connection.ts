@@ -209,6 +209,8 @@ export async function testMailboxConnections(input: {
 export interface OutgoingMail {
   fromName?: string;
   from: string;
+  /** 回复地址：与发件人不同时单独指定，留空则默认发件人 */
+  replyTo?: string;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -258,6 +260,7 @@ export async function sendSmtpMail(
       from: message.fromName
         ? { name: message.fromName, address: message.from }
         : message.from,
+      replyTo: message.replyTo || undefined,
       to: message.to,
       cc: message.cc?.length ? message.cc : undefined,
       bcc: message.bcc?.length ? message.bcc : undefined,

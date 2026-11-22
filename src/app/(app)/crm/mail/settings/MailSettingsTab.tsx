@@ -120,6 +120,12 @@ const CAPABILITY_LABEL: Record<MailShareCapability, string> = {
   manage: "可管理",
 };
 
+const CAPABILITY_HINT: Record<MailShareCapability, string> = {
+  read: "可查看账号配置与邮件内容，不能发信。",
+  send: "可使用该邮箱发信，不能修改账号配置。",
+  manage: "可编辑账号配置、共享成员与启停状态，与账号负责人拥有同等管理能力。",
+};
+
 /** 设置页按用途分页：账号、黑名单、退信抑制、自动回复、模板、签名、常用语互不打扰 */
 type SettingsTabKey =
   | "accounts"
@@ -195,6 +201,8 @@ interface MailForm {
   charset: string;
   visibility: MailVisibility;
   initialWindowDays: string;
+  /** 指定使用人；留空表示新建时默认当前登录人、编辑时保持原使用人 */
+  ownerUserId: string;
 }
 
 const EMPTY_FORM: MailForm = {
@@ -210,6 +218,7 @@ const EMPTY_FORM: MailForm = {
   charset: "UTF-8",
   visibility: "private",
   initialWindowDays: "90",
+  ownerUserId: "",
 };
 
 export function MailSettingsTab({
@@ -223,6 +232,8 @@ export function MailSettingsTab({
   signatures,
   quickReplies,
   canManage,
+  canSuppression,
+  canArchiveExport,
 }: {
   accounts: MailAccountRow[];
   shares: MailShareRow[];
@@ -234,6 +245,8 @@ export function MailSettingsTab({
   signatures: MailSignatureItem[];
   quickReplies: MailQuickReplyItem[];
   canManage: boolean;
+  canSuppression: boolean;
+  canArchiveExport: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -252,11 +265,40 @@ export function MailSettingsTab({
   const [statusFilter, setStatusFilter] = useState<AccountStatusFilter>("all");
 
   const errorAccounts = accounts.filter((account) => account.status === "error");
+  /** 自动回复等账号级配置只对可管理邮箱开放（L2 不能编辑子部门邮箱） */
+  const manageableAccounts = accounts.filter((account) => account.canManage);
   const shareCount = (accountId: string) =>
     shares.filter((share) => share.accountId === accountId).length;
+  /** 列表辅助文案：共享名单优先于可见范围，避免“仅本人使用”与已有共享冲突 */
+  const accountAccessText = (account: MailAccountRow) => {
+    const count = shareCount(account.id);
+    if (count > 0) {
+      return `已共享 ${count} 人`;
+    }
+    if (account.visibility === "department") {
+      return "本部门可见";
+    }
+    if (account.visibility === "shared") {
+      return "按共享名单（暂无成员）";
+    }
+    return "仅本人使用";
+  };
   const targetShares = shareTarget
     ? shares.filter((share) => share.accountId === shareTarget.id)
     : [];
+
+  /** 「指定使用人」候选：留空表示新建时默认当前登录人、编辑时保持原使用人 */
+  const formAccount = form?.id ? (accounts.find((account) => account.id === form.id) ?? null) : null;
+  const ownerOptions = [
+    { value: "", label: form?.id ? "保持当前使用人" : "默认：当前登录人" },
+    ...members.map((member) => ({
+      value: member.id,
+      label: `${member.name}（${member.departmentName}）`,
+    })),
+    ...(formAccount?.ownerUserId && !members.some((member) => member.id === formAccount.ownerUserId)
+      ? [{ value: formAccount.ownerUserId, label: `${formAccount.ownerName}（当前使用人）` }]
+      : []),
+  ];
 
   /** 域名筛选项直接从已绑定邮箱里提取，新增域名后自动出现 */
   const accountDomains = useMemo(() => {
@@ -344,6 +386,7 @@ export function MailSettingsTab({
       charset: account.charset,
       visibility: account.visibility,
       initialWindowDays: String(account.initialWindowDays),
+      ownerUserId: account.ownerUserId ?? "",
     });
   }
 
@@ -381,6 +424,7 @@ export function MailSettingsTab({
         charset: form.charset,
         visibility: form.visibility,
         initialWindowDays: form.initialWindowDays,
+        ownerUserId: form.ownerUserId,
       });
       if (result.ok) {
         setForm(null);
@@ -642,11 +686,7 @@ export function MailSettingsTab({
                       <div className="min-w-0 pl-[2.875rem] lg:pl-0">
                         <p className="truncate text-[12px] text-slate-700">{account.ownerName}</p>
                         <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                          {account.visibility === "private"
-                            ? "仅本人使用"
-                            : account.visibility === "department"
-                              ? "本部门可见"
-                              : `已共享 ${shareCount(account.id)} 人`}
+                          {accountAccessText(account)}
                         </p>
                       </div>
 
@@ -685,7 +725,7 @@ export function MailSettingsTab({
 
                       {/* 4 操作 */}
                       <div className="flex items-center gap-1 pl-[2.875rem] lg:justify-end lg:pl-0">
-                        {canManage && account.canManage ? (
+                        {account.canManage ? (
                           <>
                             <button
                               type="button"
@@ -789,22 +829,28 @@ export function MailSettingsTab({
       </section>
 
       <section className={`mt-4 ${tab === "blocklist" ? "" : "hidden"}`}>
-        <MailBlocklistCard entries={blocklist} canManage={canManage} />
+        <MailBlocklistCard entries={blocklist} canManage={canSuppression} />
       </section>
 
       <section className={`mt-4 ${tab === "suppressions" ? "" : "hidden"}`}>
-        <MailSuppressionCard entries={suppressions} canManage={canManage} />
+        <MailSuppressionCard
+          entries={suppressions}
+          canManage={canSuppression}
+          canExport={canArchiveExport}
+        />
       </section>
 
       <section className={`mt-4 ${tab === "autoReply" ? "" : "hidden"}`}>
         <MailAutoReplyCard
-          accounts={accounts.map((account) => ({
+          accounts={manageableAccounts.map((account) => ({
             id: account.id,
             email: account.email,
             displayName: account.displayName,
           }))}
-          replies={autoReplies}
-          canManage={canManage}
+          replies={autoReplies.filter((row) =>
+            manageableAccounts.some((account) => account.id === row.accountId),
+          )}
+          canManage={manageableAccounts.length > 0}
         />
       </section>
 
@@ -833,7 +879,7 @@ export function MailSettingsTab({
             <button type="button" className={btnGhost} onClick={() => setDetailAccount(null)}>
               关闭
             </button>
-            {canManage && detailAccount?.canManage ? (
+            {detailAccount?.canManage ? (
               <button
                 type="button"
                 className={btnBlue}
@@ -1078,6 +1124,17 @@ export function MailSettingsTab({
               />
             </label>
             <label>
+              <span className={fieldLabel}>指定使用人</span>
+              <Select
+                className="w-full"
+                value={form.ownerUserId}
+                onValueChange={(value) =>
+                  setForm((current) => current && { ...current, ownerUserId: value })
+                }
+                options={ownerOptions}
+              />
+            </label>
+            <label>
               <span className={fieldLabel}>登录账号</span>
               <input
                 className={input}
@@ -1177,6 +1234,7 @@ export function MailSettingsTab({
             </label>
             <p className={`${meta} sm:col-span-2`}>
               IMAP 固定 993（SSL），SMTP 仅允许 465（SSL）或 587（STARTTLS）；内网、回环与保留地址会被拒绝。
+              指定使用人后，该成员可查看并使用此邮箱；如需多人共同使用，请在「共享设置」中添加成员。
             </p>
           </div>
         ) : null}
@@ -1185,7 +1243,7 @@ export function MailSettingsTab({
       <Modal
         open={shareTarget !== null}
         title={`共享邮箱 · ${shareTarget?.email ?? ""}`}
-        description="被共享人只能看到账号配置与末 4 位，永远拿不到发件凭据"
+        description="账号密码始终加密保存，页面仅显示末 4 位；共享成员无法查看完整凭据"
         pending={pending}
         onClose={() => {
           if (!pending) {
@@ -1268,11 +1326,14 @@ export function MailSettingsTab({
                 value={shareCapability}
                 onValueChange={(value) => setShareCapability(value as MailShareCapability)}
                 options={[
-                  { value: "read", label: "只读（看配置与邮件）" },
-                  { value: "send", label: "可发信" },
-                  { value: "manage", label: "可管理（仅 L1/管理者）" },
+                  { value: "read", label: "只读（查看账号配置与邮件）" },
+                  { value: "send", label: "可发信（使用该邮箱发信）" },
+                  ...(shareTarget?.canGrantManage
+                    ? [{ value: "manage", label: "可管理（编辑配置、共享与启停）" }]
+                    : []),
                 ]}
               />
+              <p className={`${meta} mt-1`}>{CAPABILITY_HINT[shareCapability]}</p>
             </label>
             <label>
               <span className={fieldLabel}>有效期</span>

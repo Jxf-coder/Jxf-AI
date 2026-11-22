@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { sectionNav, sectionNavActive, sectionNavIdle } from "@/components/knowledge/tokens";
+import { usePermission } from "@/components/permissions/usePermission";
 
 /**
  * 外贸CRM 板块的二级导航。
@@ -40,7 +41,10 @@ const ITEMS: NavGroup[] = [
     href: "/crm/mail",
     items: [
       { href: "/crm/mail", label: "邮件管理" },
+      { href: "/crm/mail/bulk", label: "邮件群发" },
+      { href: "/crm/mail/bulk/tasks", label: "群发任务" },
       { href: "/crm/mail/distribution", label: "邮件分发" },
+      { href: "/crm/mail/unmerge", label: "邮件归并撤销" },
       { href: "/crm/mail/settings", label: "邮件设置" },
     ],
   },
@@ -49,11 +53,33 @@ const ITEMS: NavGroup[] = [
 
 export function CrmTabs() {
   const pathname = usePathname();
+  const { can } = usePermission();
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+
+  // 群发与分发入口按权限隐藏；页面路由与 Server Action 守卫仍作为兜底
+  const canCampaign = can("mail:campaign");
+  const canDistribution = can("mail:distribute") || can("mail:account_manage");
+  const items = ITEMS.map((item) => {
+    if (item.label !== "邮件" || !item.items) {
+      return item;
+    }
+    return {
+      ...item,
+      items: item.items.filter((child) => {
+        if (!canCampaign && (child.href === "/crm/mail/bulk" || child.href === "/crm/mail/bulk/tasks")) {
+          return false;
+        }
+        if (!canDistribution && child.href === "/crm/mail/distribution") {
+          return false;
+        }
+        return true;
+      }),
+    };
+  });
 
   return (
     <nav className={sectionNav} aria-label="外贸CRM">
-      {ITEMS.map((item) => {
+      {items.map((item) => {
         if (!item.href) {
           return (
             <span

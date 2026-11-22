@@ -182,7 +182,7 @@ expectDenied(
 expectDenied(
   "L2 不能管理成员",
   authorize(l2, "member:manage", { kind: "membership", departmentId: "dept-a" }),
-  "当前等级",
+  "当前权限层级",
 );
 expectAllowed(
   "L1 默认通过",
@@ -296,17 +296,17 @@ expectDenied(
 expectDenied(
   "L2 不能调整成员等级",
   authorize(l2, "member:level", { kind: "membership", departmentId: "dept-a" }),
-  "当前等级",
+  "当前权限层级",
 );
 expectDenied(
   "L2 不能管理组织架构",
   authorize(l2, "org:manage", { kind: "department", departmentId: "dept-a" }),
-  "当前等级",
+  "当前权限层级",
 );
 expectDenied(
   "L3 不能编辑他人资料",
   authorize(l3, "member:profile", { kind: "user", departmentId: "dept-a", ownerUserId: "other" }),
-  "当前等级",
+  "当前权限层级",
 );
 expectAllowed(
   "L3 可编辑本人资料",

@@ -31,6 +31,8 @@ export interface MailAccountRow {
   status: MailAccountStatus;
   departmentName: string;
   ownerName: string;
+  /** 账号指定使用人；为空表示未指定（历史数据） */
+  ownerUserId: string | null;
   imapHost: string;
   imapPort: number;
   smtpHost: string;
@@ -48,6 +50,8 @@ export interface MailAccountRow {
   lastSyncSummary: MailSyncSummary | null;
   /** 当前用户是否可管理该邮箱（本人 / L1 / 部门 L2 / manage 共享） */
   canManage: boolean;
+  /** 当前用户能否把「可管理」能力再授予他人（L1 或已持有该邮箱 manage 共享） */
+  canGrantManage: boolean;
 }
 
 export interface MailShareRow {

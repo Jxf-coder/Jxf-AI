@@ -540,6 +540,13 @@
       "when": 1794513600000,
       "tag": "0076_mail_signature_image_url",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1794600000000,
+      "tag": "0077_mail_campaigns",
+      "breakpoints": true
     }
   ]
 }

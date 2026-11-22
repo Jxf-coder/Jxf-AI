@@ -50,14 +50,20 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+function signatureImageBlock(imageSrc: string): string {
+  return [
+    '<div style="margin-top:12px">',
+    `<img src="${escapeAttribute(imageSrc)}" alt="" style="max-width:480px;height:auto;border:0" />`,
+    "</div>",
+  ].join("");
+}
+
 function wrapSignature(text: string, imageSrc: string): string {
   return [
     '<div style="white-space:pre-wrap;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',\'PingFang SC\',Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">',
     escapeText(text),
     "</div>",
-    '<div style="margin-top:12px">',
-    `<img src="${escapeAttribute(imageSrc)}" alt="" style="max-width:480px;height:auto;border:0" />`,
-    "</div>",
+    signatureImageBlock(imageSrc),
   ].join("");
 }
 
@@ -69,4 +75,11 @@ export function buildSignatureHtml(text: string, cid: string): string {
 /** 正文纯文本 + 公网图片地址的 HTML 版本；邮件里不带图片部件 */
 export function buildSignatureUrlHtml(text: string, url: string): string {
   return wrapSignature(text, url);
+}
+
+/** 在已渲染的富文本正文末尾追加签名图片；body 为空时只返回图片块 */
+export function appendSignatureImageHtml(html: string, imageSrc: string): string {
+  const body = html.trim();
+  const block = signatureImageBlock(imageSrc);
+  return body ? `${body}${block}` : block;
 }

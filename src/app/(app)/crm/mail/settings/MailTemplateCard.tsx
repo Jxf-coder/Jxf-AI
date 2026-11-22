@@ -195,7 +195,7 @@ export function MailTemplateCard({
           ) : null}
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
-          模板由 L1 / 本部门 L2 维护，团队内共享使用。
+          模板由上级管理员或部门管理者维护，团队内共享使用。
         </p>
 
         {canManage ? (

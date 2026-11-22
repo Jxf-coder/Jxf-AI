@@ -9,7 +9,7 @@ import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { rotationMemberPattern, rotationSkipPattern } from "@/lib/mail/distribution";
 import { toPermissionMessage } from "@/lib/permissions/guard";
-import { requireContextPermission } from "@/lib/permissions/server";
+import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -50,12 +50,20 @@ async function loadAccount(
 }
 
 async function requireDistribution(client: PoolClient, context: UserContext, account: DistributionAccount) {
-  await requireContextPermission(client, context, "mail:distribute", {
-    kind: "mail_account",
+  const resource = {
+    kind: "mail_account" as const,
     id: account.id,
     departmentId: account.department_id,
     ownerUserId: account.owner_user_id,
-  });
+  };
+  // 页面准入同时接受 mail:distribute 与 mail:account_manage，
+  // 写操作保持同一口径，避免账号管理者「能进能点、保存必失败」。
+  const permissions = await resolveContextPermissions(client, context);
+  if (permissions.grants.has("mail:distribute") || !permissions.grants.has("mail:account_manage")) {
+    await requireContextPermission(client, context, "mail:distribute", resource);
+    return;
+  }
+  await requireContextPermission(client, context, "mail:account_manage", resource);
 }
 
 /** 分派对象必须是本租户的在职成员，避免把邮件分给离职或外部人员 */
@@ -467,8 +475,11 @@ export async function moveRotationMember(input: {
       const ids = rows.rows.map((row) => row.id);
       const index = rows.rows.findIndex((row) => row.assignee_user_id === userId);
       const target = input.direction === "up" ? index - 1 : index + 1;
-      if (index < 0 || target < 0 || target >= ids.length) {
-        return;
+      if (index < 0) {
+        throw new Error("该成员不在轮流名单中");
+      }
+      if (target < 0 || target >= ids.length) {
+        throw new Error(input.direction === "up" ? "该成员已在最前" : "该成员已在最后");
       }
       [ids[index], ids[target]] = [ids[target], ids[index]];
       await rewriteRotationOrder(client, context.tenantId, accountId, ids);
@@ -510,11 +521,14 @@ export async function removeRotationMember(input: {
       const account = await loadAccount(client, context, accountId);
       await requireDistribution(client, context, account);
 
-      await client.query(
+      const removed = await client.query(
         `delete from mail_distribution_keywords
           where tenant_id = $1 and account_id = $2 and pattern = $3 and assignee_user_id = $4`,
         [context.tenantId, accountId, MEMBER_PATTERN, userId],
       );
+      if ((removed.rowCount ?? 0) === 0) {
+        throw new Error("该成员已不在轮流名单中");
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,

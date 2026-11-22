@@ -389,8 +389,20 @@ async function claimAndSend(prepared: PreparedAccount, ownerUserId: string): Pro
       : null;
 
   const claimed = await withUserContext(prepared.context, async (client) => {
+    // 与交互式/群发保持一致：硬退信或人工抑制的地址不再自动回复
+    const recipients = [...new Set(prepared.replies.map((reply) => reply.fromAddr.toLowerCase()))];
+    const suppressed = await client.query<{ email: string }>(
+      `select email from mail_suppressions
+        where tenant_id = $1 and email = any($2::text[])`,
+      [prepared.context.tenantId, recipients],
+    );
+    const blocked = new Set(suppressed.rows.map((row) => row.email));
+
     const accepted: PreparedReply[] = [];
     for (const reply of prepared.replies) {
+      if (blocked.has(reply.fromAddr.toLowerCase())) {
+        continue;
+      }
       const result = await client.query<{ ok: boolean }>(
         "select app.claim_mail_auto_reply($1, $2, $3, $4) as ok",
         [prepared.config.account_id, reply.inboundMessageId, reply.fromAddr, prepared.config.cooldown_hours],
