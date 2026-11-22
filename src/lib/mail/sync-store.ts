@@ -55,7 +55,7 @@ export interface MailSyncStats {
 type SyncMailboxKind = "inbox" | "sent";
 
 /** 连续失败达到该次数后把账号标记为 error，停止后台自动重试 */
-const MAX_SYNC_FAILURES = 3;
+export const MAX_SYNC_FAILURES = 3;
 
 interface SyncedStats {
   inserted: number;
@@ -581,17 +581,20 @@ export async function recordSyncFailure(
   context: UserContext,
   accountId: string,
   reason: string,
-): Promise<void> {
+): Promise<{ failures: number; status: string } | null> {
   const message = reason.replace(/[\r\n]+/g, " ").slice(0, 300);
-  await withUserContext(context, async (client) => {
-    await client.query(
+  return withUserContext(context, async (client) => {
+    const { rows } = await client.query<{ sync_fail_count: number; status: string }>(
       `update mail_accounts
           set last_error = $1,
               sync_fail_count = sync_fail_count + 1,
               status = case when sync_fail_count + 1 >= $2 then 'error' else status end
-        where id = $3 and tenant_id = $4`,
+        where id = $3 and tenant_id = $4
+        returning sync_fail_count, status`,
       [message, MAX_SYNC_FAILURES, accountId, context.tenantId],
     );
+    const row = rows[0];
+    return row ? { failures: Number(row.sync_fail_count), status: row.status } : null;
   });
 }
 

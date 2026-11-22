@@ -25,6 +25,14 @@ interface MetricsSnapshot {
   pipeline_runs_open: number;
   audit_events: number;
   users: number;
+  mail: {
+    accounts: { total: number; active: number; error: number };
+    campaigns: Record<string, number>;
+    campaign_recipients: Record<string, number>;
+    sync_failed_accounts: number;
+    suppressions: number;
+    blocklist: number;
+  };
 }
 
 function number(value: unknown): number {
@@ -57,6 +65,19 @@ function toPrometheus(snapshot: MetricsSnapshot): string {
   lines.push(`jxf_pipeline_runs_open ${number(snapshot.pipeline_runs_open)}`);
   lines.push(`jxf_audit_events_total ${number(snapshot.audit_events)}`);
   lines.push(`jxf_users_total ${number(snapshot.users)}`);
+
+  lines.push(`jxf_mail_accounts_total ${number(snapshot.mail?.accounts?.total)}`);
+  lines.push(`jxf_mail_accounts_active ${number(snapshot.mail?.accounts?.active)}`);
+  lines.push(`jxf_mail_accounts_error ${number(snapshot.mail?.accounts?.error)}`);
+  for (const [status, count] of Object.entries(snapshot.mail?.campaigns ?? {})) {
+    lines.push(`jxf_mail_campaigns{status="${status}"} ${number(count)}`);
+  }
+  for (const [status, count] of Object.entries(snapshot.mail?.campaign_recipients ?? {})) {
+    lines.push(`jxf_mail_campaign_recipients{status="${status}"} ${number(count)}`);
+  }
+  lines.push(`jxf_mail_sync_failed_accounts ${number(snapshot.mail?.sync_failed_accounts)}`);
+  lines.push(`jxf_mail_suppressions_total ${number(snapshot.mail?.suppressions)}`);
+  lines.push(`jxf_mail_blocklist_total ${number(snapshot.mail?.blocklist)}`);
 
   const generatedAt = Date.parse(snapshot.generated_at ?? "");
   if (Number.isFinite(generatedAt)) {

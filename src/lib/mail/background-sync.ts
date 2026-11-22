@@ -15,11 +15,18 @@ import {
   listActiveMemberships,
   resolveUserContextForMembership,
   withUserContext,
+  type UserContext,
 } from "@/lib/db/user-context";
 import { errorMessage, log } from "@/lib/logger";
+import { notifyMailSyncFailed } from "@/lib/notifications/events";
 import { decryptSecret } from "@/lib/settings/crypto";
 
-import { recordSyncFailure, syncAccountMailboxes, type MailSyncAccount } from "./sync-store";
+import {
+  MAX_SYNC_FAILURES,
+  recordSyncFailure,
+  syncAccountMailboxes,
+  type MailSyncAccount,
+} from "./sync-store";
 
 const DEFAULT_INTERVAL_MINUTES = 5;
 const DEFAULT_MAX_ACCOUNTS = 5;
@@ -47,6 +54,30 @@ function numberFromEnv(raw: string | undefined, fallback: number, min: number, m
     return fallback;
   }
   return Math.max(min, Math.min(max, parsed));
+}
+
+/** 记录一次同步失败，并在首次达到阈值时推送一次通知（避免每轮重复提醒） */
+async function recordFailureAndNotify(
+  context: UserContext,
+  accountId: string,
+  accountEmail: string,
+  reason: string,
+): Promise<void> {
+  const failure = await recordSyncFailure(context, accountId, reason);
+  if (!failure || failure.failures !== MAX_SYNC_FAILURES) {
+    return;
+  }
+  await notifyMailSyncFailed({
+    accountEmail,
+    failures: failure.failures,
+    reason,
+    at: new Date().toISOString(),
+  }).catch((error) => {
+    log("warn", "mail_sync_failure_notify_failed", {
+      account_id: accountId,
+      error: errorMessage(error),
+    });
+  });
 }
 
 export async function syncMailAccountsBackground(owner: Client): Promise<BackgroundSyncSummary> {
@@ -118,13 +149,23 @@ export async function syncMailAccountsBackground(owner: Client): Promise<Backgro
 
       if (!loaded.secret_enc) {
         summary.skipped += 1;
-        await recordSyncFailure(context, account.id, "该邮箱没有可用凭据，请在邮件设置重新填写密码");
+        await recordFailureAndNotify(
+          context,
+          account.id,
+          account.email,
+          "该邮箱没有可用凭据，请在邮件设置重新填写密码",
+        );
         continue;
       }
       const secret = decryptSecret(loaded.secret_enc);
       if (!secret) {
         summary.skipped += 1;
-        await recordSyncFailure(context, account.id, "邮箱凭据无法解密，请在邮件设置重新填写密码");
+        await recordFailureAndNotify(
+          context,
+          account.id,
+          account.email,
+          "邮箱凭据无法解密，请在邮件设置重新填写密码",
+        );
         continue;
       }
 
@@ -152,7 +193,7 @@ export async function syncMailAccountsBackground(owner: Client): Promise<Backgro
         if (membership) {
           const context = await resolveUserContextForMembership(ownerUserId, membership.id);
           if (context.accessLevel) {
-            await recordSyncFailure(context, account.id, reason);
+            await recordFailureAndNotify(context, account.id, account.email, reason);
           }
         }
       } catch (writeError) {

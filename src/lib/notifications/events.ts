@@ -12,12 +12,14 @@ import { errorMessage, log } from "@/lib/logger";
 import { resolveChannelTargets, type ChannelTargets } from "./config";
 import {
   buildHealthAlert,
+  buildMailSyncFailure,
   buildMailUnreplied,
   buildOpsFailure,
   buildPipelineFailure,
   isSubscribed,
   toEmailMessage,
   type HealthAlertLike,
+  type MailSyncFailureLike,
   type MailUnrepliedLike,
   type NotificationContent,
   type OpsFailureLike,
@@ -159,4 +161,8 @@ export async function notifyPipelineFailure(input: PipelineFailureLike): Promise
 
 export async function notifyMailUnreplied(input: MailUnrepliedLike): Promise<void> {
   await dispatchNotification(buildMailUnreplied(input));
+}
+
+export async function notifyMailSyncFailed(input: MailSyncFailureLike): Promise<void> {
+  await dispatchNotification(buildMailSyncFailure(input));
 }

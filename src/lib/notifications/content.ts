@@ -7,7 +7,7 @@
  * - 企微：markdown 消息
  */
 
-export const SUBSCRIPTION_EVENTS = ["mcp_health", "ops_task", "pipeline", "mail_reminder"] as const;
+export const SUBSCRIPTION_EVENTS = ["mcp_health", "ops_task", "pipeline", "mail_reminder", "mail_sync_failed"] as const;
 
 export type SubscriptionEventKey = (typeof SUBSCRIPTION_EVENTS)[number];
 
@@ -19,6 +19,7 @@ export const SUBSCRIPTION_EVENT_LABELS: Record<SubscriptionEventKey, string> = {
   ops_task: "运维任务失败",
   pipeline: "产线失败",
   mail_reminder: "客户邮件未回复",
+  mail_sync_failed: "邮箱同步连续失败",
 };
 
 export type NotificationSeverity = "info" | "warn" | "error";
@@ -73,6 +74,13 @@ export interface MailUnrepliedItem {
 
 export interface MailUnrepliedLike {
   items: MailUnrepliedItem[];
+}
+
+export interface MailSyncFailureLike {
+  accountEmail: string;
+  failures: number;
+  reason: string;
+  at: string;
 }
 
 const PREFIX = "[Jxf-AI]";
@@ -202,6 +210,35 @@ export function buildMailUnreplied(input: MailUnrepliedLike): NotificationConten
       count > 5 ? `- 其余 ${count - 5} 封请到邮件中心查看` : null,
       "",
       "可在邮件中心「待回复」文件夹集中处理，回复后会自动从未回复列表移除。",
+      "",
+      "此消息由系统自动发送，请勿直接回复。",
+    ]),
+  };
+}
+
+/** 邮箱连续收信失败，后台自动重试已暂停 */
+export function buildMailSyncFailure(input: MailSyncFailureLike): NotificationContent {
+  const reason = input.reason.trim() || "未知错误";
+  const summary = `邮箱 ${input.accountEmail} 连续 ${input.failures} 次收信失败，后台自动重试已暂停。`;
+  return {
+    event: "mail_sync_failed",
+    title: `邮箱同步失败（${input.failures}）`,
+    severity: "error",
+    summary,
+    fields: [
+      { label: "邮箱", value: input.accountEmail },
+      { label: "连续失败", value: `${input.failures} 次` },
+      { label: "原因", value: reason },
+      { label: "时间", value: formatUtc(input.at) },
+    ],
+    path: "/crm/mail/settings",
+    text: joinText([
+      summary,
+      "",
+      `原因：${reason}`,
+      `时间：${formatUtc(input.at)}`,
+      "",
+      "请到「邮件设置」核对账号、密码与应用专用密码后重新启用同步。",
       "",
       "此消息由系统自动发送，请勿直接回复。",
     ]),

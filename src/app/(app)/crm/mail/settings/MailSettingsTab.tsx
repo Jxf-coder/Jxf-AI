@@ -54,6 +54,7 @@ import { MailSignatureCard } from "./MailSignatureCard";
 import { MailSuppressionCard } from "./MailSuppressionCard";
 import { MailTemplateCard } from "./MailTemplateCard";
 import {
+  checkMailDomainAuth,
   disableErroredMailAccounts,
   saveMailAccount,
   shareMailAccount,
@@ -253,6 +254,10 @@ export function MailSettingsTab({
   const [tab, setTab] = useState<SettingsTabKey>("accounts");
   const [inline, setInline] = useState<string | null>(null);
   const [form, setForm] = useState<MailForm | null>(null);
+  const [domainChecking, setDomainChecking] = useState(false);
+  const [domainResult, setDomainResult] = useState<{ email: string; ok: boolean; message: string } | null>(
+    null,
+  );
   const [detailAccount, setDetailAccount] = useState<MailAccountRow | null>(null);
   const [shareTarget, setShareTarget] = useState<MailAccountRow | null>(null);
   const [shareGrantee, setShareGrantee] = useState("");
@@ -367,11 +372,13 @@ export function MailSettingsTab({
 
   function openCreate() {
     setInline(null);
+    setDomainResult(null);
     setForm({ ...EMPTY_FORM });
   }
 
   function openEdit(account: MailAccountRow) {
     setInline(null);
+    setDomainResult(null);
     setForm({
       id: account.id,
       provider: account.provider,
@@ -387,6 +394,30 @@ export function MailSettingsTab({
       visibility: account.visibility,
       initialWindowDays: String(account.initialWindowDays),
       ownerUserId: account.ownerUserId ?? "",
+    });
+  }
+
+  function checkDomain() {
+    if (!form || domainChecking) {
+      return;
+    }
+    const email = form.email.trim();
+    if (!email) {
+      return;
+    }
+    setDomainChecking(true);
+    startTransition(async () => {
+      try {
+        const result = await checkMailDomainAuth({ accountId: form.id, email });
+        setDomainResult({ email, ok: result.ok, message: result.message });
+        toast(result.message, result.ok ? "success" : "error");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "检查失败";
+        setDomainResult({ email, ok: false, message });
+        toast(message, "error");
+      } finally {
+        setDomainChecking(false);
+      }
     });
   }
 
@@ -1104,12 +1135,32 @@ export function MailSettingsTab({
               <input
                 className={input}
                 value={form.email}
-                onChange={(event) =>
-                  setForm((current) => current && { ...current, email: event.target.value })
-                }
+                onChange={(event) => {
+                  setDomainResult(null);
+                  setForm((current) => current && { ...current, email: event.target.value });
+                }}
                 placeholder="sales@example.com"
                 autoComplete="off"
               />
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="text-[11px] font-medium text-apple-blue hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={checkDomain}
+                  disabled={domainChecking || pending || !form.email.trim()}
+                >
+                  {domainChecking ? "检查中…" : "检查发件域"}
+                </button>
+                {domainResult && domainResult.email === form.email.trim() ? (
+                  <span
+                    className={`text-[11px] leading-relaxed ${
+                      domainResult.ok ? "text-emerald-600" : "text-rose-600"
+                    }`}
+                  >
+                    {domainResult.message}
+                  </span>
+                ) : null}
+              </div>
             </label>
             <label>
               <span className={fieldLabel}>显示名称</span>

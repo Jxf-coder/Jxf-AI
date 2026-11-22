@@ -1,6 +1,7 @@
 "use server";
 
 import { createHash, randomUUID } from "node:crypto";
+import { resolveTxt } from "node:dns/promises";
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
@@ -73,6 +74,65 @@ function parseEmail(value: string): string {
     throw new Error("邮箱地址格式不正确");
   }
   return email;
+}
+
+const MAIL_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAIL_DOMAIN_PATTERN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+async function resolveTxtRecords(name: string): Promise<string[]> {
+  try {
+    const records = await resolveTxt(name);
+    return records.map((parts) => parts.join("").trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 发件域基础检查：只读 DNS，检查 SPF 与 DMARC 是否配置。
+ * DKIM 依赖服务商选择器，无法可靠自动判断，返回文案里明确提示。
+ */
+export async function checkMailDomainAuth(input: {
+  accountId?: string;
+  email: string;
+}): Promise<
+  | { ok: true; message: string; domain: string; spf: string[]; dmarc: string[] }
+  | { ok: false; message: string }
+> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const accountId = text(input.accountId);
+    const email = parseEmail(text(input.email));
+    const domain = email.split("@")[1] ?? "";
+    if (!MAIL_DOMAIN_PATTERN.test(domain)) {
+      throw new Error("邮箱域名格式不正确");
+    }
+
+    await withUserContext(context, async (client) => {
+      if (accountId && MAIL_UUID_PATTERN.test(accountId)) {
+        const account = await loadAccount(client, accountId);
+        await requireMailManage(client, context, account);
+        return;
+      }
+      await requireContextPermission(client, context, "mail:account_manage");
+    });
+
+    const spf = (await resolveTxtRecords(domain)).filter((row) => row.toLowerCase().startsWith("v=spf1"));
+    const dmarc = (await resolveTxtRecords(`_dmarc.${domain}`)).filter((row) =>
+      row.toLowerCase().startsWith("v=dmarc1"),
+    );
+    return {
+      ok: true,
+      domain,
+      spf,
+      dmarc,
+      message: `SPF ${spf.length > 0 ? "已配置" : "未检测到"}，DMARC ${dmarc.length > 0 ? "已配置" : "未检测到"}；DKIM 需按服务商选择器人工确认`,
+    };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
 }
 
 /** 凭据只允许在服务端内存中短暂存在；返回给前端的永远是末 4 位提示 */
