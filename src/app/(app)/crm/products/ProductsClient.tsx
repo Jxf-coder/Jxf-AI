@@ -5,16 +5,22 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
 import {
+  Check,
   Copy,
+  Download,
   ImageIcon,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
+  QrCode,
   Search,
   Trash2,
   X,
 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
@@ -28,11 +34,15 @@ import {
   pageSubtitle,
   pageTitle,
   pageWrap,
+  segmented,
+  segmentedActive,
+  segmentedIdle,
 } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "./CategoryTree";
 import {
   deleteProduct,
+  deleteProducts,
   loadProductPricing,
   loadProductPrices,
   saveProduct,
@@ -188,6 +198,39 @@ function buildHref(filters: ProductFilters, categoryId: string, page = 1): strin
   return query ? `/crm/products?${query}` : "/crm/products";
 }
 
+function qrUrl(payload: string, size = 240, download = false): string {
+  const params = new URLSearchParams({ payload, size: String(size) });
+  if (download) params.set("download", "1");
+  return `/api/crm/products/qr?${params.toString()}`;
+}
+
+function SelectBox({
+  checked,
+  label,
+  onToggle,
+}: {
+  checked: boolean;
+  label: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onToggle}
+      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+        checked
+          ? "border-apple-blue bg-apple-blue text-white"
+          : "border-zinc-300 bg-white text-transparent hover:border-zinc-400"
+      }`}
+    >
+      <Check className="h-3 w-3" />
+    </button>
+  );
+}
+
 export function ProductsClient({
   products,
   categories,
@@ -221,12 +264,39 @@ export function ProductsClient({
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductRow | null>(null);
   const [keyword, setKeyword] = useState(filters.q);
+  const [view, setView] = useState<"list" | "grid">("list");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [qrTarget, setQrTarget] = useState<{ name: string; payload: string } | null>(null);
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
 
   useEffect(() => {
     setKeyword(filters.q);
   }, [filters.q]);
+
+  /** 列表刷新（翻页、筛选、删除）后清空勾选，避免批量操作命中不可见行 */
+  useEffect(() => {
+    setSelected(new Set());
+  }, [products]);
+
+  const allSelected = products.length > 0 && products.every((row) => selected.has(row.id));
+
+  function toggleSelect(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelected((current) => (current.size === products.length ? new Set() : new Set(products.map((row) => row.id))));
+  }
 
   useEffect(() => {
     if (!open || !editingId) {
@@ -446,6 +516,17 @@ export function ProductsClient({
     });
   }
 
+  function confirmBatchDelete() {
+    if (selected.size === 0) return;
+    startTransition(async () => {
+      const result = await deleteProducts(Array.from(selected));
+      toast(result.message, result.ok ? "success" : "error");
+      setBatchDeleteOpen(false);
+      setSelected(new Set());
+      router.refresh();
+    });
+  }
+
   function removeImage() {
     if (!editingId) return;
     startTransition(async () => {
@@ -529,13 +610,150 @@ export function ProductsClient({
             <span className="ml-auto text-[11px] text-zinc-500">共 {total} 条</span>
           </form>
 
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className={segmented} role="group" aria-label="视图切换">
+              <button
+                type="button"
+                aria-pressed={view === "list"}
+                className={view === "list" ? segmentedActive : segmentedIdle}
+                onClick={() => setView("list")}
+              >
+                <List className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+                列表
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === "grid"}
+                className={view === "grid" ? segmentedActive : segmentedIdle}
+                onClick={() => setView("grid")}
+              >
+                <LayoutGrid className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+                缩略图
+              </button>
+            </div>
+            {canWrite ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                <span className="text-[11px] tabular-nums text-zinc-500">
+                  已选 {selected.size} / {products.length}
+                </span>
+                <button
+                  type="button"
+                  className={btnGhost}
+                  disabled={selected.size === 0 || pending}
+                  onClick={() => setSelected(new Set())}
+                >
+                  清除
+                </button>
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1 rounded-xl bg-rose-50 px-3 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={selected.size === 0 || pending}
+                  onClick={() => setBatchDeleteOpen(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  批量删除
+                </button>
+              </div>
+            ) : null}
+          </div>
+
           {products.length === 0 ? (
             <div className={emptyState}>当前条件下没有产品，换个类别或关键字试试。</div>
+          ) : view === "grid" ? (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {products.map((row) => (
+                <article
+                  key={row.id}
+                  className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-black/[0.05] bg-white transition-[border-color,box-shadow] hover:border-black/[0.08] hover:shadow-[0_4px_16px_-12px_rgba(0,0,0,0.18)]"
+                >
+                  <div className="relative">
+                    {row.hasImage ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={`/api/crm/products/image/${row.id}?v=${encodeURIComponent(row.imageVersion)}`}
+                        alt={row.name}
+                        className="h-40 w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-40 w-full items-center justify-center bg-apple-canvas text-zinc-300">
+                        <ImageIcon className="h-8 w-8" />
+                      </div>
+                    )}
+                    {canWrite ? (
+                      <span className="absolute left-2 top-2 rounded-lg bg-white/90 p-1 ring-1 ring-black/[0.06]">
+                        <SelectBox
+                          checked={selected.has(row.id)}
+                          label={`选择 ${row.name}`}
+                          onToggle={() => toggleSelect(row.id)}
+                        />
+                      </span>
+                    ) : null}
+                    {row.qrPayload ? (
+                      <button
+                        type="button"
+                        onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
+                        className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-zinc-600 ring-1 ring-black/[0.06] transition-colors hover:text-apple-blue"
+                        title="查看二维码"
+                      >
+                        <QrCode className="h-4 w-4" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] tabular-nums text-zinc-500">{row.code}</p>
+                        <h3 className="truncate text-[13px] font-semibold text-zinc-900" title={row.name}>
+                          {row.name}
+                        </h3>
+                      </div>
+                      <span className={badge(row.status === "active" ? "ok" : "muted")}>
+                        {row.status === "active" ? "启用" : "停用"}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 truncate text-[11px] text-zinc-500">
+                      {row.categoryName || "未分类"}
+                      {row.specCn ? ` · ${row.specCn}` : ""}
+                    </p>
+                    <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                      <span className="text-[12px] tabular-nums text-zinc-700">
+                        {row.refPrice ? `${formatNumber(row.refPrice)} ${row.currency}` : "—"}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(row)}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-zinc-700 hover:bg-slate-200"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          {canWrite ? "编辑" : "查看"}
+                        </button>
+                        {canWrite ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(row)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-50 px-2 text-[11px] text-rose-600 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            删除
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1180px] border-collapse">
+              <table className="w-full min-w-[1240px] border-collapse">
                 <thead>
                   <tr className="border-b border-black/[0.06]">
+                    <th className={`${TH} w-10`}>
+                      {canWrite ? (
+                        <SelectBox checked={allSelected} label="全选当前页" onToggle={toggleSelectAll} />
+                      ) : null}
+                    </th>
                     <th className={TH}>产品代码</th>
                     <th className={TH}>产品名称</th>
                     <th className={TH}>中文简称</th>
@@ -550,12 +768,26 @@ export function ProductsClient({
                     <th className={TH}>备注</th>
                     <th className={TH}>二维码</th>
                     <th className={TH}>状态</th>
-                    <th className={TH}>操作</th>
+                    <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
+                      操作
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {products.map((row) => (
-                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60">
+                    <tr
+                      key={row.id}
+                      className="group border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60"
+                    >
+                      <td className="px-3 py-2">
+                        {canWrite ? (
+                          <SelectBox
+                            checked={selected.has(row.id)}
+                            label={`选择 ${row.name}`}
+                            onToggle={() => toggleSelect(row.id)}
+                          />
+                        ) : null}
+                      </td>
                       <td className={TD}>{row.code}</td>
                       <td className={`${TD} max-w-[220px] truncate font-medium text-zinc-900`} title={row.name}>
                         {row.name}
@@ -593,12 +825,16 @@ export function ProductsClient({
                         {row.qrPayload ? (
                           <button
                             type="button"
-                            onClick={() => copyQr(row.qrPayload)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-zinc-600 hover:bg-slate-200"
-                            title={row.qrPayload}
+                            onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
+                            className="inline-flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-white ring-1 ring-black/[0.06] transition-shadow hover:ring-apple-blue/30"
+                            title={`查看二维码：${row.qrPayload}`}
                           >
-                            <Copy className="h-3 w-3" />
-                            复制
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={qrUrl(row.qrPayload, 120)}
+                              alt={`${row.name} 二维码`}
+                              className="h-8 w-8"
+                            />
                           </button>
                         ) : (
                           <span className="text-[11px] text-zinc-400">—</span>
@@ -609,8 +845,18 @@ export function ProductsClient({
                           {row.status === "active" ? "启用" : "停用"}
                         </span>
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="sticky right-0 z-[1] bg-white px-3 py-2 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
                         <div className="flex items-center gap-1">
+                          {row.qrPayload ? (
+                            <button
+                              type="button"
+                              onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-zinc-600 hover:bg-slate-200"
+                              title="二维码"
+                            >
+                              <QrCode className="h-3 w-3" />
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => openEdit(row)}
@@ -893,6 +1139,20 @@ export function ProductsClient({
                   placeholder="留空则不生成；可填产品代码或外部链接"
                 />
               </label>
+              {form.qrPayload ? (
+                <div className="mt-3 flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qrUrl(form.qrPayload, 120)}
+                    alt="二维码预览"
+                    className="h-24 w-24 shrink-0 rounded-xl bg-white ring-1 ring-black/[0.06]"
+                  />
+                  <div className="min-w-0 text-[11px] text-zinc-500">
+                    <p className="font-medium text-zinc-700">扫码预览</p>
+                    <p className="mt-0.5 break-all">{form.qrPayload}</p>
+                  </div>
+                </div>
+              ) : null}
 
               {canPrice || canFloor ? (
                 <div className="mt-5 rounded-2xl bg-slate-50 p-3.5">
@@ -1106,6 +1366,65 @@ export function ProductsClient({
           </aside>
         </div>
       ) : null}
+
+      <Modal
+        open={Boolean(qrTarget)}
+        title={qrTarget ? `产品二维码：${qrTarget.name}` : "产品二维码"}
+        description="扫码内容与「二维码内容」字段一致"
+        wide={false}
+        onClose={() => setQrTarget(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={() => {
+                if (qrTarget) copyQr(qrTarget.payload);
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              复制内容
+            </button>
+            <a
+              href={qrTarget ? qrUrl(qrTarget.payload, 480, true) : "#"}
+              className={btnBlue}
+              download
+            >
+              <Download className="h-3.5 w-3.5" />
+              下载 SVG
+            </a>
+          </>
+        }
+      >
+        {qrTarget ? (
+          <div className="flex flex-col items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={qrUrl(qrTarget.payload, 260)}
+              alt={`${qrTarget.name} 二维码`}
+              className="h-[260px] w-[260px] rounded-2xl bg-white ring-1 ring-black/[0.06]"
+            />
+            <p className="max-w-full break-all rounded-xl bg-apple-canvas px-3 py-2 text-[11px] text-zinc-600">
+              {qrTarget.payload}
+            </p>
+          </div>
+        ) : null}
+      </Modal>
+
+      <ConfirmDialog
+        open={batchDeleteOpen}
+        title="批量删除产品"
+        description={
+          selected.size > 0
+            ? `确认删除已选中的 ${selected.size} 个产品？被客户商品信息引用的产品会自动跳过。`
+            : undefined
+        }
+        confirmLabel="删除"
+        danger
+        pending={pending}
+        onConfirm={confirmBatchDelete}
+        onCancel={() => setBatchDeleteOpen(false)}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

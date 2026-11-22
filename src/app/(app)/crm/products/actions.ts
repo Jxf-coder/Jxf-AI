@@ -66,6 +66,13 @@ export interface ProductPricing {
   minMargin: number | null;
 }
 
+export interface ProductBatchDeleteResult {
+  ok: boolean;
+  message: string;
+  deleted: number;
+  failed: { code: string; reason: string }[];
+}
+
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
 const STATUS_VALUES = new Set(["active", "inactive"]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -526,6 +533,109 @@ export async function deleteProduct(productId: string): Promise<ProductActionRes
   }
 }
 
+/**
+ * 批量删除产品：逐个校验部门与写权限，被客户商品引用的跳过并回报。
+ * 单次上限 100 个，避免一次事务内长时间持锁。
+ */
+export async function deleteProducts(productIds: string[]): Promise<ProductBatchDeleteResult> {
+  const failed: { code: string; reason: string }[] = [];
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(productIds) ? productIds : [])
+          .map((value) => text(value, 64))
+          .filter(Boolean),
+      ),
+    );
+    if (ids.length === 0) {
+      throw new Error("请先选择要删除的产品");
+    }
+    if (ids.length > 100) {
+      throw new Error("单次最多删除 100 个产品");
+    }
+    for (const id of ids) {
+      if (!UUID_PATTERN.test(id)) {
+        throw new Error("产品标识格式不正确");
+      }
+    }
+
+    let deleted = 0;
+    await withUserContext(context, async (client) => {
+      for (const id of ids) {
+        const { rows } = await client.query<{ code: string; department_id: string }>(
+          `select code, department_id
+             from products
+            where id = $1 and tenant_id = $2`,
+          [id, context.tenantId],
+        );
+        const product = rows[0];
+        if (!product) {
+          failed.push({ code: id.slice(0, 8), reason: "产品不存在或你无权操作" });
+          continue;
+        }
+        try {
+          await requireContextPermission(client, context, "trade:product_write", {
+            kind: "product",
+            id,
+            departmentId: product.department_id,
+          });
+          const referenced = await client.query<{ total: number }>(
+            "select count(*)::int as total from crm_customer_products where product_id = $1",
+            [id],
+          );
+          if ((referenced.rows[0]?.total ?? 0) > 0) {
+            failed.push({ code: product.code, reason: "已被客户商品信息引用" });
+            continue;
+          }
+          const removed = await client.query(
+            "delete from products where id = $1 and tenant_id = $2",
+            [id, context.tenantId],
+          );
+          if (!removed.rowCount) {
+            failed.push({ code: product.code, reason: "产品不存在或你无权删除" });
+            continue;
+          }
+          await auditInTx(client, context, {
+            actorUserId: context.userId,
+            departmentId: product.department_id,
+            action: "trade.product.deleted",
+            targetType: "product",
+            targetId: id,
+            payload: { code: product.code, batch: true },
+          });
+          deleted += 1;
+        } catch (error) {
+          failed.push({ code: product.code, reason: toPermissionMessage(error) });
+        }
+      }
+    });
+
+    refresh();
+    if (deleted === 0) {
+      const first = failed[0];
+      return {
+        ok: false,
+        deleted: 0,
+        failed,
+        message: first ? `未删除任何产品：${first.code} ${first.reason}` : "未删除任何产品",
+      };
+    }
+    const failedText =
+      failed.length > 0 ? `，${failed.length} 个未删除（${failed.map((item) => item.code).join("、")}）` : "";
+    return {
+      ok: true,
+      deleted,
+      failed,
+      message: `已删除 ${deleted} 个产品${failedText}`,
+    };
+  } catch (error) {
+    return { ok: false, deleted: 0, failed, message: toPermissionMessage(error) };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 产品类别
 // ---------------------------------------------------------------------------
@@ -761,6 +871,73 @@ export async function moveCategory(
 
     refresh();
     return { ok: true, message: "排序已更新" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/**
+ * 批量保存同级类别顺序：orderedIds 必须是该父级下的全部兄弟类别，
+ * 保存后按数组顺序重写 sort，避免只调整部分行造成排序号冲突。
+ */
+export async function reorderCategories(
+  parentId: string,
+  orderedIds: string[],
+): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const parent = text(parentId, 64);
+    if (parent && !UUID_PATTERN.test(parent)) {
+      throw new Error("上级类别格式不正确");
+    }
+    const ids = Array.from(
+      new Set((Array.isArray(orderedIds) ? orderedIds : []).map((value) => text(value, 64)).filter(Boolean)),
+    );
+    if (ids.length === 0) {
+      throw new Error("没有需要保存的排序");
+    }
+    if (ids.length > 500) {
+      throw new Error("同类别的排序项过多");
+    }
+    for (const id of ids) {
+      if (!UUID_PATTERN.test(id)) {
+        throw new Error("类别标识格式不正确");
+      }
+    }
+
+    await withUserContext(context, async (client) => {
+      const departmentId = await requireCategoryWrite(client, context);
+      const siblings = await client.query<{ id: string }>(
+        `select id
+           from product_categories
+          where tenant_id = $1
+            and parent_id is not distinct from $2`,
+        [context.tenantId, parent || null],
+      );
+      const existing = new Set(siblings.rows.map((row) => row.id));
+      if (existing.size !== ids.length || ids.some((id) => !existing.has(id))) {
+        throw new Error("类别顺序已变化，请刷新后重试");
+      }
+      for (const [position, id] of ids.entries()) {
+        await client.query(
+          "update product_categories set sort = $1, updated_at = now() where id = $2 and tenant_id = $3",
+          [position, id, context.tenantId],
+        );
+      }
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId,
+        action: "trade.product_category.reordered",
+        targetType: "product_category",
+        targetId: parent || null,
+        payload: { count: ids.length, batch: true },
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "类别排序已保存" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

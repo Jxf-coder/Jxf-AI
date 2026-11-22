@@ -18,6 +18,7 @@ interface ProductQueryDbRow {
   name_cn: string | null;
   spec_cn: string | null;
   category_name: string | null;
+  unit: string | null;
   packaging: string | null;
   pack_unit: string | null;
   ref_price: string | null;
@@ -51,6 +52,10 @@ export default async function CrmProductQueryPage({
     priceMax: single(raw.priceMax),
     category: single(raw.category),
     q: single(raw.q),
+    hsCode: single(raw.hsCode),
+    packUnit: single(raw.packUnit),
+    unit: single(raw.unit),
+    status: single(raw.status),
   };
   const page = Math.max(1, Number.parseInt(single(raw.page), 10) || 1);
 
@@ -96,6 +101,22 @@ export default async function CrmProductQueryPage({
       values.push(likePattern(filters.packaging));
       conditions.push(`coalesce(p.packaging, '') ilike $${values.length}`);
     }
+    if (filters.hsCode) {
+      values.push(likePattern(filters.hsCode));
+      conditions.push(`coalesce(p.hs_code, '') ilike $${values.length}`);
+    }
+    if (filters.packUnit) {
+      values.push(likePattern(filters.packUnit));
+      conditions.push(`coalesce(p.pack_unit, '') ilike $${values.length}`);
+    }
+    if (filters.unit) {
+      values.push(likePattern(filters.unit));
+      conditions.push(`coalesce(p.unit, '') ilike $${values.length}`);
+    }
+    if (filters.status === "active" || filters.status === "inactive") {
+      values.push(filters.status);
+      conditions.push(`p.status = $${values.length}`);
+    }
     const priceMin = Number(filters.priceMin);
     if (filters.priceMin && Number.isFinite(priceMin)) {
       values.push(priceMin);
@@ -133,7 +154,7 @@ export default async function CrmProductQueryPage({
     const { rows } = await client.query<ProductQueryDbRow>(
       `${withSql}
        select p.id, p.code, p.name, p.name_cn, p.spec_cn,
-              c.name as category_name, p.packaging, p.pack_unit,
+              c.name as category_name, p.unit, p.packaging, p.pack_unit,
               p.ref_price::text as ref_price, p.currency,
               p.hs_code, p.description, p.image_key,
               coalesce(p.image_key, p.updated_at::text) as image_version
@@ -174,6 +195,7 @@ export default async function CrmProductQueryPage({
     nameCn: row.name_cn ?? "",
     specCn: row.spec_cn ?? "",
     categoryName: row.category_name ?? "",
+    unit: row.unit ?? "",
     packaging: row.packaging ?? "",
     packUnit: row.pack_unit ?? "",
     refPrice: row.ref_price ?? "",

@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
-import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
@@ -23,7 +23,7 @@ import {
 } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "../CategoryTree";
-import { deleteCategory, moveCategory, saveCategory } from "../actions";
+import { deleteCategory, moveCategory, reorderCategories, saveCategory } from "../actions";
 
 export interface CategoryRow extends CategoryNode {
   productCount: number;
@@ -51,6 +51,8 @@ export function CategoriesClient({
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<CategoryRow | null>(null);
+  const [reorderMode, setReorderMode] = useState(false);
+  const [draftOrder, setDraftOrder] = useState<string[]>([]);
 
   const children = useMemo(
     () =>
@@ -59,6 +61,23 @@ export function CategoriesClient({
         .sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code)),
     [categories, selectedParent],
   );
+
+  /** 切换父级时退出排序模式，避免草稿顺序串到别的层级 */
+  useEffect(() => {
+    setReorderMode(false);
+    setDraftOrder([]);
+  }, [selectedParent]);
+
+  const displayRows = useMemo(() => {
+    if (!reorderMode) {
+      return children;
+    }
+    const byId = new Map(children.map((category) => [category.id, category]));
+    const ordered = draftOrder
+      .map((id) => byId.get(id))
+      .filter((row): row is CategoryRow => Boolean(row));
+    return ordered.length === children.length ? ordered : children;
+  }, [reorderMode, draftOrder, children]);
 
   const parentName = selectedParent
     ? categories.find((category) => category.id === selectedParent)?.name ?? "未命名类别"
@@ -124,6 +143,37 @@ export function CategoriesClient({
     });
   }
 
+  function enterReorder() {
+    setDraftOrder(children.map((row) => row.id));
+    setReorderMode(true);
+  }
+
+  function moveDraft(index: number, direction: "up" | "down") {
+    const target = direction === "up" ? index - 1 : index + 1;
+    setDraftOrder((current) => {
+      if (target < 0 || target >= current.length) {
+        return current;
+      }
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
+
+  function saveReorder() {
+    startTransition(async () => {
+      const result = await reorderCategories(selectedParent, draftOrder);
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
+      }
+      toast(result.message);
+      setReorderMode(false);
+      setDraftOrder([]);
+      router.refresh();
+    });
+  }
+
   return (
     <section className={pageWrap}>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -137,6 +187,22 @@ export function CategoriesClient({
           <a href="/crm/products" className={btnGhost}>
             返回产品档案
           </a>
+          {canWrite && reorderMode ? (
+            <>
+              <button type="button" className={btnGhost} disabled={pending} onClick={() => setReorderMode(false)}>
+                取消排序
+              </button>
+              <button type="button" className={btnBlue} disabled={pending} onClick={saveReorder}>
+                {pending ? "保存中…" : "保存顺序"}
+              </button>
+            </>
+          ) : null}
+          {canWrite && !reorderMode && children.length > 1 ? (
+            <button type="button" className={btnGhost} onClick={enterReorder}>
+              <ArrowUpDown className="h-4 w-4" />
+              调整顺序
+            </button>
+          ) : null}
           {canWrite ? (
             <button type="button" className={btnBlue} onClick={openCreate}>
               <Plus className="h-4 w-4" />
@@ -164,6 +230,9 @@ export function CategoriesClient({
               {parentName}
               <span className="ml-2 text-[11px] font-normal text-zinc-500">{children.length} 个直接下级</span>
             </h2>
+            {reorderMode ? (
+              <span className="text-[11px] text-amber-600">排序为草稿状态，点击「保存顺序」后生效</span>
+            ) : null}
           </div>
 
           {children.length === 0 ? (
@@ -177,12 +246,19 @@ export function CategoriesClient({
                     <th className={TH}>类别代码</th>
                     <th className={TH}>类别名称</th>
                     <th className={TH}>产品数</th>
-                    <th className={TH}>操作</th>
+                    <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
+                      操作
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {children.map((row, index) => (
-                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60">
+                  {displayRows.map((row, index) => (
+                    <tr
+                      key={row.id}
+                      className={`group border-b border-black/[0.04] last:border-0 ${
+                        reorderMode ? "bg-amber-50/40" : "hover:bg-slate-50/60"
+                      }`}
+                    >
                       <td className={TD}>{index + 1}</td>
                       <td className={TD}>{row.code}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-[12px] font-medium text-zinc-900">
@@ -193,46 +269,71 @@ export function CategoriesClient({
                           {row.productCount}
                         </span>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="sticky right-0 z-[1] bg-white px-3 py-2.5 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
                         <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            className={rowAction}
-                            title="上移"
-                            disabled={!canWrite || pending || index === 0}
-                            onClick={() => move(row, "up")}
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            className={rowAction}
-                            title="下移"
-                            disabled={!canWrite || pending || index === children.length - 1}
-                            onClick={() => move(row, "down")}
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          {canWrite ? (
+                          {reorderMode ? (
                             <>
                               <button
                                 type="button"
                                 className={rowAction}
-                                title="编辑"
-                                onClick={() => openEdit(row)}
+                                title="上移"
+                                disabled={pending || index === 0}
+                                onClick={() => moveDraft(index, "up")}
                               >
-                                <Pencil className="h-3.5 w-3.5" />
+                                <ArrowUp className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
-                                className={`${rowAction} hover:bg-rose-50 hover:text-rose-600`}
-                                title="删除"
-                                onClick={() => setDeleteTarget(row)}
+                                className={rowAction}
+                                title="下移"
+                                disabled={pending || index === displayRows.length - 1}
+                                onClick={() => moveDraft(index, "down")}
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <ArrowDown className="h-3.5 w-3.5" />
                               </button>
                             </>
-                          ) : null}
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className={rowAction}
+                                title="上移"
+                                disabled={!canWrite || pending || index === 0}
+                                onClick={() => move(row, "up")}
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                className={rowAction}
+                                title="下移"
+                                disabled={!canWrite || pending || index === displayRows.length - 1}
+                                onClick={() => move(row, "down")}
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              {canWrite ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={rowAction}
+                                    title="编辑"
+                                    onClick={() => openEdit(row)}
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`${rowAction} hover:bg-rose-50 hover:text-rose-600`}
+                                    title="删除"
+                                    onClick={() => setDeleteTarget(row)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              ) : null}
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
