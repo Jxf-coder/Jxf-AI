@@ -330,7 +330,7 @@ export function MailSignatureCard({
                 value={imageUrl}
                 onChange={(event) => setImageUrl(event.target.value)}
                 maxLength={2048}
-                placeholder="https://www.example.com/wp-content/uploads/logo.png"
+                placeholder="https://example.com/logo.png"
                 aria-label="签名图片公网地址"
               />
               <span className="mt-1 block text-[11px] leading-relaxed text-slate-400">
