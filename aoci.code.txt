@@ -124,6 +124,7 @@ SRC-TRANSCRIPT.md[SU6L]: F:2026-10-14 多场课程合并转写，覆盖企业 AI
 0077_mail_campaigns.sql[PM7T]: F:邮件群发表结构迁移：创建群发任务、收件人明细与批次附件三张表，并为入站邮件补发件人检索索引 | R:code:db/policies/064_mail_campaigns.sql,code:src/app/(app)/crm/mail/bulk/actions.ts,code:src/lib/mail/campaign.ts | A:迁移 0077 | S:收件人按 campaign_id+email 唯一；sending 状态用 claimed_at 部分索引做崩溃回收；任务只扫 pending/running 的 next_send_at/scheduled_at；附件 storage_key 按批次复用，不逐封上传
 0078_mail_metrics.sql[PO7T]: F:邮件运行指标迁移：在聚合快照中补充账号规模、异常账号、群发任务/收件人队列、同步失败与退信抑制计数 | R:code:db/migrations/0028_metrics.sql,code:src/app/api/metrics/route.ts | A:迁移 0078 | S:函数签名保持 jsonb 不变用 CREATE OR REPLACE；只返回聚合计数不含明细；重放后必须重新 grant execute 给 jxf_app
 0079_trade_products.sql[PB8S]: F:W2-01 产品域迁移：创建产品类别树、产品档案（含敏感价格列）、多价格表与客户商品信息表 | R:code:db/policies/066_trade_products.sql,code:db/migrations/0050_crm_accounts.sql | A:迁移 0079 | S:产品编码租户唯一；成本/采购/底价/最低毛利列由 066 收回列级 SELECT，应用只能经函数读写；客户商品随客户级联删除，产品与类别删除受限；状态只允许 active/inactive
+0080_product_category_short_code.sql[PB4T]: F:产品类别补充 short_code 列，用于列表紧凑展示的类别简码；可空且不建唯一约束 | R:code:db/migrations/meta/_journal.json,code:db/migrations/0079_trade_products.sql | A:迁移 0080 | S:只加列不改旧行；product_categories 已有表级 DML 授权，新增列自动随表授权，无需补 grant
 
 ===E:/JXF-AI/db/migrations/meta/===
 0001_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0001 应用后的完整表、列、索引与外键元数据 | R:code:db/migrations/0001_p1_org_departments.sql | A:迁移工具 | S:-
@@ -142,7 +143,7 @@ SRC-TRANSCRIPT.md[SU6L]: F:2026-10-14 多场课程合并转写，覆盖企业 AI
 0014_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0014 入库文件 OCR 模型字段结构元数据 | R:code:db/migrations/0014_ingest_files_ocr_model.sql | A:迁移工具 | S:-
 0015_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0015 共享审批字段结构元数据 | R:code:db/migrations/0015_knowledge_share_approval.sql | A:迁移工具 | S:-
 0016_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0016 运行时表结构元数据 | R:code:db/migrations/0016_runtime_tables.sql | A:迁移工具 | S:-
-_journal.json[XV5L]: F:Drizzle 迁移日志，按顺序登记迁移标签、时间戳与 breakpoint 开关 | R:code:docker/migrate/entrypoint.mjs,code:db/migrations/0079_trade_products.sql | A:迁移工具 | S:未登记到 journal 的 SQL 文件会被迁移器静默跳过；新迁移必须按顺序登记并保持 breakpoint 为 true；当前最新为 idx 79 的 0079_trade_products
+_journal.json[XV5L]: F:Drizzle 迁移日志，按顺序登记迁移标签、时间戳与 breakpoint 开关 | R:code:docker/migrate/entrypoint.mjs,code:db/migrations/0080_product_category_short_code.sql | A:迁移工具 | S:未登记到 journal 的 SQL 文件会被迁移器静默跳过；新迁移必须按顺序登记并保持 breakpoint 为 true；当前最新为 idx 80 的 0080_product_category_short_code
 
 ===E:/JXF-AI/db/policies/===
 001_app_functions.sql[PI9S]: F:定义 app schema 下的身份上下文函数、权限判定函数与离岗函数，并显式授予业务角色执行权限 | R:code:src/lib/db/user-context.ts,code:db/policies/002_rls_policies.sql | A:策略重放 | S:未注入 GUC 时返回空指针或空数组，fail-closed；can_read 看子树、can_write 仅本部门；离岗必须保留至少一个 L1；所有函数 revoke public 后逐个授予 jxf_app
@@ -811,15 +812,15 @@ page.tsx[EU6T]: F:邮件归并撤销页服务端装配：校验邮件权限后�
 records.ts[DO6T]: F:邮件归并撤销记录查询：从 audit_events 的 mail.unmerged 事件解析地址、操作人与各项影响数量，按时间与关键词过滤 | R:code:src/app/(app)/crm/mail/unmerge/UnmergeRecordsCard.tsx,code:db/policies/009_audit_scope.sql | A:邮件归并撤销 | S:可见范围完全交给 audit_events 的 RLS（L1 全租户、L2 本部门、L3 仅本人），查询不再自行加部门条件；最多 50 条；时间按 Asia/Shanghai 预格式化为字符串；payload 缺字段统一回落 0
 
 ===E:/JXF-AI/src/app/(app)/crm/products/===
-CategoryTree.tsx[EB6T]: F:产品类别树组件：按 parentId 组装多级树并高亮当前类别 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品类别 | S:同级按 sort 与 code 排序；根节点文案可配置；组件只负责展示与回调，不读数据
-ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表与缩略图切换、批量勾选删除、筛选分页、新增编辑抽屉、多价格表、二维码弹窗与图片上传 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/api/crm/products/qr/route.ts,code:src/app/api/crm/products/image/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:products 变化后清空勾选，避免批量删除命中不可见行；操作列 sticky right-0 必须配合行 group 与不透明底色，否则横向滚动内容穿透；价格表读取失败时本次保存不提交 prices
-actions.ts[EB8L]: F:产品与类别 Server Actions：产品增删改与批量删除、敏感价格与多价格表读写、类别增删改、同级移动与批量重排 | R:code:db/policies/066_trade_products.sql,code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品维护 | S:批量删除上限 100 且逐条校验部门与客户商品引用；reorderCategories 要求传入该父级全部兄弟 id，集合不等直接拒绝，避免只排部分行造成 sort 冲突；价格写入仍走 app.save_product_pricing
-page.tsx[EB7M]: F:产品档案管理服务端页：读取类别树、按类别子树/关键字/状态分页取产品，并解析读/写与敏感价格权限 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/lib/permissions/server.ts,code:db/policies/066_trade_products.sql | A:产品档案 | S:无 trade:product_read 直接返回无权限提示；产品查询只取非敏感列，敏感价格由 loadProductPricing 单独按权限读取；类别筛选用递归 CTE 包含所有下级；每页 50 条并单独查总数；同一事务连接内顺序 await
+CategoryTree.tsx[EB6T]: F:产品类别树组件：按 parentId 组装多级树并高亮当前类别，兼容可选的类别简码字段 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品类别 | S:同级按 sort 与 code 排序；树只展示名称与代码，shortCode 仅随节点透传给类别设置页，不在树内重复展示
+ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表与缩略图切换、批量勾选删除、复制、邮件发送、筛选分页、新增编辑抽屉、多价格表、二维码弹窗与图片上传 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/mail/MailComposeDrawer.tsx,code:src/app/api/crm/products/qr/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:复制仅允许选中一条，回填基础字段并异步加载多价格表，敏感价格与图片不复制；邮件发送把选中产品拼成纯文本正文交给写邮件抽屉，正文不含敏感字段；勾选在 products 变化后清空
+actions.ts[EB8L]: F:产品与类别 Server Actions：产品增删改与批量删除、敏感价格与多价格表读写、类别增删改（含类别简码）、同级移动与批量重排 | R:code:db/migrations/0080_product_category_short_code.sql,code:db/policies/066_trade_products.sql,code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品维护 | S:CategoryInput.shortCode 可空，空串写 null 且不参与唯一约束；批量删除上限 100 且逐条校验部门与客户商品引用；reorderCategories 要求传入该父级全部兄弟 id；价格写入仍走 app.save_product_pricing
+page.tsx[EB7M]: F:产品档案管理服务端页：读取类别树、分页产品、读/写与敏感价格权限，并装配写邮件所需的邮箱、客户与素材 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/lib/mail/library.ts,code:src/lib/permissions/server.ts,code:db/policies/066_trade_products.sql | A:产品档案 | S:邮箱、客户与素材必须与产品查询在同一事务内顺序 await；can_send 与邮件中心同口径；无 trade:product_read 直接返回无权限提示；类别筛选递归包含下级，每页 50 条
 loading.tsx[EB4T]: F:产品档案页加载骨架：类别树与列表两栏结构及表头行占位 | R:code:src/app/(app)/crm/products/page.tsx | A:产品档案 | S:只做路由级加载占位，不承载业务状态；结构需与真实两栏布局保持一致
 
 ===E:/JXF-AI/src/app/(app)/crm/products/categories/===
-CategoriesClient.tsx[EB7L]: F:产品类别设置客户端：类别树、直接下级列表、上移下移、批量调整顺序草稿模式、编辑与删除确认 | R:code:src/app/(app)/crm/products/categories/page.tsx,code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品类别 | S:调整顺序只是本地草稿，保存才提交全部兄弟 id；切换父级必须退出草稿，否则顺序串到别的层级；草稿模式隐藏编辑与删除入口；无 trade:product_write 时只读
-page.tsx[EB6T]: F:产品类别设置服务端页：读取类别树与每个类别的直接产品数，并解析读/写权限 | R:code:src/app/(app)/crm/products/categories/CategoriesClient.tsx,code:src/app/(app)/crm/products/actions.ts | A:产品类别 | S:无 trade:product_read 直接返回无权限提示；产品计数走 products RLS，只统计当前用户可见产品；权限一次取齐后下发，避免客户端二次鉴权
+CategoriesClient.tsx[EB7L]: F:产品类别设置客户端：类别树、直接下级列表（含类别简码）、上移下移、批量调整顺序草稿模式、编辑与删除确认 | R:code:src/app/(app)/crm/products/categories/page.tsx,code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品类别 | S:编辑弹窗保存类别简码，空值在列表显示「—」；排序草稿与简码互不影响；切换父级必须退出排序草稿；无 trade:product_write 时只读
+page.tsx[EB6T]: F:产品类别设置服务端页：读取类别树、类别简码与每个类别的直接产品数，并解析读/写权限 | R:code:src/app/(app)/crm/products/categories/CategoriesClient.tsx,code:src/app/(app)/crm/products/actions.ts | A:产品类别 | S:group by 必须包含 short_code，否则聚合查询报错；产品计数走 products RLS，只统计当前用户可见产品
 loading.tsx[EB4T]: F:产品类别页加载骨架：左侧类别树与右侧同级列表结构占位 | R:code:src/app/(app)/crm/products/categories/page.tsx | A:产品类别 | S:骨架列数与真实表格不一致会让加载后明显跳动，改真实列时同步调整
 
 ===E:/JXF-AI/src/app/(app)/crm/products/query/===
