@@ -1,0 +1,205 @@
+import { headers } from "next/headers";
+
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { requireSession } from "@/lib/auth/session";
+import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { resolveContextPermissions } from "@/lib/permissions/server";
+
+import { ProductsClient, type ProductCategoryNode, type ProductFilters, type ProductRow } from "./ProductsClient";
+
+export const dynamic = "force-dynamic";
+
+const PAGE_SIZE = 50;
+
+interface ProductQueryRow {
+  id: string;
+  code: string;
+  name: string;
+  name_cn: string | null;
+  spec_cn: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  unit: string | null;
+  packaging: string | null;
+  pack_unit: string | null;
+  pack_qty: string | null;
+  ref_price: string | null;
+  currency: string;
+  weight: string | null;
+  carton_gross: string | null;
+  volume: string | null;
+  hs_code: string | null;
+  description: string | null;
+  image_key: string | null;
+  image_version: string;
+  qr_payload: string | null;
+  remark: string | null;
+  status: string;
+  updated_at: Date;
+}
+
+function single(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
+}
+
+function likePattern(value: string): string {
+  return `%${value.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+}
+
+export default async function CrmProductsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const raw = await searchParams;
+  const filters: ProductFilters = {
+    q: single(raw.q),
+    category: single(raw.category),
+    status: single(raw.status),
+  };
+  const page = Math.max(1, Number.parseInt(single(raw.page), 10) || 1);
+
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+
+  if (!context.accessLevel) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有有效任用，无法查看产品。</div>
+      </section>
+    );
+  }
+
+  const data = await withUserContext(context, async (client) => {
+    const permissions = await resolveContextPermissions(client, context);
+
+    const categories = await client.query<{
+      id: string;
+      parent_id: string | null;
+      code: string;
+      name: string;
+      sort: number;
+    }>(
+      `select id, parent_id, code, name, sort
+         from product_categories
+        where tenant_id = $1
+        order by sort, code`,
+      [context.tenantId],
+    );
+
+    const values: unknown[] = [context.tenantId];
+    const conditions: string[] = ["p.tenant_id = $1"];
+
+    if (filters.status === "active" || filters.status === "inactive") {
+      values.push(filters.status);
+      conditions.push(`p.status = $${values.length}`);
+    }
+    if (filters.q) {
+      values.push(likePattern(filters.q));
+      const key = `$${values.length}`;
+      conditions.push(
+        `(p.code ilike ${key}
+          or p.name ilike ${key}
+          or coalesce(p.name_cn, '') ilike ${key}
+          or coalesce(p.spec_cn, '') ilike ${key}
+          or coalesce(p.hs_code, '') ilike ${key}
+          or coalesce(p.description, '') ilike ${key})`,
+      );
+    }
+
+    let withSql = "";
+    if (filters.category) {
+      values.push(filters.category);
+      withSql = `with recursive selected as (
+        select id from product_categories where id = $${values.length} and tenant_id = $1
+        union all
+        select c.id from product_categories c join selected s on c.parent_id = s.id
+      )`;
+      conditions.push("p.category_id in (select id from selected)");
+    }
+
+    const fromSql = `from products p
+      left join product_categories c on c.id = p.category_id
+      where ${conditions.join(" and ")}`;
+
+    const rows = await client.query<ProductQueryRow>(
+      `${withSql}
+       select p.id, p.code, p.name, p.name_cn, p.spec_cn, p.category_id,
+              c.name as category_name, p.unit, p.packaging, p.pack_unit,
+              p.pack_qty::text as pack_qty,
+              p.ref_price::text as ref_price, p.currency,
+              p.weight::text as weight, p.carton_gross::text as carton_gross,
+              p.volume::text as volume, p.hs_code, p.description,
+              p.image_key,
+              coalesce(p.image_key, p.updated_at::text) as image_version,
+              p.qr_payload, p.remark, p.status, p.updated_at
+       ${fromSql}
+       order by p.updated_at desc, p.code
+       limit $${values.length + 1} offset $${values.length + 2}`,
+      [...values, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+    );
+    const total = await client.query<{ total: number }>(
+      `${withSql} select count(*)::int as total ${fromSql}`,
+      values,
+    );
+
+    return {
+      categories: categories.rows,
+      rows: rows.rows,
+      total: total.rows[0]?.total ?? 0,
+      canWrite: permissions.grants.has("trade:product_write"),
+      canPrice: permissions.grants.has("trade:price_read"),
+      canFloor: permissions.grants.has("trade:floor_price_read"),
+    };
+  });
+
+  const categories: ProductCategoryNode[] = data.categories.map((row) => ({
+    id: row.id,
+    parentId: row.parent_id,
+    code: row.code,
+    name: row.name,
+    sort: row.sort,
+  }));
+
+  const products: ProductRow[] = data.rows.map((row) => ({
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    nameCn: row.name_cn ?? "",
+    specCn: row.spec_cn ?? "",
+    categoryId: row.category_id ?? "",
+    categoryName: row.category_name ?? "",
+    unit: row.unit ?? "",
+    packaging: row.packaging ?? "",
+    packUnit: row.pack_unit ?? "",
+    packQty: row.pack_qty ?? "",
+    refPrice: row.ref_price ?? "",
+    currency: row.currency,
+    weight: row.weight ?? "",
+    cartonGross: row.carton_gross ?? "",
+    volume: row.volume ?? "",
+    hsCode: row.hs_code ?? "",
+    description: row.description ?? "",
+    hasImage: Boolean(row.image_key),
+    imageVersion: row.image_version,
+    qrPayload: row.qr_payload ?? "",
+    remark: row.remark ?? "",
+    status: row.status,
+    updatedAt: row.updated_at.toISOString(),
+  }));
+
+  return (
+    <ProductsClient
+      products={products}
+      categories={categories}
+      filters={filters}
+      total={data.total}
+      page={page}
+      pageSize={PAGE_SIZE}
+      canWrite={data.canWrite}
+      canPrice={data.canPrice}
+      canFloor={data.canFloor}
+    />
+  );
+}

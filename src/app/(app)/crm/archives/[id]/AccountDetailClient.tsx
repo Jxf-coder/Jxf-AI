@@ -12,6 +12,8 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 
+import { AccountProductsTab, type CustomerProductRow, type ProductOption } from "./AccountProductsTab";
+
 import {
   actions,
   badge,
@@ -185,7 +187,7 @@ const PURPOSE_OPTIONS = [
 const TABS: { key: string; label: string; stage?: string }[] = [
   { key: "profile", label: "档案" },
   { key: "interactions", label: "联系记录" },
-  { key: "products", label: "商品信息", stage: "W2" },
+  { key: "products", label: "商品信息" },
   { key: "documents", label: "相关文档" },
   { key: "quotes", label: "报价历史", stage: "W2" },
   { key: "deals", label: "成交历史", stage: "W2" },
@@ -518,6 +520,9 @@ export function AccountDetailClient({
   history,
   interactions,
   documents,
+  customerProducts,
+  productOptions,
+  canWriteProduct,
   dictOptions,
   canWrite,
   canMerge,
@@ -537,6 +542,9 @@ export function AccountDetailClient({
   history: HistoryEntry[];
   interactions: InteractionRow[];
   documents: DocumentRow[];
+  customerProducts: CustomerProductRow[];
+  productOptions: ProductOption[];
+  canWriteProduct: boolean;
   dictOptions: CrmDictionaryFieldOptions;
   canWrite: boolean;
   canMerge: boolean;
@@ -2121,6 +2129,17 @@ export function AccountDetailClient({
             )}
           </section>
         </div>
+      ) : null}
+
+      {tab === "products" ? (
+        <section className="mt-4">
+          <AccountProductsTab
+            accountId={account.id}
+            items={customerProducts}
+            options={productOptions}
+            canWrite={canWriteProduct}
+          />
+        </section>
       ) : null}
 
       {tab === "documents" ? (

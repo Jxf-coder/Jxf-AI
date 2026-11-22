@@ -1,0 +1,644 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import type { PoolClient } from "pg";
+
+import { auditInTx } from "@/lib/audit";
+import { requireSession } from "@/lib/auth/session";
+import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
+import { toPermissionMessage } from "@/lib/permissions/guard";
+import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
+
+export type ProductActionResult =
+  | { ok: true; message: string; productId?: string }
+  | { ok: false; message: string };
+
+export interface ProductInput {
+  id?: string;
+  code: string;
+  name: string;
+  nameCn: string;
+  specCn: string;
+  categoryId: string;
+  unit: string;
+  packaging: string;
+  packUnit: string;
+  packQty: string;
+  refPrice: string;
+  currency: string;
+  weight: string;
+  cartonGross: string;
+  volume: string;
+  hsCode: string;
+  description: string;
+  qrPayload: string;
+  remark: string;
+  status: string;
+  costPrice: string;
+  purchasePrice: string;
+  floorPrice: string;
+  minMargin: string;
+}
+
+export interface ProductPricing {
+  costPrice: number | null;
+  purchasePrice: number | null;
+  floorPrice: number | null;
+  minMargin: number | null;
+}
+
+const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+const STATUS_VALUES = new Set(["active", "inactive"]);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function text(value: unknown, max = 200): string {
+  return (typeof value === "string" ? value.trim() : "").slice(0, max);
+}
+
+/** 空串按 null 处理；非法或负数直接报错，避免把脏值写进 numeric 列 */
+function optionalNumber(value: unknown, label: string, max: number): number | null {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) {
+    return null;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) {
+    throw new Error(`${label}必须是 0 到 ${max} 之间的数字`);
+  }
+  return parsed;
+}
+
+function refresh(): void {
+  revalidatePath("/crm/products");
+  revalidatePath("/crm/products/categories");
+  revalidatePath("/crm/products/query");
+}
+
+async function loadProductDepartment(
+  client: PoolClient,
+  context: UserContext,
+  productId: string,
+): Promise<string> {
+  const { rows } = await client.query<{ department_id: string }>(
+    `select department_id
+       from products
+      where id = $1 and tenant_id = $2`,
+    [productId, context.tenantId],
+  );
+  const row = rows[0];
+  if (!row) {
+    throw new Error("产品不存在或你无权操作");
+  }
+  return row.department_id;
+}
+
+async function readPricing(client: PoolClient, productId: string): Promise<ProductPricing | null> {
+  const { rows } = await client.query<{ pricing: Record<string, unknown> | null }>(
+    "select app.product_pricing($1) as pricing",
+    [productId],
+  );
+  const pricing = rows[0]?.pricing;
+  if (!pricing) {
+    return null;
+  }
+  const toNumber = (value: unknown): number | null =>
+    value === null || value === undefined ? null : Number(value);
+  return {
+    costPrice: toNumber(pricing.cost_price),
+    purchasePrice: toNumber(pricing.purchase_price),
+    floorPrice: toNumber(pricing.floor_price),
+    minMargin: toNumber(pricing.min_margin),
+  };
+}
+
+/** 读取敏感价格：无权限时返回 null，前端据此隐藏成本与底价区域 */
+export async function loadProductPricing(productId: string): Promise<ProductPricing | null> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(productId, 64);
+    if (!UUID_PATTERN.test(id)) {
+      return null;
+    }
+    return await withUserContext(context, (client) => readPricing(client, id));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 新建 / 编辑产品。
+ * 敏感价格不直接写表：通过 app.save_product_pricing 按 trade:price_read /
+ * trade:floor_price_read 双重校验后写入；审计里只记录是否发生价格变更。
+ */
+export async function saveProduct(input: ProductInput): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const code = text(input.code, 40);
+    const name = text(input.name, 200);
+    const nameCn = text(input.nameCn, 120);
+    const specCn = text(input.specCn, 200);
+    const categoryId = text(input.categoryId, 64);
+    const unit = text(input.unit, 24);
+    const packaging = text(input.packaging, 80);
+    const packUnit = text(input.packUnit, 24);
+    const currency = text(input.currency, 3).toUpperCase() || "USD";
+    const hsCode = text(input.hsCode, 40);
+    const description = text(input.description, 2000);
+    const qrPayload = text(input.qrPayload, 500);
+    const remark = text(input.remark, 2000);
+    const status = text(input.status, 12) || "active";
+
+    if (!code) {
+      throw new Error("产品代码必填");
+    }
+    if (!name) {
+      throw new Error("产品名称必填");
+    }
+    if (!CURRENCY_PATTERN.test(currency)) {
+      throw new Error("币种必须是 3 位大写字母，如 USD / CNY");
+    }
+    if (!STATUS_VALUES.has(status)) {
+      throw new Error("产品状态取值非法");
+    }
+    if (categoryId && !UUID_PATTERN.test(categoryId)) {
+      throw new Error("产品类别格式不正确");
+    }
+
+    const packQty = optionalNumber(input.packQty, "包装数量", 999999999);
+    const refPrice = optionalNumber(input.refPrice, "参考售价", 99999999999);
+    const weight = optionalNumber(input.weight, "产品重量", 999999999);
+    const cartonGross = optionalNumber(input.cartonGross, "每箱毛重", 999999999);
+    const volume = optionalNumber(input.volume, "体积", 99999999999);
+    const costPrice = optionalNumber(input.costPrice, "成本价", 99999999999);
+    const purchasePrice = optionalNumber(input.purchasePrice, "采购价", 99999999999);
+    const floorPrice = optionalNumber(input.floorPrice, "底价", 99999999999);
+    const minMarginPercent = optionalNumber(input.minMargin, "最低毛利率", 100);
+    const minMargin = minMarginPercent === null ? null : minMarginPercent / 100;
+
+    const productId = text(input.id, 64);
+    const editing = Boolean(productId);
+    if (editing && !UUID_PATTERN.test(productId)) {
+      throw new Error("产品标识格式不正确");
+    }
+    if (!context.activeDepartmentId) {
+      throw new Error("当前账号没有有效任用，无法维护产品");
+    }
+
+    let savedProductId = productId;
+    await withUserContext(context, async (client) => {
+      const permissions = await resolveContextPermissions(client, context);
+      const departmentId = editing
+        ? await loadProductDepartment(client, context, productId)
+        : context.activeDepartmentId;
+      if (!departmentId) {
+        throw new Error("缺少部门上下文");
+      }
+      await requireContextPermission(client, context, "trade:product_write", {
+        kind: "product",
+        id: editing ? productId : undefined,
+        departmentId,
+      });
+
+      if (categoryId) {
+        const category = await client.query(
+          "select 1 from product_categories where id = $1 and tenant_id = $2",
+          [categoryId, context.tenantId],
+        );
+        if (!category.rowCount) {
+          throw new Error("产品类别不存在");
+        }
+      }
+
+      let savedId = productId;
+      if (editing) {
+        const result = await client.query(
+          `update products
+              set category_id = $1, code = $2, name = $3, name_cn = $4, spec_cn = $5,
+                  unit = $6, packaging = $7, pack_unit = $8, pack_qty = $9,
+                  ref_price = $10, currency = $11, weight = $12, carton_gross = $13,
+                  volume = $14, hs_code = $15, description = $16, qr_payload = $17,
+                  remark = $18, status = $19, updated_at = now()
+            where id = $20 and tenant_id = $21`,
+          [
+            categoryId || null,
+            code,
+            name,
+            nameCn || null,
+            specCn || null,
+            unit || null,
+            packaging || null,
+            packUnit || null,
+            packQty,
+            refPrice,
+            currency,
+            weight,
+            cartonGross,
+            volume,
+            hsCode || null,
+            description || null,
+            qrPayload || null,
+            remark || null,
+            status,
+            savedId,
+            context.tenantId,
+          ],
+        );
+        if (!result.rowCount) {
+          throw new Error("产品不存在或你无权修改");
+        }
+      } else {
+        const result = await client.query<{ id: string }>(
+          `insert into products (
+             tenant_id, department_id, category_id, code, name, name_cn, spec_cn,
+             unit, packaging, pack_unit, pack_qty, ref_price, currency, weight,
+             carton_gross, volume, hs_code, description, qr_payload, remark,
+             status, created_by
+           ) values (
+             $1, $2, $3, $4, $5, $6, $7,
+             $8, $9, $10, $11, $12, $13, $14,
+             $15, $16, $17, $18, $19, $20,
+             $21, $22
+           )
+           returning id`,
+          [
+            context.tenantId,
+            departmentId,
+            categoryId || null,
+            code,
+            name,
+            nameCn || null,
+            specCn || null,
+            unit || null,
+            packaging || null,
+            packUnit || null,
+            packQty,
+            refPrice,
+            currency,
+            weight,
+            cartonGross,
+            volume,
+            hsCode || null,
+            description || null,
+            qrPayload || null,
+            remark || null,
+            status,
+            context.userId,
+          ],
+        );
+        savedId = result.rows[0]?.id ?? "";
+        if (!savedId) {
+          throw new Error("产品创建失败");
+        }
+      }
+
+      savedProductId = savedId;
+
+      const canPrice = permissions.grants.has("trade:price_read");
+      const canFloor = permissions.grants.has("trade:floor_price_read");
+      const wantsPrice = costPrice !== null || purchasePrice !== null;
+      const wantsFloor = floorPrice !== null || minMargin !== null;
+
+      if (wantsPrice && !canPrice) {
+        throw new Error("没有成本与毛利权限，不能修改成本价");
+      }
+      if (wantsFloor && !canFloor) {
+        throw new Error("没有底价与折扣红线权限，不能修改底价");
+      }
+
+      if (canPrice || canFloor) {
+        await client.query(
+          `select app.save_product_pricing($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            savedId,
+            wantsPrice ? costPrice : null,
+            wantsPrice ? purchasePrice : null,
+            wantsFloor ? floorPrice : null,
+            wantsFloor ? minMargin : null,
+            wantsPrice,
+            wantsFloor,
+          ],
+        );
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId,
+        action: editing ? "trade.product.updated" : "trade.product.created",
+        targetType: "product",
+        targetId: savedId,
+        payload: {
+          code,
+          name,
+          status,
+          pricing_changed: wantsPrice || wantsFloor,
+        },
+      });
+    });
+
+    refresh();
+    return {
+      ok: true,
+      productId: savedProductId || undefined,
+      message: editing ? `已保存产品：${name}` : `已新增产品：${name}`,
+    };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 删除产品：已被客户商品引用时禁止删除，提示改为停用 */
+export async function deleteProduct(productId: string): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(productId, 64);
+    if (!UUID_PATTERN.test(id)) {
+      throw new Error("产品标识格式不正确");
+    }
+
+    await withUserContext(context, async (client) => {
+      const departmentId = await loadProductDepartment(client, context, id);
+      await requireContextPermission(client, context, "trade:product_write", {
+        kind: "product",
+        id,
+        departmentId,
+      });
+
+      const referenced = await client.query<{ total: number }>(
+        "select count(*)::int as total from crm_customer_products where product_id = $1",
+        [id],
+      );
+      if ((referenced.rows[0]?.total ?? 0) > 0) {
+        throw new Error("该产品已被客户商品信息引用，请改为停用");
+      }
+
+      const removed = await client.query(
+        "delete from products where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (!removed.rowCount) {
+        throw new Error("产品不存在或你无权删除");
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId,
+        action: "trade.product.deleted",
+        targetType: "product",
+        targetId: id,
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "产品已删除" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 产品类别
+// ---------------------------------------------------------------------------
+
+export interface CategoryInput {
+  id?: string;
+  code: string;
+  name: string;
+  parentId: string;
+}
+
+async function requireCategoryWrite(client: PoolClient, context: UserContext): Promise<string> {
+  const departmentId = context.activeDepartmentId;
+  if (!departmentId) {
+    throw new Error("当前账号没有有效任用，无法维护产品类别");
+  }
+  await requireContextPermission(client, context, "trade:product_write", {
+    kind: "product_category",
+    departmentId,
+  });
+  return departmentId;
+}
+
+export async function saveCategory(input: CategoryInput): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const code = text(input.code, 40);
+    const name = text(input.name, 120);
+    const parentId = text(input.parentId, 64);
+    const categoryId = text(input.id, 64);
+
+    if (!code) {
+      throw new Error("类别代码必填");
+    }
+    if (!name) {
+      throw new Error("类别名称必填");
+    }
+    if (parentId && !UUID_PATTERN.test(parentId)) {
+      throw new Error("上级类别格式不正确");
+    }
+    if (categoryId && !UUID_PATTERN.test(categoryId)) {
+      throw new Error("类别标识格式不正确");
+    }
+
+    await withUserContext(context, async (client) => {
+      const departmentId = await requireCategoryWrite(client, context);
+
+      if (parentId) {
+        const parent = await client.query(
+          "select 1 from product_categories where id = $1 and tenant_id = $2",
+          [parentId, context.tenantId],
+        );
+        if (!parent.rowCount) {
+          throw new Error("上级类别不存在");
+        }
+      }
+
+      if (categoryId) {
+        if (parentId === categoryId) {
+          throw new Error("上级类别不能是自己");
+        }
+        if (parentId) {
+          const cycle = await client.query(
+            `with recursive subtree as (
+               select id from product_categories where id = $1 and tenant_id = $2
+               union all
+               select c.id from product_categories c join subtree s on c.parent_id = s.id
+             )
+             select 1 from subtree where id = $3 limit 1`,
+            [categoryId, context.tenantId, parentId],
+          );
+          if (cycle.rowCount) {
+            throw new Error("上级类别不能选择自己的下级");
+          }
+        }
+        const updated = await client.query(
+          `update product_categories
+              set code = $1, name = $2, parent_id = $3, updated_at = now()
+            where id = $4 and tenant_id = $5`,
+          [code, name, parentId || null, categoryId, context.tenantId],
+        );
+        if (!updated.rowCount) {
+          throw new Error("类别不存在或你无权修改");
+        }
+        await auditInTx(client, context, {
+          actorUserId: context.userId,
+          departmentId,
+          action: "trade.product_category.updated",
+          targetType: "product_category",
+          targetId: categoryId,
+          payload: { code, name },
+        });
+      } else {
+        const nextSort = await client.query<{ next: number }>(
+          `select coalesce(max(sort), -1) + 1 as next
+             from product_categories
+            where tenant_id = $1
+              and parent_id is not distinct from $2`,
+          [context.tenantId, parentId || null],
+        );
+        const inserted = await client.query<{ id: string }>(
+          `insert into product_categories (tenant_id, parent_id, code, name, sort, created_by)
+           values ($1, $2, $3, $4, $5, $6)
+           returning id`,
+          [context.tenantId, parentId || null, code, name, nextSort.rows[0]?.next ?? 0, context.userId],
+        );
+        await auditInTx(client, context, {
+          actorUserId: context.userId,
+          departmentId,
+          action: "trade.product_category.created",
+          targetType: "product_category",
+          targetId: inserted.rows[0]?.id ?? null,
+          payload: { code, name },
+        });
+      }
+    });
+
+    refresh();
+    return { ok: true, message: categoryId ? "类别已保存" : "类别已新增" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+export async function deleteCategory(categoryId: string): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(categoryId, 64);
+    if (!UUID_PATTERN.test(id)) {
+      throw new Error("类别标识格式不正确");
+    }
+
+    await withUserContext(context, async (client) => {
+      const departmentId = await requireCategoryWrite(client, context);
+      const children = await client.query<{ total: number }>(
+        "select count(*)::int as total from product_categories where parent_id = $1",
+        [id],
+      );
+      if ((children.rows[0]?.total ?? 0) > 0) {
+        throw new Error("该类别下还有子类别，不能删除");
+      }
+      const products = await client.query<{ total: number }>(
+        "select count(*)::int as total from products where category_id = $1",
+        [id],
+      );
+      if ((products.rows[0]?.total ?? 0) > 0) {
+        throw new Error("该类别下还有产品，不能删除");
+      }
+      const removed = await client.query(
+        "delete from product_categories where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (!removed.rowCount) {
+        throw new Error("类别不存在或你无权删除");
+      }
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId,
+        action: "trade.product_category.deleted",
+        targetType: "product_category",
+        targetId: id,
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "类别已删除" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 与同级相邻类别交换排序，direction = up / down */
+export async function moveCategory(
+  categoryId: string,
+  direction: "up" | "down",
+): Promise<ProductActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(categoryId, 64);
+    if (!UUID_PATTERN.test(id)) {
+      throw new Error("类别标识格式不正确");
+    }
+    if (direction !== "up" && direction !== "down") {
+      throw new Error("排序方向非法");
+    }
+
+    await withUserContext(context, async (client) => {
+      const departmentId = await requireCategoryWrite(client, context);
+      const current = await client.query<{ parent_id: string | null }>(
+        "select parent_id from product_categories where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (!current.rowCount) {
+        throw new Error("类别不存在或你无权修改");
+      }
+      const parentId = current.rows[0]?.parent_id ?? null;
+      const siblings = await client.query<{ id: string }>(
+        `select id
+           from product_categories
+          where tenant_id = $1
+            and parent_id is not distinct from $2
+          order by sort, created_at, id`,
+        [context.tenantId, parentId],
+      );
+      const order = siblings.rows.map((row) => row.id);
+      const index = order.indexOf(id);
+      const target = direction === "up" ? index - 1 : index + 1;
+      if (index < 0 || target < 0 || target >= order.length) {
+        throw new Error("已经到头了");
+      }
+      [order[index], order[target]] = [order[target], order[index]];
+      for (const [position, rowId] of order.entries()) {
+        await client.query(
+          "update product_categories set sort = $1, updated_at = now() where id = $2",
+          [position, rowId],
+        );
+      }
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId,
+        action: "trade.product_category.reordered",
+        targetType: "product_category",
+        targetId: id,
+        payload: { direction },
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "排序已更新" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}

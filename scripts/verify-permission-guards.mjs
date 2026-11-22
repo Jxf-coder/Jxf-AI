@@ -135,6 +135,14 @@ const WHITELIST = new Map([
     "src/app/api/mail/signature/image/[id]/route.ts::GET",
     "签名图片只读：查询条件带 user_id=当前用户，别人的签名一律 404",
   ],
+  [
+    "src/app/(app)/crm/products/actions.ts::loadProductPricing",
+    "只读敏感价格：app.product_pricing 在库内按 trade:price_read / trade:floor_price_read 与部门可见性返回，无权限返回 null",
+  ],
+  [
+    "src/app/api/crm/products/image/[id]/route.ts::GET",
+    "产品图片只读：RLS 按产品可见范围判定，越权与不存在统一 404",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;

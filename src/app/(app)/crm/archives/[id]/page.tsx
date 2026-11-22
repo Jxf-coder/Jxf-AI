@@ -10,6 +10,7 @@ import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { AccountDetailClient, type AccountDetail, type ContactRow, type DocumentRow, type HistoryEntry, type InteractionRow } from "./AccountDetailClient";
+import type { CustomerProductRow, ProductOption } from "./AccountProductsTab";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +107,37 @@ interface DictionaryQueryRow {
   label: string;
 }
 
+interface CustomerProductQueryRow {
+  id: string;
+  product_id: string | null;
+  product_code: string | null;
+  product_name: string | null;
+  customer_sku: string | null;
+  customer_name: string | null;
+  price: string | null;
+  currency: string;
+  valid_from: string | null;
+  valid_until: string | null;
+  packaging: string | null;
+  length: string | null;
+  width: string | null;
+  height: string | null;
+  gross_weight: string | null;
+  net_weight: string | null;
+  qty_per_carton: string | null;
+  remark: string | null;
+}
+
+interface ProductOptionQueryRow {
+  id: string;
+  code: string;
+  name: string;
+  name_cn: string | null;
+  unit: string | null;
+  ref_price: string | null;
+  packaging: string | null;
+}
+
 interface MailAccountQueryRow {
   id: string;
   email: string;
@@ -197,6 +229,28 @@ export default async function CrmArchiveDetailPage({ params }: { params: Promise
         where d.account_id = $1
         order by d.created_at desc`,
       [id],
+    );
+    const customerProducts = await client.query<CustomerProductQueryRow>(
+      `select cp.id, cp.product_id, p.code as product_code, p.name as product_name,
+              cp.customer_sku, cp.customer_name, cp.price::text as price, cp.currency,
+              cp.valid_from::text as valid_from, cp.valid_until::text as valid_until,
+              cp.packaging, cp.length::text as length, cp.width::text as width,
+              cp.height::text as height, cp.gross_weight::text as gross_weight,
+              cp.net_weight::text as net_weight, cp.qty_per_carton::text as qty_per_carton,
+              cp.remark
+         from crm_customer_products cp
+         left join products p on p.id = cp.product_id
+        where cp.account_id = $1
+        order by cp.created_at desc`,
+      [id],
+    );
+    const productOptions = await client.query<ProductOptionQueryRow>(
+      `select id, code, name, name_cn, unit, ref_price::text as ref_price, packaging
+         from products
+        where tenant_id = $1 and status = 'active'
+        order by code
+        limit 500`,
+      [context.tenantId],
     );
     const dictionaries = await client.query<DictionaryQueryRow>(
       `select dict_type, code, label
@@ -315,6 +369,9 @@ export default async function CrmArchiveDetailPage({ params }: { params: Promise
       mergeCandidates: mergeCandidates.rows,
       interactions: interactions.rows,
       documents: documents.rows,
+      customerProducts: customerProducts.rows,
+      productOptions: productOptions.rows,
+      canWriteProduct: permissions.grants.has("trade:product_write"),
       dictionaries: dictionaries.rows,
       shares: shares.rows,
       shareMembers: shareMembers.rows,
@@ -414,6 +471,37 @@ export default async function CrmArchiveDetailPage({ params }: { params: Promise
     createdAt: row.created_at.toISOString(),
   }));
 
+  const customerProducts: CustomerProductRow[] = data.customerProducts.map((row) => ({
+    id: row.id,
+    productId: row.product_id ?? "",
+    productCode: row.product_code ?? "",
+    productName: row.product_name ?? "",
+    customerSku: row.customer_sku ?? "",
+    customerName: row.customer_name ?? "",
+    price: row.price ?? "",
+    currency: row.currency,
+    validFrom: row.valid_from ?? "",
+    validUntil: row.valid_until ?? "",
+    packaging: row.packaging ?? "",
+    length: row.length ?? "",
+    width: row.width ?? "",
+    height: row.height ?? "",
+    grossWeight: row.gross_weight ?? "",
+    netWeight: row.net_weight ?? "",
+    qtyPerCarton: row.qty_per_carton ?? "",
+    remark: row.remark ?? "",
+  }));
+
+  const productOptions: ProductOption[] = data.productOptions.map((row) => ({
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    nameCn: row.name_cn ?? "",
+    unit: row.unit ?? "",
+    refPrice: row.ref_price ?? "",
+    packaging: row.packaging ?? "",
+  }));
+
   return (
     <AccountDetailClient
       account={account}
@@ -421,6 +509,9 @@ export default async function CrmArchiveDetailPage({ params }: { params: Promise
       history={history}
       interactions={interactions}
       documents={documents}
+      customerProducts={customerProducts}
+      productOptions={productOptions}
+      canWriteProduct={data.canWriteProduct}
       dictOptions={buildCrmDictionaryOptions(data.dictionaries)}
       canWrite={data.canWrite}
       canMerge={data.canMerge}

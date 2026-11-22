@@ -33,7 +33,15 @@ const ITEMS: NavGroup[] = [
       { href: "/crm/pool", label: "公共客户领用" },
     ],
   },
-  { label: "产品", stage: "W2" },
+  {
+    label: "产品",
+    href: "/crm/products",
+    items: [
+      { href: "/crm/products", label: "产品档案管理" },
+      { href: "/crm/products/categories", label: "产品类别设置" },
+      { href: "/crm/products/query", label: "产品查询" },
+    ],
+  },
   { label: "报价", stage: "W2" },
   { label: "合同", stage: "W2" },
   {
@@ -59,22 +67,28 @@ export function CrmTabs() {
   // 群发与分发入口按权限隐藏；页面路由与 Server Action 守卫仍作为兜底
   const canCampaign = can("mail:campaign");
   const canDistribution = can("mail:distribute") || can("mail:account_manage");
-  const items = ITEMS.map((item) => {
-    if (item.label !== "邮件" || !item.items) {
-      return item;
+  const canProduct = can("trade:product_read");
+  const items = ITEMS.flatMap((item) => {
+    if (item.label === "产品" && !canProduct) {
+      return [];
     }
-    return {
-      ...item,
-      items: item.items.filter((child) => {
-        if (!canCampaign && (child.href === "/crm/mail/bulk" || child.href === "/crm/mail/bulk/tasks")) {
-          return false;
-        }
-        if (!canDistribution && child.href === "/crm/mail/distribution") {
-          return false;
-        }
-        return true;
-      }),
-    };
+    if (item.label !== "邮件" || !item.items) {
+      return [item];
+    }
+    return [
+      {
+        ...item,
+        items: item.items.filter((child) => {
+          if (!canCampaign && (child.href === "/crm/mail/bulk" || child.href === "/crm/mail/bulk/tasks")) {
+            return false;
+          }
+          if (!canDistribution && child.href === "/crm/mail/distribution") {
+            return false;
+          }
+          return true;
+        }),
+      },
+    ];
   });
 
   return (
