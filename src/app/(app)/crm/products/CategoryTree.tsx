@@ -9,6 +9,8 @@ export interface CategoryNode {
   parentId: string | null;
   code: string;
   name: string;
+  /** 类别简码，仅类别设置页使用；树只展示名称与代码 */
+  shortCode?: string;
   sort: number;
 }
 

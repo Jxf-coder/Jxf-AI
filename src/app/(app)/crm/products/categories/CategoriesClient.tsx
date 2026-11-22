@@ -49,6 +49,7 @@ export function CategoriesClient({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
+  const [shortCode, setShortCode] = useState("");
   const [parentId, setParentId] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<CategoryRow | null>(null);
   const [reorderMode, setReorderMode] = useState(false);
@@ -87,6 +88,7 @@ export function CategoriesClient({
     setEditingId(null);
     setCode("");
     setName("");
+    setShortCode("");
     setParentId(selectedParent);
     setOpen(true);
   }
@@ -95,6 +97,7 @@ export function CategoriesClient({
     setEditingId(row.id);
     setCode(row.code);
     setName(row.name);
+    setShortCode(row.shortCode ?? "");
     setParentId(row.parentId ?? "");
     setOpen(true);
   }
@@ -105,6 +108,7 @@ export function CategoriesClient({
         id: editingId ?? undefined,
         code,
         name,
+        shortCode,
         parentId,
       });
       if (!result.ok) {
@@ -245,6 +249,7 @@ export function CategoriesClient({
                     <th className={TH}>排序</th>
                     <th className={TH}>类别代码</th>
                     <th className={TH}>类别名称</th>
+                    <th className={TH}>类别简码</th>
                     <th className={TH}>产品数</th>
                     <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
                       操作
@@ -264,6 +269,7 @@ export function CategoriesClient({
                       <td className="whitespace-nowrap px-3 py-2.5 text-[12px] font-medium text-zinc-900">
                         {row.name}
                       </td>
+                      <td className={TD}>{row.shortCode || "—"}</td>
                       <td className="px-3 py-2.5">
                         <span className={badge(row.productCount > 0 ? "blue" : "muted")}>
                           {row.productCount}
@@ -373,6 +379,16 @@ export function CategoriesClient({
           <label className="block">
             <span className={fieldLabel}>类别名称 *</span>
             <input className={input} value={name} onChange={(event) => setName(event.target.value)} />
+          </label>
+          <label className="block">
+            <span className={fieldLabel}>类别简码</span>
+            <input
+              className={input}
+              value={shortCode}
+              maxLength={40}
+              onChange={(event) => setShortCode(event.target.value)}
+              placeholder="用于列表紧凑展示，可留空"
+            />
           </label>
           <label className="block">
             <span className={fieldLabel}>上级类别</span>

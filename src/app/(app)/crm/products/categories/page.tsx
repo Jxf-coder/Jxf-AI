@@ -29,15 +29,16 @@ export default async function CrmProductCategoriesPage() {
       parent_id: string | null;
       code: string;
       name: string;
+      short_code: string | null;
       sort: number;
       product_count: number;
     }>(
-      `select c.id, c.parent_id, c.code, c.name, c.sort,
+      `select c.id, c.parent_id, c.code, c.name, c.short_code, c.sort,
               count(p.id)::int as product_count
          from product_categories c
          left join products p on p.category_id = c.id and p.tenant_id = c.tenant_id
         where c.tenant_id = $1
-        group by c.id, c.parent_id, c.code, c.name, c.sort
+        group by c.id, c.parent_id, c.code, c.name, c.short_code, c.sort
         order by c.sort, c.code`,
       [context.tenantId],
     );
@@ -61,6 +62,7 @@ export default async function CrmProductCategoriesPage() {
     parentId: row.parent_id,
     code: row.code,
     name: row.name,
+    shortCode: row.short_code ?? "",
     sort: row.sort,
     productCount: row.product_count,
   }));

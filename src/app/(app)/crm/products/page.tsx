@@ -3,6 +3,8 @@ import { headers } from "next/headers";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { loadMailComposeLibrary } from "@/lib/mail/library";
+import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ProductsClient, type ProductCategoryNode, type ProductFilters, type ProductRow } from "./ProductsClient";
@@ -36,6 +38,16 @@ interface ProductQueryRow {
   remark: string | null;
   status: string;
   updated_at: Date;
+}
+
+interface MailAccountQueryRow {
+  id: string;
+  email: string;
+  display_name: string | null;
+  can_send: boolean;
+  can_manage: boolean;
+  last_sync_at: Date | null;
+  last_sync_summary: Record<string, unknown> | null;
 }
 
 function single(value: string | string[] | undefined): string {
@@ -144,8 +156,40 @@ export default async function CrmProductsPage({
       values,
     );
 
+    // 产品页直接写邮件：取可见邮箱与客户下拉（同一事务内严格顺序 await）
+    const mailAccounts = await client.query<MailAccountQueryRow>(
+      `select a.id, a.email, a.display_name,
+              (
+                a.status = 'active'
+                and (
+                  a.owner_user_id = app.current_user_id()
+                  or app.current_access_level() = 'L1'
+                  or (app.current_access_level() = 'L2' and app.can_write(a.department_id))
+                  or app.has_resource_capability('mail_account', a.id, 'send')
+                )
+              ) as can_send,
+              app.can_manage_mail_account(a.id) as can_manage,
+              a.last_sync_at, a.last_sync_summary
+         from mail_accounts a
+        where a.tenant_id = $1
+        order by a.created_at`,
+      [context.tenantId],
+    );
+    const mailCrmOptions = await client.query<{ id: string; name: string; code: string }>(
+      `select id, name, code
+         from crm_accounts
+        where tenant_id = $1 and archived_at is null
+        order by name
+        limit 300`,
+      [context.tenantId],
+    );
+    const mailLibrary = await loadMailComposeLibrary(client, context);
+
     return {
       categories: categories.rows,
+      mailAccounts: mailAccounts.rows,
+      mailCrmOptions: mailCrmOptions.rows,
+      mailLibrary,
       rows: rows.rows,
       total: total.rows[0]?.total ?? 0,
       canRead: permissions.grants.has("trade:product_read"),
@@ -209,6 +253,17 @@ export default async function CrmProductsPage({
       canWrite={data.canWrite}
       canPrice={data.canPrice}
       canFloor={data.canFloor}
+      mailAccounts={data.mailAccounts.map((row) => ({
+        id: row.id,
+        email: row.email,
+        displayName: row.display_name ?? row.email,
+        canSend: row.can_send,
+        canManage: row.can_manage,
+        lastSyncAt: row.last_sync_at ? row.last_sync_at.toISOString() : null,
+        lastSyncSummary: toMailSyncSummary(row.last_sync_summary),
+      }))}
+      mailCrmOptions={data.mailCrmOptions}
+      mailLibrary={data.mailLibrary}
     />
   );
 }

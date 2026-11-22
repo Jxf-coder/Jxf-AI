@@ -644,6 +644,7 @@ export interface CategoryInput {
   id?: string;
   code: string;
   name: string;
+  shortCode: string;
   parentId: string;
 }
 
@@ -666,6 +667,7 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
     const context = await resolveUserContext(session.userId, requestId);
     const code = text(input.code, 40);
     const name = text(input.name, 120);
+    const shortCode = text(input.shortCode, 40);
     const parentId = text(input.parentId, 64);
     const categoryId = text(input.id, 64);
 
@@ -715,9 +717,9 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
         }
         const updated = await client.query(
           `update product_categories
-              set code = $1, name = $2, parent_id = $3, updated_at = now()
-            where id = $4 and tenant_id = $5`,
-          [code, name, parentId || null, categoryId, context.tenantId],
+              set code = $1, name = $2, short_code = $3, parent_id = $4, updated_at = now()
+            where id = $5 and tenant_id = $6`,
+          [code, name, shortCode || null, parentId || null, categoryId, context.tenantId],
         );
         if (!updated.rowCount) {
           throw new Error("类别不存在或你无权修改");
@@ -728,7 +730,7 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
           action: "trade.product_category.updated",
           targetType: "product_category",
           targetId: categoryId,
-          payload: { code, name },
+          payload: { code, name, short_code: shortCode || null },
         });
       } else {
         const nextSort = await client.query<{ next: number }>(
@@ -739,10 +741,18 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
           [context.tenantId, parentId || null],
         );
         const inserted = await client.query<{ id: string }>(
-          `insert into product_categories (tenant_id, parent_id, code, name, sort, created_by)
-           values ($1, $2, $3, $4, $5, $6)
+          `insert into product_categories (tenant_id, parent_id, code, name, short_code, sort, created_by)
+           values ($1, $2, $3, $4, $5, $6, $7)
            returning id`,
-          [context.tenantId, parentId || null, code, name, nextSort.rows[0]?.next ?? 0, context.userId],
+          [
+            context.tenantId,
+            parentId || null,
+            code,
+            name,
+            shortCode || null,
+            nextSort.rows[0]?.next ?? 0,
+            context.userId,
+          ],
         );
         await auditInTx(client, context, {
           actorUserId: context.userId,
@@ -750,7 +760,7 @@ export async function saveCategory(input: CategoryInput): Promise<ProductActionR
           action: "trade.product_category.created",
           targetType: "product_category",
           targetId: inserted.rows[0]?.id ?? null,
-          payload: { code, name },
+          payload: { code, name, short_code: shortCode || null },
         });
       }
     });

@@ -11,6 +11,7 @@ import {
   ImageIcon,
   LayoutGrid,
   List,
+  Mail,
   Pencil,
   Plus,
   QrCode,
@@ -40,6 +41,7 @@ import {
 } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "./CategoryTree";
+import { MailComposeDrawer } from "../mail/MailComposeDrawer";
 import {
   deleteProduct,
   deleteProducts,
@@ -49,6 +51,12 @@ import {
   type ProductInput,
   type ProductPricing,
 } from "./actions";
+import type {
+  MailAccountOption,
+  MailComposeLibrary,
+  MailComposePrefill,
+  MailCrmOption,
+} from "@/lib/mail/types";
 
 export type ProductCategoryNode = CategoryNode;
 
@@ -204,6 +212,24 @@ function qrUrl(payload: string, size = 240, download = false): string {
   return `/api/crm/products/qr?${params.toString()}`;
 }
 
+/** 产品资料邮件正文：纯文本按产品逐条罗列，避免收件端渲染不可控的 HTML */
+function buildProductMailBody(rows: ProductRow[]): string {
+  const lines = ["您好，", "", "以下产品资料供参考：", ""];
+  rows.forEach((row, index) => {
+    lines.push(`${index + 1}. ${row.code} ${row.name}${row.nameCn ? `（${row.nameCn}）` : ""}`);
+    if (row.specCn) lines.push(`   规格：${row.specCn}`);
+    const packing = [row.packaging, row.packUnit, row.packQty ? `× ${row.packQty}` : ""]
+      .filter(Boolean)
+      .join(" / ");
+    if (packing) lines.push(`   包装：${packing}`);
+    if (row.refPrice) lines.push(`   参考价：${row.refPrice} ${row.currency}`);
+    if (row.remark) lines.push(`   备注：${row.remark}`);
+    lines.push("");
+  });
+  lines.push("如需正式报价或样品，请回复本邮件。");
+  return lines.join("\n");
+}
+
 function SelectBox({
   checked,
   label,
@@ -241,6 +267,9 @@ export function ProductsClient({
   canWrite,
   canPrice,
   canFloor,
+  mailAccounts,
+  mailCrmOptions,
+  mailLibrary,
 }: {
   products: ProductRow[];
   categories: ProductCategoryNode[];
@@ -251,6 +280,9 @@ export function ProductsClient({
   canWrite: boolean;
   canPrice: boolean;
   canFloor: boolean;
+  mailAccounts: MailAccountOption[];
+  mailCrmOptions: MailCrmOption[];
+  mailLibrary: MailComposeLibrary;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -268,8 +300,11 @@ export function ProductsClient({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [qrTarget, setQrTarget] = useState<{ name: string; payload: string } | null>(null);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailPrefill, setMailPrefill] = useState<MailComposePrefill | null>(null);
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
+  const canSendMail = mailAccounts.some((account) => account.canSend);
 
   useEffect(() => {
     setKeyword(filters.q);
@@ -527,6 +562,71 @@ export function ProductsClient({
     });
   }
 
+  function copySelected() {
+    const source = products.find((row) => selected.has(row.id));
+    if (!source) return;
+    setEditingId(null);
+    setForm({
+      code: `${source.code}-C`.slice(0, 40),
+      name: source.name,
+      nameCn: source.nameCn,
+      specCn: source.specCn,
+      categoryId: source.categoryId,
+      unit: source.unit || "Piece",
+      packaging: source.packaging,
+      packUnit: source.packUnit,
+      packQty: source.packQty,
+      refPrice: source.refPrice,
+      currency: source.currency || "USD",
+      weight: source.weight,
+      cartonGross: source.cartonGross,
+      volume: source.volume,
+      hsCode: source.hsCode,
+      description: source.description,
+      qrPayload: source.qrPayload,
+      remark: source.remark,
+      status: source.status,
+      costPrice: "",
+      purchasePrice: "",
+      floorPrice: "",
+      minMargin: "",
+    });
+    setPrices([]);
+    setPricesReady(false);
+    setImageFile(null);
+    setImagePreview(null);
+    setOpen(true);
+    // 复制时沿用原产品的多价格表；敏感价格与图片不复制，由用户按权限重填
+    startTransition(async () => {
+      try {
+        const rows = await loadProductPrices(source.id);
+        setPrices(
+          rows.map((row) => ({
+            key: `price-${row.id}`,
+            currency: row.currency,
+            price: row.price,
+            minQty: row.minQty,
+            validFrom: row.validFrom,
+            validTo: row.validTo,
+          })),
+        );
+        setPricesReady(true);
+      } catch {
+        // 读取失败保持 pricesReady=false，本次保存不提交价格表
+      }
+    });
+  }
+
+  function sendSelectedMail() {
+    const rows = products.filter((row) => selected.has(row.id));
+    if (rows.length === 0) return;
+    setMailPrefill({
+      subject: `产品资料：${rows.length} 个产品`,
+      body: buildProductMailBody(rows),
+    });
+    setMailOpen(true);
+  }
+
   function removeImage() {
     if (!editingId) return;
     startTransition(async () => {
@@ -644,6 +744,30 @@ export function ProductsClient({
                 >
                   清除
                 </button>
+                {canWrite ? (
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    disabled={selected.size !== 1 || pending}
+                    onClick={copySelected}
+                    title="复制选中的一个产品"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    复制
+                  </button>
+                ) : null}
+                {canSendMail ? (
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    disabled={selected.size === 0 || pending}
+                    onClick={sendSelectedMail}
+                    title="把选中产品资料带入写邮件"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    邮件发送
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="inline-flex h-8 items-center gap-1 rounded-xl bg-rose-50 px-3 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
@@ -1366,6 +1490,20 @@ export function ProductsClient({
           </aside>
         </div>
       ) : null}
+
+      <MailComposeDrawer
+        open={mailOpen}
+        accounts={mailAccounts}
+        crmOptions={mailCrmOptions}
+        prefill={mailPrefill}
+        library={mailLibrary}
+        onClose={() => setMailOpen(false)}
+        onCompleted={() => {
+          setMailOpen(false);
+          setSelected(new Set());
+          router.refresh();
+        }}
+      />
 
       <Modal
         open={Boolean(qrTarget)}
