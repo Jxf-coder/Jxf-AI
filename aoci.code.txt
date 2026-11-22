@@ -813,10 +813,11 @@ records.ts[DO6T]: F:邮件归并撤销记录查询：从 audit_events 的 mail.u
 
 ===E:/JXF-AI/src/app/(app)/crm/products/===
 CategoryTree.tsx[EB6T]: F:产品类别树组件：按 parentId 组装多级树并高亮当前类别，兼容可选的类别简码字段 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品类别 | S:同级按 sort 与 code 排序；树只展示名称与代码，shortCode 仅随节点透传给类别设置页，不在树内重复展示
-ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表与缩略图切换、批量勾选删除、复制、邮件发送、筛选分页、新增编辑抽屉、多价格表、二维码弹窗与图片上传 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/mail/MailComposeDrawer.tsx,code:src/app/api/crm/products/qr/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:复制仅允许选中一条，回填基础字段并异步加载多价格表，敏感价格与图片不复制；邮件发送把选中产品拼成纯文本正文交给写邮件抽屉，正文不含敏感字段；勾选在 products 变化后清空
+ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表与缩略图切换、列显示设置、批量勾选删除、复制、邮件发送、筛选分页、编辑抽屉、多价格表、二维码与图片上传 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/columns.ts,code:src/app/(app)/crm/mail/MailComposeDrawer.tsx,code:src/app/api/crm/products/qr/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:列配置用 crm_products_columns_config，勾选列固定 40、操作列固定 156 不参与配置；表格 table-fixed + colgroup 按配置宽度渲染；复制仅单选且敏感价格与图片不复制；勾选随 products 变化清空
 actions.ts[EB8L]: F:产品与类别 Server Actions：产品增删改与批量删除、敏感价格与多价格表读写、类别增删改（含类别简码）、同级移动与批量重排 | R:code:db/migrations/0080_product_category_short_code.sql,code:db/policies/066_trade_products.sql,code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品维护 | S:CategoryInput.shortCode 可空，空串写 null 且不参与唯一约束；批量删除上限 100 且逐条校验部门与客户商品引用；reorderCategories 要求传入该父级全部兄弟 id；价格写入仍走 app.save_product_pricing
 page.tsx[EB7M]: F:产品档案管理服务端页：读取类别树、分页产品、读/写与敏感价格权限，并装配写邮件所需的邮箱、客户与素材 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/lib/mail/library.ts,code:src/lib/permissions/server.ts,code:db/policies/066_trade_products.sql | A:产品档案 | S:邮箱、客户与素材必须与产品查询在同一事务内顺序 await；can_send 与邮件中心同口径；无 trade:product_read 直接返回无权限提示；类别筛选递归包含下级，每页 50 条
 loading.tsx[EB4T]: F:产品档案页加载骨架：类别树与列表两栏结构及表头行占位 | R:code:src/app/(app)/crm/products/page.tsx | A:产品档案 | S:只做路由级加载占位，不承载业务状态；结构需与真实两栏布局保持一致
+columns.ts[CU6M]: F:产品档案与产品查询的列定义与列设置 Hook：维护显示、顺序、宽度并分别持久化到 localStorage | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/query/ProductQueryClient.tsx | A:产品列配置 | S:两页存储键独立（crm_products_columns_config / crm_products_query_columns_config），互不覆盖；产品代码与名称为必显列，加载时强制 visible=true；宽度按各列 min/max 夹取；配置损坏回落默认
 
 ===E:/JXF-AI/src/app/(app)/crm/products/categories/===
 CategoriesClient.tsx[EB7L]: F:产品类别设置客户端：类别树、直接下级列表（含类别简码）、上移下移、批量调整顺序草稿模式、编辑与删除确认 | R:code:src/app/(app)/crm/products/categories/page.tsx,code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品类别 | S:编辑弹窗保存类别简码，空值在列表显示「—」；排序草稿与简码互不影响；切换父级必须退出排序草稿；无 trade:product_write 时只读
@@ -824,7 +825,7 @@ page.tsx[EB6T]: F:产品类别设置服务端页：读取类别树、类别简�
 loading.tsx[EB4T]: F:产品类别页加载骨架：左侧类别树与右侧同级列表结构占位 | R:code:src/app/(app)/crm/products/categories/page.tsx | A:产品类别 | S:骨架列数与真实表格不一致会让加载后明显跳动，改真实列时同步调整
 
 ===E:/JXF-AI/src/app/(app)/crm/products/query/===
-ProductQueryClient.tsx[EB6L]: F:产品查询客户端：基础与高级筛选、结果表、分页、行内预览抽屉与操作列固定 | R:code:src/app/(app)/crm/products/query/page.tsx | A:产品查询 | S:高级筛选是否展开由已填高级参数决定，提交后保持展开；预览只展示非敏感字段；筛选全部走 GET 参数，翻页必须保留全部条件
+ProductQueryClient.tsx[EB6L]: F:产品查询客户端：基础与高级筛选、列显示设置、结果表、分页、行内预览抽屉与操作列固定 | R:code:src/app/(app)/crm/products/columns.ts,code:src/app/(app)/crm/products/query/page.tsx | A:产品查询 | S:列配置用 crm_products_query_columns_config，与产品档案互不覆盖；表格 table-fixed 按配置宽度渲染，隐藏列不影响筛选与取数；高级筛选由已填参数决定展开，翻页保留全部条件
 page.tsx[EB6M]: F:产品查询服务端页：解析基础与高级筛选（海关代码、包装单位、计价单位、状态）并按类别子树分页查询可见产品 | R:code:src/app/(app)/crm/products/query/ProductQueryClient.tsx,code:db/policies/066_trade_products.sql | A:产品查询 | S:新增高级字段必须同步 ProductQueryFilters 与 SQL 条件，否则提交后被静默忽略；状态只接受 active/inactive；不读取敏感价格列
 loading.tsx[EB4T]: F:产品查询页加载骨架：筛选卡片与结果表格占位 | R:code:src/app/(app)/crm/products/query/page.tsx | A:产品查询 | S:骨架结构需与真实筛选卡片、结果表一致，避免加载完成时布局跳动
 
