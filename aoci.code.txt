@@ -9,8 +9,8 @@ AGENTS.md[SG8S]: F:定义 Agent 在本仓库的 AOCI 认知合同并声明静态
 drizzle.config.ts[XD4T]: F:drizzle-kit 配置，从 db/schema 生成迁移到 db/migrations | R:code:db/schema/index.ts | A:开发工具 | S:不参与 Next.js 构建；连接串来自 MIGRATION_DATABASE_URL；本仓库 0017 起为手写迁移，不自动生成
 next-env.d.ts[XV2T]: F:Next.js 自动生成的 TypeScript 类型引用 | R:code:next.config.ts | A:构建配置 | S:文件不应手工编辑，由 Next 生成
 next.config.ts[XV6T]: F:Next.js 配置：standalone 产物、严格模式、关闭 poweredBy、pg/imapflow/mailparser 外部化，以及 Server Action 与中间件请求体上限 | R:code:docker/Dockerfile.web,code:src/middleware.ts | A:构建配置 | S:standalone 是容器镜像的前提；pg/imapflow/mailparser 必须在 serverExternalPackages 中避免被打包；middlewareClientMaxBodySize(50mb) 必须高于 serverActions.bodySizeLimit(45mb)，否则带附件发信时中间件按默认 10MB 截断请求体并报 Unexpected end of form
-package-lock.json[XV5L]: F:npm 依赖锁定文件，固定全部直接与传递依赖版本 | R:code:package.json | A:构建配置 | S:由 npm 生成，不手工编辑；镜像 npm ci 依赖它保证可重复构建；新增依赖后必须同步更新锁文件，否则容器构建与本地解析不一致
-package.json[XV8T]: F:项目清单与脚本入口，声明 Next/Drizzle/Auth/MCP 与邮件、文档解析等依赖，以及测试、验收、运维、回填脚本 | R:code:scripts/ops-runner.mjs,code:scripts/verify-delivery.mjs,code:docker/Dockerfile.web,code:scripts/test-trade-product-rls.mjs | A:构建配置 | S:Node 版本 >=22；验收脚本统一 test:/verify:/audit: 前缀；test:mail-rls 与 test:trade-product-rls 分别跑邮件与产品 RLS；新增依赖后必须重建镜像，Next standalone 会把服务端依赖打散进 .next/server chunk
+package-lock.json[XV5L]: F:npm 依赖锁定文件，固定全部直接与传递依赖版本 | R:code:package.json | A:构建配置 | S:由 npm 生成，不手工编辑；web-dev 容器按 lock_sha 决定是否 npm ci，新增依赖必须同步锁文件，否则容器内解析不到
+package.json[XV8T]: F:项目清单与脚本入口，声明 Next/Drizzle/Auth/MCP、邮件与文档解析、二维码等依赖，以及测试、验收、运维、回填脚本 | R:code:scripts/ops-runner.mjs,code:scripts/verify-delivery.mjs,code:docker/Dockerfile.web,code:scripts/test-product-image.mjs | A:构建配置 | S:Node 版本 >=22；验收脚本统一 test:/verify:/audit: 前缀；qrcode 与 @types/qrcode 为服务端二维码依赖；新增依赖后必须重启 web-dev 触发 npm ci 或重建镜像
 postcss.config.mjs[XV4T]: F:PostCSS 配置，启用 Tailwind CSS 与 autoprefixer | R:code:tailwind.config.ts | A:构建配置 | S:-
 tailwind.config.ts[XU6T]: F:Tailwind 配置，声明内容扫描范围、设计令牌色板、细分割线、卡片阴影与右侧抽屉滑入动画 | R:code:src/app/globals.css,code:src/components/knowledge/tokens.ts | A:构建配置 | S:lx-* 兼容类通过 safelist 保留，否则会被裁剪；色板以 apple-* 与 hairline、shadow-card 等令牌为准
 tsconfig.json[XV7T]: F:TypeScript 配置，开启 strict 与 bundler 模块解析并声明 @/* 与 @db/* 路径别名 | R:code:next.config.ts,code:drizzle.config.ts | A:构建配置 | S:strict 必须开启；allowJs 为 false；exclude 掉 node_modules 与 docker
@@ -301,6 +301,7 @@ backfill-experience-folders.mjs[OB7S]: F:存量目录回填脚本：dry-run 列�
 test-crm-base.mjs[TB8L]: F:W1 CRM 基座验收：用真实库与 jxf_app 验证客户/联系人可见性、写入边界、例外授权、公共池、领用申请审批、跨部门分配、合并、联系记录、导入与编号取号、文档可见性与编号前缀 | R:code:db/policies/046_crm_pool.sql,code:db/policies/050_crm_claim_requests.sql,code:db/policies/052_crm_documents.sql,code:db/policies/053_trade_code_rules.sql | A:CRM 验收 | S:使用独立测试租户 22222222-2222-4222-8222-222222222222；身份事务成功即提交，清理必须覆盖 crm_claim_requests 在内的全部 CRM 表；领用申请客户在断言段单独插入；合并联系人数动态取；导入段直接驱动数据库函数；文档可见性与编号规则各有断言，规则用例会留下测试租户的一行前缀
 test-mail-rls.mjs[TM7M]: F:邮件 RLS 验收：用真实库与 jxf_app 验证 065 可见范围（private/department/shared、read/manage 共享）与 064 群发任务、收件人、附件的可见性 | R:code:db/policies/064_mail_campaigns.sql,code:db/policies/065_mail_visibility.sql,code:src/lib/db/user-context.ts | A:邮件验收 | S:使用独立租户 44444444-4444-4444-8444-444444444444；owner 播种、jxf_app 断言；read 共享更新 0 行、manage 共享可更新；结束时按外键顺序清理
 test-trade-product-rls.mjs[TB7L]: F:产品域 RLS 验收，覆盖类别、产品、多价格、客户商品与成本/底价列级收口 | R:code:db/policies/066_trade_products.sql,code:db/migrations/0079_trade_products.sql,code:scripts/test-mail-rls.mjs | A:产品验收 | S:使用独立测试租户 55555555-5555-4555-8555-555555555555；需要真实 PostgreSQL 与 jxf_app；身份通过 SET LOCAL 注入；FD 用例依赖内置 fd 角色模板；断言直接 select 成本列返回 42501
+test-product-image.mjs[TB6M]: F:产品图片上传真实回归：登录后 multipart 上传真实 PNG，回读字节比对、覆盖上传、非法类型拒绝、二维码 SVG 与删除后 404 | R:code:src/app/api/crm/products/image/route.ts,code:src/app/api/crm/products/image/[id]/route.ts,code:src/app/api/crm/products/qr/route.ts | A:产品验收 | S:必须打到真实运行的 web（默认 127.0.0.1:3000）并需要 SEED_PASSWORD；cookie 由 /api/auth/csrf 与 credentials 回调收集；测试产品用 owner 连接播种并在 finally 删除
 
 ===E:/JXF-AI/scripts/lib/===
 delivery.mjs[OR8M]: F:备份/恢复/升级/回滚共用工具，统一封装 docker compose 调用、产物路径、校验和与版本信息 | R:code:scripts/backup.mjs,code:scripts/restore.mjs,code:scripts/rollback.mjs,code:scripts/smoke.mjs,code:docker/docker-compose.yml | A:交付运维 | S:容器操作一律走 docker compose --env-file .env，不硬编码容器名；恢复默认只做影子库演练，覆盖生产必须显式 --yes；升级失败不拉起新 web/worker，回滚依赖升级前备份与旧镜像标签
@@ -811,20 +812,26 @@ records.ts[DO6T]: F:邮件归并撤销记录查询：从 audit_events 的 mail.u
 
 ===E:/JXF-AI/src/app/(app)/crm/products/===
 CategoryTree.tsx[EB6T]: F:产品类别树组件：按 parentId 组装多级树并高亮当前类别 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品类别 | S:同级按 sort 与 code 排序；根节点文案可配置；组件只负责展示与回调，不读数据
-ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表筛选、分页、新增/编辑抽屉、多价格表、图片上传与删除确认 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/api/crm/products/image/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:价格表读取失败时本次保存不提交 prices，避免清空既有阶梯价；敏感价格区域只在 price_read 或 floor_price_read 时展示；无 trade:product_write 时抽屉只读；抽屉支持 Esc 关闭与 body 滚动锁定，并在 prefers-reduced-motion 下禁用进场动画
-actions.ts[EB8L]: F:产品与类别 Server Actions：产品增删改、敏感价格与多价格表读写、类别增删改与同级排序 | R:code:db/policies/066_trade_products.sql,code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品维护 | S:多价格表按产品整表替换（保存时先删后插）；产品写要求 trade:product_write 且只能写本部门；成本与底价经 app.save_product_pricing 二次校验，无权限直接报错；23505 唯一冲突转产品/类别代码已存在；有子类别或产品时禁止删类别；审计不落敏感金额
+ProductsClient.tsx[EB7L]: F:产品档案管理客户端：类别树、列表与缩略图切换、批量勾选删除、筛选分页、新增编辑抽屉、多价格表、二维码弹窗与图片上传 | R:code:src/app/(app)/crm/products/actions.ts,code:src/app/api/crm/products/qr/route.ts,code:src/app/api/crm/products/image/route.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品档案 | S:products 变化后清空勾选，避免批量删除命中不可见行；操作列 sticky right-0 必须配合行 group 与不透明底色，否则横向滚动内容穿透；价格表读取失败时本次保存不提交 prices
+actions.ts[EB8L]: F:产品与类别 Server Actions：产品增删改与批量删除、敏感价格与多价格表读写、类别增删改、同级移动与批量重排 | R:code:db/policies/066_trade_products.sql,code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/app/(app)/crm/products/categories/CategoriesClient.tsx | A:产品维护 | S:批量删除上限 100 且逐条校验部门与客户商品引用；reorderCategories 要求传入该父级全部兄弟 id，集合不等直接拒绝，避免只排部分行造成 sort 冲突；价格写入仍走 app.save_product_pricing
 page.tsx[EB7M]: F:产品档案管理服务端页：读取类别树、按类别子树/关键字/状态分页取产品，并解析读/写与敏感价格权限 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/lib/permissions/server.ts,code:db/policies/066_trade_products.sql | A:产品档案 | S:无 trade:product_read 直接返回无权限提示；产品查询只取非敏感列，敏感价格由 loadProductPricing 单独按权限读取；类别筛选用递归 CTE 包含所有下级；每页 50 条并单独查总数；同一事务连接内顺序 await
+loading.tsx[EB4T]: F:产品档案页加载骨架：类别树与列表两栏结构及表头行占位 | R:code:src/app/(app)/crm/products/page.tsx | A:产品档案 | S:只做路由级加载占位，不承载业务状态；结构需与真实两栏布局保持一致
 
 ===E:/JXF-AI/src/app/(app)/crm/products/categories/===
-CategoriesClient.tsx[EB7M]: F:产品类别设置客户端：左侧类别树、右侧直接下级列表、上移下移、编辑与删除确认 | R:code:src/app/(app)/crm/products/categories/page.tsx,code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品类别 | S:类别为租户级共享主数据，L2 及以上可维护；上级类别使用统一 Select 组件；上移下移只在同级内交换 sort；保存与删除结果由后端二次校验；无 trade:product_write 时只读
+CategoriesClient.tsx[EB7L]: F:产品类别设置客户端：类别树、直接下级列表、上移下移、批量调整顺序草稿模式、编辑与删除确认 | R:code:src/app/(app)/crm/products/categories/page.tsx,code:src/app/(app)/crm/products/actions.ts,code:src/app/(app)/crm/products/CategoryTree.tsx | A:产品类别 | S:调整顺序只是本地草稿，保存才提交全部兄弟 id；切换父级必须退出草稿，否则顺序串到别的层级；草稿模式隐藏编辑与删除入口；无 trade:product_write 时只读
 page.tsx[EB6T]: F:产品类别设置服务端页：读取类别树与每个类别的直接产品数，并解析读/写权限 | R:code:src/app/(app)/crm/products/categories/CategoriesClient.tsx,code:src/app/(app)/crm/products/actions.ts | A:产品类别 | S:无 trade:product_read 直接返回无权限提示；产品计数走 products RLS，只统计当前用户可见产品；权限一次取齐后下发，避免客户端二次鉴权
+loading.tsx[EB4T]: F:产品类别页加载骨架：左侧类别树与右侧同级列表结构占位 | R:code:src/app/(app)/crm/products/categories/page.tsx | A:产品类别 | S:骨架列数与真实表格不一致会让加载后明显跳动，改真实列时同步调整
 
 ===E:/JXF-AI/src/app/(app)/crm/products/query/===
-ProductQueryClient.tsx[EB6M]: F:产品查询客户端：名称、代码、规格、包装、价格区间、类别与模糊搜索的表单、结果表与分页 | R:code:src/app/(app)/crm/products/query/page.tsx,code:src/app/(app)/crm/products/page.tsx | A:产品查询 | S:筛选全部走 GET 参数，翻页保留全部筛选；类别下拉按树缩进；结果只展示非敏感字段，每页 50 条；产品图片经 RLS 路由读取
-page.tsx[EB6M]: F:产品查询服务端页：解析多条件筛选并按类别子树分页查询可见产品 | R:code:src/app/(app)/crm/products/query/ProductQueryClient.tsx,code:db/policies/066_trade_products.sql | A:产品查询 | S:无 trade:product_read 直接返回无权限提示；价格区间只在数字合法时参与条件；类别筛选递归包含下级；每页 50 条并单独查总数；不读取敏感价格列
+ProductQueryClient.tsx[EB6L]: F:产品查询客户端：基础与高级筛选、结果表、分页、行内预览抽屉与操作列固定 | R:code:src/app/(app)/crm/products/query/page.tsx | A:产品查询 | S:高级筛选是否展开由已填高级参数决定，提交后保持展开；预览只展示非敏感字段；筛选全部走 GET 参数，翻页必须保留全部条件
+page.tsx[EB6M]: F:产品查询服务端页：解析基础与高级筛选（海关代码、包装单位、计价单位、状态）并按类别子树分页查询可见产品 | R:code:src/app/(app)/crm/products/query/ProductQueryClient.tsx,code:db/policies/066_trade_products.sql | A:产品查询 | S:新增高级字段必须同步 ProductQueryFilters 与 SQL 条件，否则提交后被静默忽略；状态只接受 active/inactive；不读取敏感价格列
+loading.tsx[EB4T]: F:产品查询页加载骨架：筛选卡片与结果表格占位 | R:code:src/app/(app)/crm/products/query/page.tsx | A:产品查询 | S:骨架结构需与真实筛选卡片、结果表一致，避免加载完成时布局跳动
 
 ===E:/JXF-AI/src/app/api/crm/products/image/[id]/===
 route.ts[EN6T]: F:产品图片只读路由：RLS 判定产品可见后按存储 key 返回图片，越权与不存在统一 404 | R:code:src/lib/storage/local.ts,code:src/app/api/crm/products/image/route.ts,code:db/policies/066_trade_products.sql | A:产品图片 | S:产品不可见时不返回 404 以外信息；content-type 取库内 mime 并 nosniff；缓存为 private, max-age=60
 
 ===E:/JXF-AI/src/app/api/crm/products/image/===
 route.ts[EN7S]: F:产品图片上传与删除路由：multipart 校验图片类型与大小后落本地存储并更新 products 图片字段 | R:code:src/app/api/crm/products/image/[id]/route.ts,code:src/lib/storage/local.ts,code:src/app/(app)/crm/products/actions.ts | A:产品图片 | S:仅收 png/jpg/webp/gif 且单张不超过 5 MB；写权限按产品部门做 trade:product_write 判定；先 putObject 再更新，更新失败会删除新文件；替换成功后删除旧图
+
+===E:/JXF-AI/src/app/api/crm/products/qr/===
+route.ts[EB5T]: F:产品二维码 SVG 生成路由：要求登录与 trade:product_read，按 payload 与 size 输出可扫码 SVG，download=1 时附件下载 | R:code:src/app/(app)/crm/products/ProductsClient.tsx,code:src/lib/permissions/server.ts | A:产品图片 | S:只校验查看权限不校验 payload 归属，不得用于生成非产品业务内容；size 夹在 120-480、payload 上限 500 字符；依赖 qrcode 包，容器未安装时整条路由 500
