@@ -20,6 +20,7 @@ import {
 
 import {
   deleteCustomerProduct,
+  importCustomerProducts,
   saveCustomerProduct,
   type CustomerProductInput,
 } from "./product-actions";
@@ -111,6 +112,9 @@ export function AccountProductsTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<CustomerProductRow | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [importFileName, setImportFileName] = useState("");
 
   function openCreate() {
     setEditingId(null);
@@ -185,6 +189,21 @@ export function AccountProductsTab({
     });
   }
 
+  function submitImport() {
+    startTransition(async () => {
+      const result = await importCustomerProducts({ accountId, csv: csvText });
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
+      }
+      toast(result.message);
+      setImportOpen(false);
+      setCsvText("");
+      setImportFileName("");
+      router.refresh();
+    });
+  }
+
   return (
     <div className="rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -195,10 +214,15 @@ export function AccountProductsTab({
           </p>
         </div>
         {canWrite ? (
-          <button type="button" className={btnBlue} onClick={openCreate}>
-            <Plus className="h-4 w-4" />
-            新增商品
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={btnGhost} onClick={() => setImportOpen(true)}>
+              批量导入 CSV
+            </button>
+            <button type="button" className={btnBlue} onClick={openCreate}>
+              <Plus className="h-4 w-4" />
+              新增商品
+            </button>
+          </div>
         ) : null}
       </div>
 
@@ -485,6 +509,66 @@ export function AccountProductsTab({
             "选择产品后可带出参考售价与包装方式。"
           )}
         </p>
+      </Modal>
+
+      <Modal
+        open={importOpen}
+        title="批量导入客户商品信息"
+        description="表头需包含「产品代码」；同产品同客户货号会更新既有行"
+        pending={pending}
+        onClose={() => {
+          if (!pending) setImportOpen(false);
+        }}
+        footer={
+          <>
+            <button type="button" className={btnGhost} disabled={pending} onClick={() => setImportOpen(false)}>
+              取消
+            </button>
+            <button
+              type="button"
+              className={btnBlue}
+              disabled={pending || !csvText.trim()}
+              onClick={submitImport}
+            >
+              {pending ? "导入中…" : "开始导入"}
+            </button>
+          </>
+        }
+      >
+        <div className="grid gap-3.5">
+          <label className="block">
+            <span className={fieldLabel}>选择 CSV 文件</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              disabled={pending}
+              className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-slate-200"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                setImportFileName(file.name);
+                file
+                  .text()
+                  .then((value) => setCsvText(value))
+                  .catch(() => toast("读取文件失败", "error"));
+              }}
+            />
+            {importFileName ? <span className="mt-1 block text-[11px] text-zinc-500">{importFileName}</span> : null}
+          </label>
+          <label className="block">
+            <span className={fieldLabel}>或直接粘贴 CSV</span>
+            <textarea
+              className={`${input} min-h-[180px] resize-y font-mono text-[11px]`}
+              value={csvText}
+              disabled={pending}
+              onChange={(event) => setCsvText(event.target.value)}
+              placeholder={"产品代码,客户货号,客户名称,货价,币种,有效期起,有效期止,包装方式,长,宽,高,毛重,净重,每箱数量,备注\n000001,SKU-1,Buyer,12.5,USD,2026-01-01,2026-12-31,纸箱,10,10,10,1.2,1,20,备注"}
+            />
+          </label>
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            必填列：产品代码；其余列可留空。单次最多 500 行；产品代码必须已在产品库中存在且当前账号可见。
+          </p>
+        </div>
       </Modal>
 
       <ConfirmDialog

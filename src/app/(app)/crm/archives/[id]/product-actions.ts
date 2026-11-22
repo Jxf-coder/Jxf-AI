@@ -11,6 +11,284 @@ import { requireContextPermission } from "@/lib/permissions/server";
 
 export type CustomerProductResult = { ok: true; message: string } | { ok: false; message: string };
 
+export type CustomerProductImportResult =
+  | { ok: true; message: string; created: number; updated: number }
+  | { ok: false; message: string };
+
+export interface CustomerProductImportInput {
+  accountId: string;
+  csv: string;
+}
+
+const IMPORT_MAX_ROWS = 500;
+
+/** 最小 CSV 解析：支持双引号包裹与 "" 转义，跳过纯空行 */
+function parseCsv(raw: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (quoted) {
+      if (char === '"') {
+        if (raw[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell += char;
+      }
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+    } else if (char === ",") {
+      row.push(cell.trim());
+      cell = "";
+    } else if (char === "\n") {
+      row.push(cell.trim());
+      if (row.some((item) => item !== "")) {
+        rows.push(row);
+      }
+      row = [];
+      cell = "";
+    } else if (char !== "\r") {
+      cell += char;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((item) => item !== "")) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+const IMPORT_COLUMNS: { key: string; label: string }[] = [
+  { key: "productCode", label: "产品代码" },
+  { key: "customerSku", label: "客户货号" },
+  { key: "customerName", label: "客户名称" },
+  { key: "price", label: "货价" },
+  { key: "currency", label: "币种" },
+  { key: "validFrom", label: "有效期起" },
+  { key: "validUntil", label: "有效期止" },
+  { key: "packaging", label: "包装方式" },
+  { key: "length", label: "长" },
+  { key: "width", label: "宽" },
+  { key: "height", label: "高" },
+  { key: "grossWeight", label: "毛重" },
+  { key: "netWeight", label: "净重" },
+  { key: "qtyPerCarton", label: "每箱数量" },
+  { key: "remark", label: "备注" },
+];
+
+/** 批量导入客户商品信息：表头中文化，产品代码必填，同产品同客户货号视为更新 */
+export async function importCustomerProducts(
+  input: CustomerProductImportInput,
+): Promise<CustomerProductImportResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const accountId = text(input.accountId, 64);
+    if (!UUID_PATTERN.test(accountId)) {
+      throw new Error("客户标识格式不正确");
+    }
+    const rows = parseCsv(typeof input.csv === "string" ? input.csv : "");
+    if (rows.length < 2) {
+      throw new Error("CSV 至少需要表头和一行数据");
+    }
+    const header = rows[0].map((cell) => cell.replace(/^\uFEFF/, "").trim());
+    const indexByKey = new Map<string, number>();
+    for (const column of IMPORT_COLUMNS) {
+      const index = header.indexOf(column.label);
+      if (index >= 0) {
+        indexByKey.set(column.key, index);
+      }
+    }
+    if (!indexByKey.has("productCode")) {
+      throw new Error("缺少必填列：产品代码");
+    }
+    const dataRows = rows.slice(1);
+    if (dataRows.length > IMPORT_MAX_ROWS) {
+      throw new Error(`单次最多导入 ${IMPORT_MAX_ROWS} 行，请拆分后重试`);
+    }
+
+    const pick = (row: string[], key: string): string => {
+      const index = indexByKey.get(key);
+      return index === undefined ? "" : row[index]?.trim() ?? "";
+    };
+
+    let created = 0;
+    let updated = 0;
+
+    await withUserContext(context, async (client) => {
+      const account = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        `select department_id, owner_user_id
+           from crm_accounts
+          where id = $1 and tenant_id = $2 and archived_at is null`,
+        [accountId, context.tenantId],
+      );
+      const accountRow = account.rows[0];
+      if (!accountRow) {
+        throw new Error("客户不存在或你无权操作");
+      }
+      await requireContextPermission(client, context, "trade:product_write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: accountRow.department_id,
+        ownerUserId: accountRow.owner_user_id,
+      });
+
+      const codes = [...new Set(dataRows.map((row) => pick(row, "productCode")).filter(Boolean))];
+      if (codes.length === 0) {
+        throw new Error("产品代码不能为空");
+      }
+      const products = await client.query<{ id: string; code: string }>(
+        `select id, code from products where tenant_id = $1 and code = any($2::text[])`,
+        [context.tenantId, codes],
+      );
+      const productByCode = new Map(products.rows.map((row) => [row.code.toLowerCase(), row.id]));
+      const missing = codes.filter((code) => !productByCode.has(code.toLowerCase()));
+      if (missing.length > 0) {
+        throw new Error(`以下产品代码不存在或无权使用：${missing.slice(0, 5).join("、")}`);
+      }
+
+      const existing = await client.query<{ id: string; product_id: string; sku: string }>(
+        `select id, product_id, coalesce(customer_sku, '') as sku
+           from crm_customer_products
+          where account_id = $1 and tenant_id = $2`,
+        [accountId, context.tenantId],
+      );
+      const existingByKey = new Map(
+        existing.rows.map((row) => [`${row.product_id}:${row.sku.toLowerCase()}`, row.id]),
+      );
+
+      for (const [offset, row] of dataRows.entries()) {
+        const line = offset + 2;
+        const productCode = pick(row, "productCode");
+        const productId = productByCode.get(productCode.toLowerCase());
+        if (!productId) {
+          throw new Error(`第 ${line} 行产品代码为空或不存在`);
+        }
+        try {
+          const customerSku = text(pick(row, "customerSku"), 80);
+          const customerName = text(pick(row, "customerName"), 160);
+          const currency = (pick(row, "currency") || "USD").toUpperCase();
+          if (!CURRENCY_PATTERN.test(currency)) {
+            throw new Error("币种必须是 3 位大写字母");
+          }
+          const price = optionalNumber(pick(row, "price"), "货价", 99999999999);
+          const length = optionalNumber(pick(row, "length"), "长", 999999);
+          const width = optionalNumber(pick(row, "width"), "宽", 999999);
+          const height = optionalNumber(pick(row, "height"), "高", 999999);
+          const grossWeight = optionalNumber(pick(row, "grossWeight"), "毛重", 999999999);
+          const netWeight = optionalNumber(pick(row, "netWeight"), "净重", 999999999);
+          const qtyPerCarton = optionalNumber(pick(row, "qtyPerCarton"), "每箱数量", 999999999);
+          const validFrom = optionalDate(pick(row, "validFrom"), "有效期起");
+          const validUntil = optionalDate(pick(row, "validUntil"), "有效期止");
+          if (validFrom && validUntil && validUntil < validFrom) {
+            throw new Error("有效期止不能早于有效期起");
+          }
+          const packaging = text(pick(row, "packaging"), 80);
+          const remark = text(pick(row, "remark"), 1000);
+
+          const key = `${productId}:${customerSku.toLowerCase()}`;
+          const existingId = existingByKey.get(key);
+          if (existingId) {
+            await client.query(
+              `update crm_customer_products
+                  set customer_name = $1, price = $2, currency = $3, valid_from = $4,
+                      valid_until = $5, packaging = $6, length = $7, width = $8,
+                      height = $9, gross_weight = $10, net_weight = $11,
+                      qty_per_carton = $12, remark = $13, updated_at = now()
+                where id = $14 and account_id = $15 and tenant_id = $16`,
+              [
+                customerName || null,
+                price,
+                currency,
+                validFrom,
+                validUntil,
+                packaging || null,
+                length,
+                width,
+                height,
+                grossWeight,
+                netWeight,
+                qtyPerCarton,
+                remark || null,
+                existingId,
+                accountId,
+                context.tenantId,
+              ],
+            );
+            updated += 1;
+          } else {
+            await client.query(
+              `insert into crm_customer_products (
+                 tenant_id, department_id, account_id, product_id, customer_sku, customer_name,
+                 price, currency, valid_from, valid_until, packaging, length, width, height,
+                 gross_weight, net_weight, qty_per_carton, remark, created_by
+               ) values (
+                 $1, $2, $3, $4, $5, $6,
+                 $7, $8, $9, $10, $11, $12, $13, $14,
+                 $15, $16, $17, $18, $19
+               )`,
+              [
+                context.tenantId,
+                accountRow.department_id,
+                accountId,
+                productId,
+                customerSku || null,
+                customerName || null,
+                price,
+                currency,
+                validFrom,
+                validUntil,
+                packaging || null,
+                length,
+                width,
+                height,
+                grossWeight,
+                netWeight,
+                qtyPerCarton,
+                remark || null,
+                context.userId,
+              ],
+            );
+            created += 1;
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`第 ${line} 行：${message}`);
+        }
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: accountRow.department_id,
+        action: "crm.customer_product.imported",
+        targetType: "crm_customer_product",
+        targetId: accountId,
+        payload: { account_id: accountId, created, updated },
+      });
+    });
+
+    refresh(accountId);
+    return {
+      ok: true,
+      message: `导入完成：新增 ${created} 条，更新 ${updated} 条`,
+      created,
+      updated,
+    };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
 export interface CustomerProductInput {
   accountId: string;
   id?: string;
