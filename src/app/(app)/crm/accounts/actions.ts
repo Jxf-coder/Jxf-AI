@@ -273,14 +273,10 @@ export async function updateAccount(input: {
 
     let saved = 0;
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
-      const before = await client.query<Record<string, string | null> & { department_id: string }>(
-        `select department_id, name, company_name, region, country, address, email, website,
+      const before = await client.query<
+        Record<string, string | null> & { department_id: string; owner_user_id: string | null }
+      >(
+        `select department_id, owner_user_id, name, company_name, region, country, address, email, website,
                 fax, postal_code, sales_region, enterprise_type, brand, sales_channel, source,
                 grade, customer_type, main_products, interested_products, competitors,
                 annual_revenue, employee_count, founded_year, market_contact,
@@ -295,6 +291,13 @@ export async function updateAccount(input: {
       if (!row) {
         throw new Error("客户不存在或你无权修改");
       }
+      // 资源范围必须按客户自身的部门与归属判定，不能用「当前用户部门」代替
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: row.department_id,
+        ownerUserId: row.owner_user_id,
+      });
 
       for (const change of changes) {
         if (change.key === "name" && (!change.value || change.value.length > 120)) {
@@ -410,20 +413,20 @@ export async function createContact(input: {
 
     let contactId = "";
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
-      const account = await client.query<{ department_id: string }>(
-        "select department_id from crm_accounts where id = $1 and archived_at is null",
+      const account = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
         [accountId],
       );
       const accountRow = account.rows[0];
       if (!accountRow) {
         throw new Error("客户不存在或你无权修改");
       }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: accountRow.department_id,
+        ownerUserId: accountRow.owner_user_id,
+      });
 
       if (input.isPrimary) {
         await client.query("update crm_contacts set is_primary = false where account_id = $1", [accountId]);
@@ -506,14 +509,12 @@ export async function updateContact(input: {
     const roleType = CONTACT_ROLE.includes(text(input.roleType)) ? text(input.roleType) : null;
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
-      const current = await client.query<{ is_primary: boolean; department_id: string }>(
-        `select c.is_primary, c.department_id
+      const current = await client.query<{
+        is_primary: boolean;
+        department_id: string;
+        owner_user_id: string | null;
+      }>(
+        `select c.is_primary, c.department_id, a.owner_user_id
            from crm_contacts c
            join crm_accounts a on a.id = c.account_id and a.archived_at is null
           where c.id = $1 and c.account_id = $2`,
@@ -523,6 +524,12 @@ export async function updateContact(input: {
         throw new Error("联系人不存在或你无权修改");
       }
       const currentRow = current.rows[0];
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: currentRow.department_id,
+        ownerUserId: currentRow.owner_user_id,
+      });
       // 主联系人身份不会被编辑取消：勾选时降级其他联系人，未勾选时保持原状
       const nextPrimary = Boolean(input.isPrimary) || Boolean(currentRow.is_primary);
 
@@ -587,20 +594,20 @@ export async function deleteContact(input: {
     }
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
-      const account = await client.query<{ department_id: string }>(
-        "select department_id from crm_accounts where id = $1 and archived_at is null",
+      const account = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
         [accountId],
       );
       const accountRow = account.rows[0];
       if (!accountRow) {
         throw new Error("客户不存在或你无权修改");
       }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: accountRow.department_id,
+        ownerUserId: accountRow.owner_user_id,
+      });
 
       const target = await client.query<{ is_primary: boolean; contact_count: number }>(
         `select c.is_primary,
@@ -893,13 +900,22 @@ export async function releaseAccount(input: {
     }
 
     const outcome = await withUserContext(context, async (client) => {
+      const scope = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
+        [accountId],
+      );
+      const scopeRow = scope.rows[0];
+      if (!scopeRow) {
+        throw new Error("客户不存在或你无权操作");
+      }
       await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
+        kind: "crm_account",
+        id: accountId,
+        departmentId: scopeRow.department_id,
+        ownerUserId: scopeRow.owner_user_id,
       });
 
-      const departmentId = await loadAccountDepartment(client, accountId);
+      const departmentId = scopeRow.department_id;
       const profile = await client.query<{
         grade: string | null;
         customer_type: string | null;
@@ -1107,20 +1123,20 @@ export async function createInteraction(input: {
     const contactId = text(input.contactId) || null;
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
-      const account = await client.query<{ department_id: string }>(
-        "select department_id from crm_accounts where id = $1 and archived_at is null",
+      const account = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
         [accountId],
       );
       const accountRow = account.rows[0];
       if (!accountRow) {
         throw new Error("客户不存在或你无权操作");
       }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: accountRow.department_id,
+        ownerUserId: accountRow.owner_user_id,
+      });
 
       if (contactId) {
         const contact = await client.query<{ id: string }>(
@@ -1223,20 +1239,15 @@ export async function deleteInteraction(input: {
     }
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "crm:write", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
-      });
-
       const before = await client.query<{
         subject: string;
         channel: string;
         status: string;
         next_follow_at: Date | null;
         department_id: string;
+        owner_user_id: string | null;
       }>(
-        `select subject, channel, status, next_follow_at, department_id
+        `select subject, channel, status, next_follow_at, department_id, owner_user_id
            from crm_interactions
           where id = $1 and account_id = $2`,
         [interactionId, accountId],
@@ -1245,6 +1256,12 @@ export async function deleteInteraction(input: {
       if (!record) {
         throw new Error("记录不存在或你无权删除");
       }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: record.department_id,
+        ownerUserId: record.owner_user_id,
+      });
 
       const deleted = await client.query(
         "delete from crm_interactions where id = $1 and account_id = $2",
@@ -1455,6 +1472,8 @@ async function analyzeImport(
   const rows: ImportRowResult[] = [];
   const valid: { line: number; values: Record<string, string>; extra: Record<string, string> }[] = [];
   const seen = new Map<string, number>();
+  // 租户内同名检查延后到循环外一次性批量执行，避免每行一次往返
+  const pendingNameChecks: { row: ImportRowResult; nameNorm: string }[] = [];
 
   for (let offset = 0; offset < body.length; offset += 1) {
     const cells = body[offset];
@@ -1536,25 +1555,37 @@ async function analyzeImport(
         }
       });
     }
+    const result: ImportRowResult = { line, name, status: errors.length ? "error" : "ok", errors };
+    rows.push(result);
+    if (errors.length === 0) {
+      valid.push({ line, values, extra });
+    }
     if (nameNorm) {
       const duplicateLine = seen.get(nameNorm);
       if (duplicateLine) {
         errors.push(`与本文件第 ${duplicateLine} 行重复`);
+        result.status = "error";
       } else {
         seen.set(nameNorm, line);
-        const exists = await client.query<{ duplicated: boolean }>(
-          "select app.crm_account_name_exists($1) as duplicated",
-          [nameNorm],
-        );
-        if (exists.rows[0]?.duplicated) {
-          errors.push("租户内已存在同名客户");
-        }
+        pendingNameChecks.push({ row: result, nameNorm });
       }
     }
+  }
 
-    rows.push({ line, name, status: errors.length ? "error" : "ok", errors });
-    if (errors.length === 0) {
-      valid.push({ line, values, extra });
+  if (pendingNameChecks.length > 0) {
+    const existing = await client.query<{ name_norm: string }>(
+      `select n.name_norm
+         from unnest($1::text[]) as n(name_norm)
+        where app.crm_account_name_exists(n.name_norm)`,
+      [pendingNameChecks.map((item) => item.nameNorm)],
+    );
+    const taken = new Set(existing.rows.map((row) => row.name_norm));
+    for (const item of pendingNameChecks) {
+      if (!taken.has(item.nameNorm)) continue;
+      item.row.errors.push("租户内已存在同名客户");
+      item.row.status = "error";
+      const index = valid.findIndex((entry) => entry.line === item.row.line);
+      if (index >= 0) valid.splice(index, 1);
     }
   }
 
@@ -1616,40 +1647,50 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
         throw new Error("没有可导入的行，请先修正错误");
       }
 
-      for (const row of analysis.valid) {
-        const name = row.values.name;
-        // 取号后先确认未被占用：历史数据修复或直接写库可能让序号落后于存量编号
-        let code = "";
-        for (let attempt = 0; attempt < 20; attempt += 1) {
-          const codeResult = await client.query<{ code: string }>(
-            "select app.next_trade_code($1, 'customer') as code",
-            [context.tenantId],
-          );
-          const candidate = codeResult.rows[0]?.code ?? `C${Date.now()}`;
-          const taken = await client.query(
-            "select 1 from crm_accounts where tenant_id = $1 and code = $2",
-            [context.tenantId, candidate],
-          );
-          code = candidate;
-          if (taken.rowCount === 0) {
-            break;
-          }
+      const pending = analysis.valid;
+
+      // 批量取号：单条语句连续调用取号函数，函数内部 upsert 保证原子递增且不重复
+      const takeCodes = async (count: number): Promise<string[]> => {
+        const result = await client.query<{ code: string }>(
+          "select app.next_trade_code($1, 'customer') as code from generate_series(1, $2::int)",
+          [context.tenantId, count],
+        );
+        return result.rows.map((row) => row.code);
+      };
+
+      let codes = await takeCodes(pending.length);
+      // 历史数据或直接写库可能让序号落后于存量编号：一次性查出冲突并补号
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const existing = await client.query<{ code: string }>(
+          "select code from crm_accounts where tenant_id = $1 and code = any($2::text[])",
+          [context.tenantId, codes],
+        );
+        if (existing.rowCount === 0) {
+          break;
         }
-        const inserted = await client.query<{ id: string }>(
-          `insert into crm_accounts (
-             tenant_id, department_id, code, name, name_norm,
-             company_name, country, region, source, grade, customer_type,
-             email, website, analysis, owner_user_id, created_by, extra
-           ) values (
-             $1, $2, $3, $4, $5,
-             $6, $7, $8, $9, $10, $11,
-             $12, $13, $14, $15, $15, $16::jsonb
-           )
-           returning id`,
-          [
+        const taken = new Set(existing.rows.map((row) => row.code));
+        const conflicting = codes.filter((code) => taken.has(code)).length;
+        const refill = await takeCodes(conflicting);
+        let cursor = 0;
+        codes = codes.map((code) => (taken.has(code) ? refill[cursor++] : code));
+      }
+
+      const lineByCode = new Map<string, number>();
+      pending.forEach((row, index) => lineByCode.set(codes[index], row.line));
+
+      // 多值插入 + 批量审计，按 200 行一批控制单条语句的参数数量
+      const CHUNK = 200;
+      for (let start = 0; start < pending.length; start += CHUNK) {
+        const slice = pending.slice(start, start + CHUNK);
+        const params: unknown[] = [];
+        const tuples = slice.map((row, index) => {
+          const name = row.values.name;
+          const base = index * 16;
+          const p = (offset: number) => `$${base + offset}`;
+          params.push(
             context.tenantId,
             departmentId,
-            code,
+            codes[start + index],
             name,
             normalizeName(name),
             row.values.companyName || null,
@@ -1663,20 +1704,46 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
             row.values.note || null,
             context.userId,
             Object.keys(row.extra).length > 0 ? JSON.stringify({ import: row.extra }) : "{}",
-          ],
+          );
+          // owner_user_id 与 created_by 复用同一参数
+          return `(${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)}, ${p(11)}, ${p(12)}, ${p(13)}, ${p(14)}, ${p(15)}, ${p(15)}, ${p(16)}::jsonb)`;
+        });
+
+        const inserted = await client.query<{ id: string; code: string; name: string }>(
+          `insert into crm_accounts (
+             tenant_id, department_id, code, name, name_norm,
+             company_name, country, region, source, grade, customer_type,
+             email, website, analysis, owner_user_id, created_by, extra
+           ) values ${tuples.join(", ")}
+           returning id, code, name`,
+          params,
         );
-        const accountId = inserted.rows[0]?.id;
-        if (!accountId) {
+        if (inserted.rowCount !== slice.length) {
           throw new Error("导入写入失败");
         }
-        await auditInTx(client, context, {
-          actorUserId: context.userId,
-          departmentId,
-          action: "crm.account.imported",
-          targetType: "crm_account",
-          targetId: accountId,
-          payload: { code, name, line: row.line },
+
+        const auditParams: unknown[] = [];
+        const auditTuples = inserted.rows.map((row, index) => {
+          const base = index * 8;
+          const p = (offset: number) => `$${base + offset}`;
+          auditParams.push(
+            context.tenantId,
+            context.userId,
+            departmentId,
+            "crm.account.imported",
+            "crm_account",
+            row.id,
+            requestId ?? context.requestId ?? null,
+            JSON.stringify({ code: row.code, name: row.name, line: lineByCode.get(row.code) ?? null }),
+          );
+          return `(${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}::jsonb)`;
         });
+        await client.query(
+          `insert into audit_events
+             (tenant_id, actor_user_id, department_id, action, target_type, target_id, request_id, payload)
+           values ${auditTuples.join(", ")}`,
+          auditParams,
+        );
       }
 
       return summarize(analysis.rows);

@@ -1496,7 +1496,9 @@ export async function removeMailSuppression(input: { id: string }): Promise<Acti
 }
 
 function csvCell(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
+  // 防公式注入：以 = + - @ 或制表符/回车开头的单元格会被表格软件当公式执行
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 /** 导出退信抑制冷数据 CSV；受 mail:archive_export 保护 */

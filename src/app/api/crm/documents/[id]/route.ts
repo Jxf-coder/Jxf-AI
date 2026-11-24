@@ -1,5 +1,7 @@
 import { auth } from "@/auth";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { PermissionDeniedError } from "@/lib/permissions/guard";
+import { requireContextPermission } from "@/lib/permissions/server";
 import { getObject } from "@/lib/storage/local";
 
 export const runtime = "nodejs";
@@ -14,7 +16,7 @@ const INLINE_MIME = new Set([
   "text/plain",
 ]);
 
-/** 下载 / 预览客户附件：权限完全跟随 crm_documents 的 RLS */
+/** 下载 / 预览客户附件：RLS 之外再校验 crm:read */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -31,11 +33,39 @@ export async function GET(
   }
 
   const document = await withUserContext(context, async (client) => {
-    const result = await client.query<{ name: string; storage_key: string; mime: string | null }>(
-      "select name, storage_key, mime from crm_documents where id = $1",
-      [id],
+    const result = await client.query<{
+      name: string;
+      storage_key: string;
+      mime: string | null;
+      account_id: string;
+      department_id: string | null;
+      owner_user_id: string | null;
+    }>(
+      `select d.name, d.storage_key, d.mime,
+              a.id as account_id, a.department_id, a.owner_user_id
+         from crm_documents d
+         join crm_accounts a on a.id = d.account_id and a.tenant_id = d.tenant_id
+        where d.id = $1 and d.tenant_id = $2`,
+      [id, context.tenantId],
     );
-    return result.rows[0] ?? null;
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    try {
+      await requireContextPermission(client, context, "crm:read", {
+        kind: "account",
+        id: row.account_id,
+        departmentId: row.department_id,
+        ownerUserId: row.owner_user_id,
+      });
+    } catch (error) {
+      if (error instanceof PermissionDeniedError) {
+        return null;
+      }
+      throw error;
+    }
+    return row;
   });
 
   if (!document) {
