@@ -568,6 +568,104 @@
       "when": 1794859200000,
       "tag": "0080_product_category_short_code",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1794945600000,
+      "tag": "0081_trade_quotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1795032000000,
+      "tag": "0082_trade_quote_engagement",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1795118400000,
+      "tag": "0083_trade_contracts",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1795204800000,
+      "tag": "0084_trade_contract_execution",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1795291200000,
+      "tag": "0085_trade_contract_shipment_fk",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1795377600000,
+      "tag": "0086_trade_contract_page",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1795464000000,
+      "tag": "0087_trade_contract_plans_receivables",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1795550400000,
+      "tag": "0088_trade_contract_carton",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1795636800000,
+      "tag": "0089_user_ui_prefs",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1795723200000,
+      "tag": "0090_samples",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1795809600000,
+      "tag": "0091_crm_complaints_bank_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1795896000000,
+      "tag": "0092_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1795982400000,
+      "tag": "0093_reminder_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1796068800000,
+      "tag": "0094_reminder_escalation",
+      "breakpoints": true
     }
   ]
 }

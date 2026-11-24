@@ -12,6 +12,7 @@
  *   npm run ops:runner -- --mail-sync-once # 只做一轮邮件收信后退出
  *   npm run ops:runner -- --mail-backfill-once # 只推进一轮历史补拉后退出
  *   npm run ops:runner -- --mail-reminder-once # 只扫一轮未回复提醒后退出
+ *   npm run ops:runner -- --crm-reminder-once # 只扫一轮 CRM 提醒后退出
  *   npm run ops:runner -- --mail-auto-reply-once # 只跑一轮自动回复后退出
  *   npm run ops:runner -- --mail-campaign-once # 只推进一轮邮件群发任务后退出
  *   npm run ops:runner -- --no-health     # 关闭周期性连接器体检
@@ -19,6 +20,7 @@
  *   npm run ops:runner -- --no-mail-sync  # 关闭邮件定时收信
  *   npm run ops:runner -- --no-mail-backfill # 关闭历史补拉任务
  *   npm run ops:runner -- --no-mail-reminder # 关闭未回复提醒
+ *   npm run ops:runner -- --no-crm-reminder  # 关闭 CRM 提醒生成
  *   npm run ops:runner -- --no-mail-auto-reply # 关闭自动回复
  *   npm run ops:runner -- --no-mail-campaign # 关闭邮件群发任务推进
  *
@@ -37,6 +39,7 @@ import { Client } from "pg";
 
 import { checkConnectorsAsOwner, sendHealthWebhook } from "../src/lib/mcp/health.ts";
 import { resolveUserContext } from "../src/lib/db/user-context.ts";
+import { generateCrmReminders } from "../src/lib/crm/reminders.ts";
 import {
   recoverStaleMailBackfillTasks,
   runMailBackfillTick,
@@ -75,6 +78,9 @@ const MAIL_BACKFILL_TICK_MS =
 /** 未回复提醒扫描间隔；默认 30 分钟 */
 const MAIL_REMINDER_TICK_MS =
   Number.parseInt(process.env.MAIL_REMINDER_TICK_MS ?? "1800000", 10) || 1_800_000;
+/** CRM 提醒生成扫描间隔；默认 30 分钟 */
+const CRM_REMINDER_TICK_MS =
+  Number.parseInt(process.env.CRM_REMINDER_TICK_MS ?? "1800000", 10) || 1_800_000;
 /** 自动回复扫描间隔；默认 1 分钟，具体发不发由每个邮箱的配置与时间段决定 */
 const MAIL_AUTO_REPLY_TICK_MS =
   Number.parseInt(process.env.MAIL_AUTO_REPLY_TICK_MS ?? "60000", 10) || 60_000;
@@ -86,6 +92,8 @@ const AUDIT_PARTITION_INTERVAL_MS =
 /** 重点池候选超时回落：默认 10 分钟扫一次，按部门 key_pending_ttl_days 判定 */
 const KEY_EXPIRE_INTERVAL_MS =
   Number.parseInt(process.env.KEY_EXPIRE_INTERVAL_MS ?? "600000", 10) || 600_000;
+const TRADE_OVERDUE_INTERVAL_MS =
+  Number.parseInt(process.env.TRADE_OVERDUE_INTERVAL_MS ?? "21600000", 10) || 21_600_000;
 
 let stopping = false;
 
@@ -346,6 +354,26 @@ async function runMailReminder(client) {
   }
 }
 
+/** CRM 提醒生成：把规则命中的邮件、应收与跟进计划落成提醒实例 */
+async function runCrmReminders(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await generateCrmReminders(client);
+    const created =
+      summary.mailNoReply + summary.receivableDue + summary.nextFollowDue;
+    if (created + summary.escalated + summary.resolved > 0) {
+      log("CRM 提醒生成", {
+        created,
+        escalated: summary.escalated,
+        resolved: summary.resolved,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("CRM 提醒生成失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 /** 自动回复：按邮箱配置在生效时间段内回复首次来信，内部已做去重与防循环 */
 async function runMailAutoReply(client) {
   const startedAt = Date.now();
@@ -411,6 +439,50 @@ async function expireKeyPending(client) {
   } catch (error) {
     // 迁移未完成时函数尚不存在，不阻断其他职责
     log("重点池候选回落失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/**
+ * 应收与收款计划逾期扫描：按到期日翻转 overdue，收齐的回到 paid。
+ * 只动有到期日的行，避免没有账期的应收被误标。
+ */
+async function sweepTradeOverdue(client) {
+  try {
+    const receivable = await client.query(
+      `update receivables
+          set status = case
+                         when received_amount >= amount and amount > 0 then 'paid'
+                         when due_date < current_date then 'overdue'
+                         when received_amount > 0 then 'partial'
+                         else 'open'
+                       end,
+              updated_at = now()
+        where due_date is not null
+          and status in ('open', 'partial', 'overdue')
+          and status is distinct from case
+                when received_amount >= amount and amount > 0 then 'paid'
+                when due_date < current_date then 'overdue'
+                when received_amount > 0 then 'partial'
+                else 'open'
+              end`,
+    );
+    const plan = await client.query(
+      `update contract_payment_plans
+          set status = 'overdue'
+        where due_date is not null
+          and due_date < current_date
+          and status in ('planned', 'invoiced')`,
+    );
+    const changed = Number(receivable.rowCount ?? 0) + Number(plan.rowCount ?? 0);
+    if (changed > 0) {
+      log("交易逾期状态已更新", {
+        receivables: receivable.rowCount ?? 0,
+        payment_plans: plan.rowCount ?? 0,
+      });
+    }
+  } catch (error) {
+    // 迁移未完成时表可能还不存在，不阻断其他职责
+    log("交易逾期扫描失败", { error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -481,6 +553,14 @@ async function main() {
     return;
   }
 
+  // 只扫一轮 CRM 提醒（可交给 cron / systemd timer）
+  if (args["crm-reminder-once"] === true) {
+    await runCrmReminders(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
   // 只跑一轮自动回复（可交给 cron / systemd timer）
   if (args["mail-auto-reply-once"] === true) {
     await runMailAutoReply(client);
@@ -509,6 +589,7 @@ async function main() {
   const mailSyncEnabled = args["no-mail-sync"] !== true;
   const mailBackfillEnabled = args["no-mail-backfill"] !== true;
   const mailReminderEnabled = args["no-mail-reminder"] !== true;
+  const crmReminderEnabled = args["no-crm-reminder"] !== true;
   const mailAutoReplyEnabled = args["no-mail-auto-reply"] !== true;
   const mailCampaignEnabled = args["no-mail-campaign"] !== true;
   let lastHealthAt = args.once === true ? Date.now() : 0;
@@ -516,11 +597,15 @@ async function main() {
   let lastMailSyncAt = args.once === true ? Date.now() : 0;
   let lastMailBackfillAt = args.once === true ? Date.now() : 0;
   let lastMailReminderAt = args.once === true ? Date.now() : 0;
+  // CRM 提醒首次进入循环立即扫一次
+  let lastCrmReminderAt = 0;
   let lastMailAutoReplyAt = args.once === true ? Date.now() : 0;
   let lastMailCampaignAt = args.once === true ? Date.now() : 0;
   let lastAuditPartitionAt = Date.now();
   // 首次进入循环立即扫一次，之后按 KEY_EXPIRE_INTERVAL_MS 周期执行
   let lastKeyExpireAt = 0;
+  // 逾期状态同样在启动后立即校正一次
+  let lastTradeOverdueAt = 0;
 
   log("已启动", {
     once: args.once === true,
@@ -535,12 +620,15 @@ async function main() {
     mail_backfill_tick_ms: MAIL_BACKFILL_TICK_MS,
     mail_reminder_enabled: mailReminderEnabled,
     mail_reminder_tick_ms: MAIL_REMINDER_TICK_MS,
+    crm_reminder_enabled: crmReminderEnabled,
+    crm_reminder_tick_ms: CRM_REMINDER_TICK_MS,
     mail_auto_reply_enabled: mailAutoReplyEnabled,
     mail_auto_reply_tick_ms: MAIL_AUTO_REPLY_TICK_MS,
     mail_campaign_enabled: mailCampaignEnabled,
     mail_campaign_tick_ms: MAIL_CAMPAIGN_TICK_MS,
     audit_partition_interval_ms: AUDIT_PARTITION_INTERVAL_MS,
     key_expire_interval_ms: KEY_EXPIRE_INTERVAL_MS,
+    trade_overdue_interval_ms: TRADE_OVERDUE_INTERVAL_MS,
   });
 
   try {
@@ -548,6 +636,11 @@ async function main() {
       if (Date.now() - lastKeyExpireAt >= KEY_EXPIRE_INTERVAL_MS) {
         lastKeyExpireAt = Date.now();
         await expireKeyPending(client);
+      }
+
+      if (Date.now() - lastTradeOverdueAt >= TRADE_OVERDUE_INTERVAL_MS) {
+        lastTradeOverdueAt = Date.now();
+        await sweepTradeOverdue(client);
       }
 
       if (Date.now() - lastAuditPartitionAt >= AUDIT_PARTITION_INTERVAL_MS) {
@@ -578,6 +671,11 @@ async function main() {
       if (mailReminderEnabled && Date.now() - lastMailReminderAt >= MAIL_REMINDER_TICK_MS) {
         lastMailReminderAt = Date.now();
         await runMailReminder(client);
+      }
+
+      if (crmReminderEnabled && Date.now() - lastCrmReminderAt >= CRM_REMINDER_TICK_MS) {
+        lastCrmReminderAt = Date.now();
+        await runCrmReminders(client);
       }
 
       if (mailAutoReplyEnabled && Date.now() - lastMailAutoReplyAt >= MAIL_AUTO_REPLY_TICK_MS) {

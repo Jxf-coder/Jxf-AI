@@ -16,6 +16,8 @@
     "test:crm": "node --env-file=.env scripts/test-crm-base.mjs",
     "test:mail-rls": "node --env-file=.env scripts/test-mail-rls.mjs",
     "test:trade-product-rls": "node --env-file=.env scripts/test-trade-product-rls.mjs",
+    "test:trade-quote-rls": "node --env-file=.env scripts/test-trade-quote-rls.mjs",
+    "test:trade-contract-rls": "node --env-file=.env scripts/test-trade-contract-rls.mjs",
     "test:product-image": "node --env-file=.env scripts/test-product-image.mjs",
     "test:permissions": "node --import tsx scripts/test-permissions.mjs",
     "test:permission-core": "node --import tsx scripts/test-permission-core.mjs",

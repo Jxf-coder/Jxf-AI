@@ -167,6 +167,10 @@ services:
     # 由使用者手动启停：不随 Docker 守护进程自动拉起
     restart: "no"
     init: true
+    # FlClash 等代理的 fake-IP 会把邮件域名解析成 198.18.x，导致 IMAP/SMTP 超时；
+    # 指定可达的路由 DNS，直接拿到真实 IP（可用 JXF_CONTAINER_DNS 覆盖）
+    dns:
+      - ${JXF_CONTAINER_DNS:-192.168.110.1}
     environment: &app-env
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
@@ -280,6 +284,10 @@ services:
     image: node:22-alpine
     restart: unless-stopped
     init: true
+    # FlClash 等代理的 fake-IP 会把邮件域名解析成 198.18.x，导致 IMAP/SMTP 超时；
+    # 指定可达的路由 DNS，直接拿到真实 IP（可用 JXF_CONTAINER_DNS 覆盖）
+    dns:
+      - ${JXF_CONTAINER_DNS:-192.168.110.1}
     working_dir: /app
     environment:
       <<: *app-env
@@ -363,6 +371,9 @@ services:
     image: jxf-ai/worker:0.1.0
     restart: unless-stopped
     init: true
+    # 收信同步同样需要绕开 fake-IP，见 web-dev 的 dns 说明
+    dns:
+      - ${JXF_CONTAINER_DNS:-192.168.110.1}
     environment:
       <<: *app-env
       # 队列操作只允许使用 worker 角色；业务表权限一概没有

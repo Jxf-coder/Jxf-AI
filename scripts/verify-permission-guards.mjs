@@ -147,6 +147,26 @@ const WHITELIST = new Map([
     "src/app/api/crm/products/image/[id]/route.ts::GET",
     "产品图片只读：RLS 按产品可见范围判定，越权与不存在统一 404",
   ],
+  [
+    "src/app/(app)/crm/quotes/form-actions.ts::loadQuoteDocuments",
+    "报价相关文档只读列表：withUserContext + quote_documents RLS 跟随报价可见性，越权返回空列表",
+  ],
+  [
+    "src/app/api/crm/quotes/documents/[id]/route.ts::GET",
+    "报价相关文档只读下载：RLS 跟随报价可见性，越权与不存在统一 404",
+  ],
+  [
+    "src/app/api/crm/quotes/evidence/[id]/route.ts::GET",
+    "客户确认证据只读下载：RLS 跟随报价可见性，越权与不存在统一 404",
+  ],
+  [
+    "src/app/(app)/crm/contracts/form-actions.ts::loadContractDocuments",
+    "合同相关文件只读列表：withUserContext + contract_documents RLS 跟随合同可见性，越权返回空列表",
+  ],
+  [
+    "src/app/api/crm/contracts/documents/[id]/route.ts::GET",
+    "合同相关文件只读下载：RLS 跟随合同可见性，越权与不存在统一 404",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;

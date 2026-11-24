@@ -65,3 +65,6 @@ uploads/
 
 # AOCI 项目级 MCP 配置：含本机绝对路径与数据库连接串，只保留在本地
 .trae/mcp.json
+
+# 本地 Agent 工具目录（技能、缓存与个人配置），不进入版本库
+.trae/
