@@ -249,7 +249,11 @@ create policy mail_accounts_read on mail_accounts
     and (
       app.current_access_level() = 'L1'
       or owner_user_id = app.current_user_id()
-      or (app.current_access_level() = 'L2' and app.can_read(department_id))
+      or (
+        app.current_access_level() = 'L2'
+        and visibility = 'department'
+        and app.can_read(department_id)
+      )
       or app.has_resource_capability('mail_account', id, 'read')
     )
   );
