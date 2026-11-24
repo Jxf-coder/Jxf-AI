@@ -292,13 +292,13 @@ export default async function ContractQueryPage({
 
       <section className={`${card} mt-3`}>
         <div className="min-w-0 overflow-x-auto">
-            <table className="w-full min-w-[1200px] table-fixed border-collapse">
+            <table className="w-full min-w-[1440px] table-fixed border-collapse">
             <thead>
               <tr className="border-b border-black/[0.06]">
                 <th className={`${TH} w-[130px]`}>出口公司</th>
                 <th className={`${TH} w-[150px]`}>合同号</th>
-                <th className={TH}>客户名称</th>
-                <th className={`${TH} w-[90px]`}>业务员</th>
+                <th className={`${TH} w-[240px]`}>客户名称</th>
+                <th className={`${TH} w-[110px]`}>业务员</th>
                 <th className={`${TH} w-[105px]`}>签约日期</th>
                 <th className={`${TH} w-[110px]`}>装运期限</th>
                 <th className={`${TH} w-[110px]`}>付款方式</th>

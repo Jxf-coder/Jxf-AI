@@ -209,12 +209,18 @@ export function CrmTabs() {
               aria-haspopup={hasMenu ? "menu" : undefined}
               aria-expanded={hasMenu ? openGroup === item.label : undefined}
             >
-              {item.label}
+              <span>{item.label}</span>
               {hasMenu ? (
                 <ChevronDown
-                  className={`ml-1 inline h-3 w-3 align-[-1px] transition-transform duration-150 ${
+                  className={`ml-1 h-3 w-3 shrink-0 transition-transform duration-150 ${
                     openGroup === item.label ? "rotate-180" : ""
                   }`}
+                />
+              ) : null}
+              {active ? (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-apple-blue"
                 />
               ) : null}
             </Link>

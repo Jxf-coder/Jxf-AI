@@ -825,6 +825,13 @@ export function QuotesClient({
               </div>
             ) : (
               <div className="animate-[fade-in_0.2s_ease] motion-reduce:animate-none">
+                {quotes.length === 0 ? (
+                  <div className={emptyState}>
+                    {filters.q || filters.status
+                      ? "没有符合当前筛选条件的报价单，换个条件再试。"
+                      : "还没有报价单。点右上角「新建报价」开始。"}
+                  </div>
+                ) : (
                 <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
                   <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
                     <colgroup>
@@ -864,20 +871,6 @@ export function QuotesClient({
                       </tr>
                     </thead>
                     <tbody>
-                      {quotes.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={shownColumns.length + (canWrite ? 1 : 0) + 1}
-                            className="px-3 py-10"
-                          >
-                            <div className={emptyState}>
-                              {filters.q || filters.status
-                                ? "没有符合当前筛选条件的报价单，换个条件再试。"
-                                : "还没有报价单。点右上角「新建报价」开始。"}
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
                       {quotes.map((quote) => {
                         const items = rowActions(quote);
                         const canEdit = canWrite && quote.status !== "archived";
@@ -944,6 +937,7 @@ export function QuotesClient({
                     </tbody>
                   </table>
                 </div>
+                )}
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
                   <span className={`${meta} tabular-nums`}>

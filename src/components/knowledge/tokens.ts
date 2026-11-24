@@ -17,11 +17,11 @@ export const tabIdle =
   "whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium text-zinc-600 transition-colors hover:text-zinc-900 sm:px-4";
 
 /** 板块级导航（外贸CRM 下的客户 / 产品 / …）：下划线式，与页内控件拉开层级 */
-export const sectionNav = "flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-black/[0.06]";
+export const sectionNav = "flex flex-wrap items-center gap-x-6 border-b border-black/[0.06]";
 export const sectionNavActive =
-  "relative -mb-px border-b-2 border-apple-blue pb-2.5 text-[14px] font-semibold text-zinc-900";
+  "relative flex h-10 items-center text-[14px] font-semibold text-zinc-900";
 export const sectionNavIdle =
-  "relative -mb-px border-b-2 border-transparent pb-2.5 text-[14px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
+  "relative flex h-10 items-center text-[14px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
 
 /** 页内视图切换：分段控件（灰底容器 + 白底高亮），刻意区别于页签 */
 export const segmented = "inline-flex items-center gap-1 rounded-xl bg-apple-canvas p-1";
