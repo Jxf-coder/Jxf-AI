@@ -92,7 +92,7 @@ const EMPTY_FORM: FormState = {
   remark: "",
 };
 
-const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
+const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 
 export function AccountProductsTab({
@@ -205,7 +205,7 @@ export function AccountProductsTab({
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+    <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold tracking-tight text-zinc-900">商品信息</h2>
@@ -226,10 +226,7 @@ export function AccountProductsTab({
         ) : null}
       </div>
 
-      {items.length === 0 ? (
-        <div className={emptyState}>还没有商品信息，{canWrite ? "点击「新增商品」开始维护。" : "联系有权限的同事补充。"}</div>
-      ) : (
-        <div className="overflow-x-auto">
+      <div className="overflow-x-auto">
           <table className="w-full min-w-[1080px] border-collapse">
             <thead>
               <tr className="border-b border-black/[0.06]">
@@ -247,8 +244,17 @@ export function AccountProductsTab({
               </tr>
             </thead>
             <tbody>
+              {items.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="px-3 py-10">
+                    <div className={emptyState}>
+                      还没有商品信息，{canWrite ? "点击「新增商品」开始维护。" : "联系有权限的同事补充。"}
+                    </div>
+                  </td>
+                </tr>
+              ) : null}
               {items.map((row) => (
-                <tr key={row.id} className="border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60">
+                <tr key={row.id} className="border-b border-black/[0.04] last:border-0 transition-colors hover:bg-apple-hover-tint">
                   <td className="px-3 py-2.5 text-[12px]">
                     <span className="font-medium text-zinc-900">
                       {row.productName || row.customerName || "未关联产品"}
@@ -287,7 +293,7 @@ export function AccountProductsTab({
                       <button
                         type="button"
                         onClick={() => openEdit(row)}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-zinc-700 hover:bg-slate-200"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
                       >
                         <Pencil className="h-3 w-3" />
                         {canWrite ? "编辑" : "查看"}
@@ -308,8 +314,7 @@ export function AccountProductsTab({
               ))}
             </tbody>
           </table>
-        </div>
-      )}
+      </div>
 
       <Modal
         open={open}
@@ -549,7 +554,7 @@ export function AccountProductsTab({
               type="file"
               accept=".csv,text/csv"
               disabled={pending}
-              className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-slate-200"
+              className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-apple-canvas file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-apple-hover-tint"
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;

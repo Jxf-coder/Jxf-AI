@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { Eye, ImageIcon, Search, SlidersHorizontal, X } from "lucide-react";
+import { Eye, Filter, ImageIcon, Search, SlidersHorizontal, X } from "lucide-react";
 
 import { ColumnSettingsModal } from "../../accounts/ColumnSettingsModal";
 import { Select } from "@/components/ui/select";
-import { useColumnResize } from "@/components/ui/use-column-resize";
+import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 import {
   PRODUCT_QUERY_COLUMNS,
   PRODUCT_QUERY_COLUMN_DEFINITIONS,
@@ -25,6 +25,7 @@ import {
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 export interface ProductQueryRow {
   id: string;
@@ -66,11 +67,20 @@ export interface ProductQueryCategory {
   name: string;
 }
 
-const panel = "rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
-const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
+const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const TH =
+  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
+/** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔 */
+const STICKY_HEAD = `${TH} ${tableStickyTh}`;
+const STICKY_CELL =
+  `${tableStickyTd} px-3 py-2`;
 /** 右侧操作列固定宽度，不参与列设置 */
 const ACTION_COL_WIDTH = 104;
+
+/** 明细列最低宽度：列设置确认与首屏铺满时使用 */
+const productQueryMinWidth = (key: string) =>
+  PRODUCT_QUERY_COLUMN_DEFINITIONS.find((item) => item.key === key)?.minWidth ?? 64;
 
 function flattenCategories(categories: ProductQueryCategory[]): { value: string; label: string }[] {
   const byParent = new Map<string | null, ProductQueryCategory[]>();
@@ -117,6 +127,19 @@ export function ProductQueryClient({
   const [preview, setPreview] = useState<ProductQueryRow | null>(null);
 
   const columnState = useProductQueryColumnSettings();
+  const tableViewport = useColumnViewport<HTMLDivElement>();
+  const availableWidth = Math.max(0, tableViewport.width - ACTION_COL_WIDTH);
+
+  // 首屏与容器变化时按容器宽度铺满可见列，放不下才出现横向滚动条
+  useEffect(() => {
+    if (!columnState.ready || availableWidth <= 0) {
+      return;
+    }
+    columnState.setSettings((current) =>
+      fitColumnWidths(current, availableWidth, productQueryMinWidth),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnState.ready, availableWidth]);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const shownColumns = columnState.settings
     .filter((item) => item.visible)
@@ -172,7 +195,7 @@ export function ProductQueryClient({
             className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
           />
         ) : (
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-apple-canvas text-zinc-400">
             <ImageIcon className="h-4 w-4" />
           </span>
         );
@@ -231,24 +254,25 @@ export function ProductQueryClient({
       </div>
 
       <form method="get" action="/crm/products/query" className={`${panel} mt-5`}>
-        <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
-          <label className="block">
+        {/* 第一排：常用检索条件，宽屏 6 列 */}
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6">
+          <label className="block min-w-0">
             <span className={fieldLabel}>产品名称 / 中文简称</span>
             <input name="name" defaultValue={filters.name} className={input} />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className={fieldLabel}>产品代码</span>
             <input name="code" defaultValue={filters.code} className={input} />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className={fieldLabel}>中文规格</span>
             <input name="spec" defaultValue={filters.spec} className={input} />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className={fieldLabel}>包装方式</span>
             <input name="packaging" defaultValue={filters.packaging} className={input} />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className={fieldLabel}>参考价下限</span>
             <input
               name="priceMin"
@@ -259,7 +283,7 @@ export function ProductQueryClient({
               className={input}
             />
           </label>
-          <label className="block">
+          <label className="block min-w-0">
             <span className={fieldLabel}>参考价上限</span>
             <input
               name="priceMax"
@@ -270,31 +294,58 @@ export function ProductQueryClient({
               className={input}
             />
           </label>
-          <label className="block">
-            <span className={fieldLabel}>产品类别</span>
-            <Select name="category" field defaultValue={filters.category} options={categoryOptions} />
-          </label>
-          <label className="block">
+        </div>
+
+        {/* 第二排：模糊搜索与产品类别保持与上方同宽，操作按钮靠右 */}
+        <div className="mt-3.5 grid grid-cols-2 items-end gap-3.5 sm:grid-cols-3 xl:grid-cols-6">
+          <label className="block min-w-0">
             <span className={fieldLabel}>模糊搜索</span>
             <input name="q" defaultValue={filters.q} className={input} placeholder="代码 / 名称 / 规格 / 货描" />
           </label>
+          <label className="block min-w-0">
+            <span className={fieldLabel}>产品类别</span>
+            <Select name="category" field defaultValue={filters.category} options={categoryOptions} />
+          </label>
+          <div className="col-span-2 flex flex-wrap items-center justify-end gap-2 sm:col-span-3 xl:col-span-4">
+            <button type="submit" className={btnBlue}>
+              <Search className="h-4 w-4" />
+              查询
+            </button>
+            <button
+              type="button"
+              className={btnGhost}
+              aria-expanded={advanced}
+              onClick={() => setAdvanced((value) => !value)}
+            >
+              <Filter className="h-4 w-4" />
+              {advanced ? "收起高级" : "高级查询"}
+            </button>
+            <Link href="/crm/products/query" className={btnGhost}>
+              重置
+            </Link>
+            <button type="button" className={btnGhost} onClick={() => setColumnsOpen(true)}>
+              <SlidersHorizontal className="h-4 w-4" />
+              列显示设置
+            </button>
+          </div>
         </div>
 
+        {/* 高级查询展开：同样按 6 列栅格排布，保持与基础筛选列宽一致 */}
         {advanced ? (
-          <div className="mt-3.5 grid gap-3.5 border-t border-black/[0.05] pt-3.5 md:grid-cols-2 xl:grid-cols-4">
-            <label className="block">
+          <div className="mt-3.5 grid grid-cols-2 gap-3.5 border-t border-black/[0.05] pt-3.5 sm:grid-cols-3 xl:grid-cols-6">
+            <label className="block min-w-0">
               <span className={fieldLabel}>海关代码</span>
               <input name="hsCode" defaultValue={filters.hsCode} className={input} />
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={fieldLabel}>包装单位</span>
               <input name="packUnit" defaultValue={filters.packUnit} className={input} />
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={fieldLabel}>计价单位</span>
               <input name="unit" defaultValue={filters.unit} className={input} />
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={fieldLabel}>产品状态</span>
               <Select
                 name="status"
@@ -309,32 +360,14 @@ export function ProductQueryClient({
             </label>
           </div>
         ) : null}
-
-        <div className="mt-3.5 flex flex-wrap items-center gap-2">
-          <button type="submit" className={btnBlue}>
-            <Search className="h-4 w-4" />
-            查询
-          </button>
-          <button type="button" className={btnGhost} aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>
-            <SlidersHorizontal className="h-4 w-4" />
-            {advanced ? "收起高级" : "高级查询"}
-          </button>
-          <button type="button" className={btnGhost} onClick={() => setColumnsOpen(true)}>
-            <SlidersHorizontal className="h-4 w-4" />
-            列显示设置
-          </button>
-          <Link href="/crm/products/query" className={btnGhost}>
-            重置
-          </Link>
-          <span className="ml-auto text-[11px] text-zinc-500">共 {total} 条</span>
-        </div>
       </form>
 
       <div className={`${panel} mt-4`}>
-        <h2 className={`${cardTitle} mb-3 text-[13px]`}>查询结果</h2>
-        {products.length === 0 ? (
-          <div className={emptyState}>没有匹配的产品，调整条件后再试。</div>
-        ) : !columnState.ready ? (
+        <h2 className={`${cardTitle} mb-3 flex items-baseline gap-2 text-[13px]`}>
+          查询结果
+          <span className="text-[11px] font-normal tabular-nums text-zinc-400">{total} 条</span>
+        </h2>
+        {!columnState.ready ? (
           <div className="animate-pulse" role="status" aria-label="正在读取列配置">
             <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1">
               {Array.from({ length: 6 }).map((_, index) => (
@@ -352,7 +385,7 @@ export function ProductQueryClient({
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
             <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
               <colgroup>
                 {shownColumns.map((column) => (
@@ -371,31 +404,36 @@ export function ProductQueryClient({
                         onMouseDown={(event) => startResize(column.key, event)}
                         className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
                       >
-                        <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
+                        <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
                       </span>
                     </th>
                   ))}
-                  <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
-                    操作
-                  </th>
+                  <th className={STICKY_HEAD}>操作</th>
                 </tr>
               </thead>
               <tbody>
+                {products.length === 0 ? (
+                  <tr>
+                    <td colSpan={shownColumns.length + 1} className="px-3 py-10">
+                      <div className={emptyState}>没有匹配的产品，调整条件后再试。</div>
+                    </td>
+                  </tr>
+                ) : null}
                 {products.map((row) => (
                   <tr
                     key={row.id}
-                    className="group border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60"
+                    className="group border-b border-black/[0.04] last:border-0 transition-colors hover:bg-apple-hover-tint"
                   >
                     {shownColumns.map((column) => (
                       <td key={column.key} className={TD}>
                         {renderCell(row, column.key)}
                       </td>
                     ))}
-                    <td className="sticky right-0 z-[1] bg-white px-3 py-2 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
+                    <td className={STICKY_CELL}>
                       <button
                         type="button"
                         onClick={() => setPreview(row)}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-zinc-700 hover:bg-slate-200"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
                       >
                         <Eye className="h-3 w-3" />
                         预览
@@ -434,7 +472,7 @@ export function ProductQueryClient({
         definitions={PRODUCT_QUERY_COLUMN_DEFINITIONS}
         onClose={() => setColumnsOpen(false)}
         onConfirm={(next) => {
-          columnState.setSettings(next);
+          columnState.setSettings(fitColumnWidths(next, availableWidth, productQueryMinWidth));
           setColumnsOpen(false);
         }}
       />
@@ -463,7 +501,7 @@ export function ProductQueryClient({
               <button
                 type="button"
                 onClick={() => setPreview(null)}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-slate-100"
+                className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas"
                 aria-label="关闭"
               >
                 <X className="h-4 w-4" />

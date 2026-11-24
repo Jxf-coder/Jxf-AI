@@ -65,37 +65,24 @@ import {
 
 /** 左右两栏共用的轻量卡片外壳：不加固定高度，由 grid 拉伸实现等高 */
 const panel =
-  "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 const rowAction =
-  "inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 text-[12px] font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-apple-canvas px-2.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40";
 const iconAction =
-  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40";
+  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800 disabled:opacity-40";
 const menuItem =
-  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
+  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 transition-colors hover:bg-apple-canvas disabled:cursor-not-allowed disabled:opacity-40";
 const dangerAction =
   "shrink-0 whitespace-nowrap rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40";
 const searchField =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 /** 账号列表四列比例：邮箱/域名、使用人、状态同步、操作 */
 const ACCOUNT_GRID =
   "grid-cols-[minmax(0,2.4fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_13rem]";
 
-/** 不同域名用固定柔和色区分公司与品牌，同一域名始终同色 */
-const DOMAIN_TONES = [
-  "bg-blue-50 text-blue-600",
-  "bg-violet-50 text-violet-600",
-  "bg-emerald-50 text-emerald-600",
-  "bg-amber-50 text-amber-600",
-  "bg-rose-50 text-rose-600",
-  "bg-cyan-50 text-cyan-600",
-];
-
-function domainTone(domain: string): string {
-  let hash = 0;
-  for (let index = 0; index < domain.length; index += 1) {
-    hash = (hash * 31 + domain.charCodeAt(index)) % 4096;
-  }
-  return DOMAIN_TONES[hash % DOMAIN_TONES.length];
+/** 域名标签统一中性底色：列表只保留状态色，不使用装饰性配色 */
+function domainTone(_domain: string): string {
+  return "bg-apple-canvas text-zinc-500";
 }
 
 function emailDomain(email: string): string {
@@ -161,7 +148,7 @@ function badgeClass(tone: "ok" | "muted" | "warn") {
   if (tone === "warn") {
     return `${base} bg-amber-50 text-amber-700`;
   }
-  return `${base} bg-slate-100 text-slate-500`;
+  return `${base} bg-apple-canvas text-zinc-500`;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
@@ -583,7 +570,7 @@ export function MailSettingsTab({
           {/* 紧凑工具栏：检索 + 域名/状态筛选 + 绑定入口 */}
           <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
             <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 className={searchField}
                 value={accountSearch}
@@ -594,7 +581,7 @@ export function MailSettingsTab({
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium tabular-nums text-slate-500">
+              <span className="shrink-0 rounded-full bg-apple-canvas px-2 py-0.5 text-[10px] font-medium tabular-nums text-zinc-500">
                 共 {accounts.length} 个{hasAccountFilter ? ` · 筛出 ${filteredAccounts.length}` : ""}
               </span>
               <Select
@@ -645,15 +632,15 @@ export function MailSettingsTab({
           ) : null}
 
           {accounts.length === 0 ? (
-            <p className="mt-3 flex items-center justify-center rounded-xl bg-slate-50/70 px-4 py-10 text-center text-[12px] leading-relaxed text-slate-500">
+            <p className="mt-3 flex items-center justify-center rounded-xl bg-apple-canvas px-4 py-10 text-center text-[12px] leading-relaxed text-zinc-500">
               还没有绑定邮箱。Gmail 请先在 Google 账号里生成「应用专用密码」，再到这里绑定。
             </p>
           ) : filteredAccounts.length === 0 ? (
-            <div className="mt-3 flex flex-col items-center gap-2 rounded-xl bg-slate-50/70 px-4 py-8 text-center">
-              <p className="text-[12px] leading-relaxed text-slate-500">没有符合筛选条件的邮箱。</p>
+            <div className="mt-3 flex flex-col items-center gap-2 rounded-xl bg-apple-canvas px-4 py-8 text-center">
+              <p className="text-[12px] leading-relaxed text-zinc-500">没有符合筛选条件的邮箱。</p>
               <button
                 type="button"
-                className="rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-white hover:text-slate-800"
+                className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-white hover:text-zinc-800"
                 onClick={resetAccountFilters}
               >
                 清除筛选
@@ -662,14 +649,14 @@ export function MailSettingsTab({
           ) : (
             <>
               <div
-                className={`mt-3 hidden ${ACCOUNT_GRID} items-center gap-3 border-b border-slate-100 px-2 pb-1.5 text-[10px] font-medium text-slate-400 lg:grid`}
+                className={`mt-3 hidden ${ACCOUNT_GRID} items-center gap-3 border-b border-black/[0.05] bg-apple-canvas/60 px-2 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400 lg:grid`}
               >
                 <span>邮箱与域名</span>
                 <span>使用人</span>
                 <span>运行与同步</span>
                 <span className="text-right">操作</span>
               </div>
-              <ul className="mt-1 divide-y divide-slate-100">
+              <ul className="mt-1 divide-y divide-black/[0.05]">
                 {filteredAccounts.map((account) => {
                 const menuOpen = openMenuId === account.id;
                 return (
@@ -685,16 +672,16 @@ export function MailSettingsTab({
                           setDetailAccount(account);
                         }
                       }}
-                      className={`-mx-2 grid cursor-pointer grid-cols-1 items-start gap-2 rounded-xl px-2 py-3 transition-colors hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/25 lg:items-center lg:gap-3 ${ACCOUNT_GRID}`}
+                      className={`-mx-2 grid cursor-pointer grid-cols-1 items-start gap-2 rounded-xl px-2 py-3 transition-colors hover:bg-apple-hover-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-apple-blue/25 lg:items-center lg:gap-3 ${ACCOUNT_GRID}`}
                     >
                       {/* 1 邮箱与域名 */}
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-apple-canvas text-zinc-500">
                           <Mail className="h-4 w-4" />
                         </span>
                         <div className="min-w-0">
                           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                            <p className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
+                            <p className="truncate text-[13px] font-semibold tracking-tight text-zinc-900">
                               {account.email}
                             </p>
                             <span
@@ -705,9 +692,9 @@ export function MailSettingsTab({
                               @{emailDomain(account.email)}
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          <p className="mt-0.5 truncate text-[11px] text-zinc-500">
                             {account.displayName || "未设置显示名称"}
-                            <span className="text-slate-300"> · </span>
+                            <span className="text-zinc-300"> · </span>
                             {account.departmentName}
                           </p>
                         </div>
@@ -715,8 +702,8 @@ export function MailSettingsTab({
 
                       {/* 2 使用人 / 共享 */}
                       <div className="min-w-0 pl-[2.875rem] lg:pl-0">
-                        <p className="truncate text-[12px] text-slate-700">{account.ownerName}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                        <p className="truncate text-[12px] text-zinc-700">{account.ownerName}</p>
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">
                           {accountAccessText(account)}
                         </p>
                       </div>
@@ -735,10 +722,10 @@ export function MailSettingsTab({
                           >
                             {statusText(account.status)}
                           </span>
-                          <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-400">
+                          <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
                             收信 {formatTime(account.lastSyncAt, "未同步")}
                           </span>
-                          <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-400">
+                          <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
                             测试 {formatTime(account.lastTestedAt)}
                           </span>
                         </div>
@@ -804,7 +791,7 @@ export function MailSettingsTab({
                           }}
                           disabled={pending}
                         >
-                          <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
+                          <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />
                           测试连接
                         </button>
                         <button
@@ -817,7 +804,7 @@ export function MailSettingsTab({
                           }}
                           disabled={pending}
                         >
-                          <Pencil className="h-3.5 w-3.5 text-slate-400" />
+                          <Pencil className="h-3.5 w-3.5 text-zinc-400" />
                           编辑账号
                         </button>
                         <button
@@ -830,7 +817,7 @@ export function MailSettingsTab({
                           }}
                           disabled={pending}
                         >
-                          <Share2 className="h-3.5 w-3.5 text-slate-400" />
+                          <Share2 className="h-3.5 w-3.5 text-zinc-400" />
                           共享设置
                         </button>
                         <button
@@ -931,23 +918,23 @@ export function MailSettingsTab({
         {detailAccount ? (
           <div className="grid gap-4">
             <dl className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">接入方式</dt>
                 <dd className="mt-0.5 truncate font-medium text-zinc-800">
                   {PROVIDER_LABEL[detailAccount.provider]}
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">可见范围</dt>
                 <dd className="mt-0.5 truncate font-medium text-zinc-800">
                   {VISIBILITY_LABEL[detailAccount.visibility]}
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">归属人</dt>
                 <dd className="mt-0.5 truncate font-medium text-zinc-800">{detailAccount.ownerName}</dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">所属部门</dt>
                 <dd className="mt-0.5 truncate font-medium text-zinc-800">{detailAccount.departmentName}</dd>
               </div>
@@ -956,23 +943,23 @@ export function MailSettingsTab({
             <div>
               <p className={fieldLabel}>服务器</p>
               <dl className="grid grid-cols-2 gap-2 text-[11px]">
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">IMAP</dt>
                   <dd className="mt-0.5 truncate font-medium tabular-nums text-zinc-800">
                     {detailAccount.imapHost}:{detailAccount.imapPort}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">SMTP</dt>
                   <dd className="mt-0.5 truncate font-medium tabular-nums text-zinc-800">
                     {detailAccount.smtpHost}:{detailAccount.smtpPort}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">编码</dt>
                   <dd className="mt-0.5 font-medium text-zinc-800">{detailAccount.charset}</dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">初始回拉</dt>
                   <dd className="mt-0.5 font-medium tabular-nums text-zinc-800">
                     {detailAccount.initialWindowDays} 天
@@ -984,25 +971,25 @@ export function MailSettingsTab({
             <div>
               <p className={fieldLabel}>凭据与同步</p>
               <dl className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">密码</dt>
                   <dd className="mt-0.5 font-medium tracking-[0.12em] tabular-nums text-zinc-800">
                     {detailAccount.secretLast4 ? `••••••••${detailAccount.secretLast4}` : "••••"}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">上次测试</dt>
                   <dd className="mt-0.5 font-medium tabular-nums text-zinc-800">
                     {formatTime(detailAccount.lastTestedAt)}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">上次收信</dt>
                   <dd className="mt-0.5 font-medium tabular-nums text-zinc-800">
                     {formatTime(detailAccount.lastSyncAt, "未同步")}
                   </dd>
                 </div>
-                <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+                <div className="rounded-xl bg-apple-canvas px-3 py-2">
                   <dt className="text-[10px] font-medium text-zinc-400">连续失败</dt>
                   <dd className="mt-0.5 font-medium tabular-nums text-zinc-800">
                     {detailAccount.syncFailCount} 次

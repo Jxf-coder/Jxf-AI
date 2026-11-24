@@ -97,7 +97,7 @@ function SummaryCard({
             ? "text-amber-600"
             : "text-zinc-900";
   return (
-    <div className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04]">
+    <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card">
       <p className="text-[11px] font-medium text-zinc-500">{label}</p>
       <p className={`mt-1 text-[20px] font-semibold tabular-nums tracking-tight ${valueTone}`}>{value}</p>
       {hint ? <p className="mt-0.5 text-[11px] tabular-nums text-zinc-400">{hint}</p> : null}
@@ -207,7 +207,7 @@ export function CampaignTasksClient({
           const canInspect = item.failed + item.skipped > 0;
 
           return (
-            <div key={item.id} className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5">
+            <div key={item.id} className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">

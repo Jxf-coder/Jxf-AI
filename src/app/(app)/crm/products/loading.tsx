@@ -6,7 +6,7 @@ export default function ProductsLoading() {
         <div className="h-7 w-44 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
         <div className="mt-5 grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <div className="h-64 rounded-2xl border border-slate-200/60 bg-white p-4">
+          <div className="h-64 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
             <div className="mb-3 h-3 w-20 rounded-full bg-black/[0.06]" />
             <div className="space-y-2.5">
               {Array.from({ length: 7 }).map((_, index) => (
@@ -14,7 +14,7 @@ export default function ProductsLoading() {
               ))}
             </div>
           </div>
-          <div className="rounded-2xl border border-slate-200/60 bg-white p-4">
+          <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
             <div className="h-9 w-full rounded-xl bg-apple-canvas" />
             <div className="mt-4 grid grid-cols-6 gap-4 border-b border-black/[0.05] pb-3">
               {Array.from({ length: 6 }).map((_, index) => (

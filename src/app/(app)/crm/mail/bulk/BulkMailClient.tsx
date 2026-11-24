@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { badge, btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
@@ -131,6 +132,9 @@ export function BulkMailClient({
   const [keywordPick, setKeywordPick] = useState("");
   const [signatureId, setSignatureId] = useState("");
   const [signatureApplied, setSignatureApplied] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("https://");
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -176,6 +180,16 @@ export function BulkMailClient({
     editorRef.current?.focus();
     document.execCommand("insertHTML", false, html);
     syncEditor();
+  }
+
+  function insertLink() {
+    const url = linkUrl.trim();
+    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
+      setLinkError("请输入以 http://、https:// 或 mailto: 开头的地址");
+      return;
+    }
+    exec("createLink", url);
+    setLinkOpen(false);
   }
 
   function addRecipients(raw: string): number {
@@ -352,7 +366,7 @@ export function BulkMailClient({
   return (
     <div className="mt-4 flex flex-col gap-3">
       {/* 顶部：操作区 + 收件人 + 发件配置 */}
-      <div className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5">
+      <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={btnBlue} disabled={submitting} onClick={() => void handleSubmit()}>
             {submitting ? (
@@ -637,7 +651,7 @@ export function BulkMailClient({
 
       {/* 正文编辑 + 附件 */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-start">
-        <div className="flex flex-col rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5 lg:col-span-9">
+        <div className="flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:col-span-9">
           <div className="flex flex-wrap items-center gap-2">
             <Select
               field
@@ -815,10 +829,9 @@ export function BulkMailClient({
               className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                const url = window.prompt("输入链接地址（https:// 开头）", "https://");
-                if (url && /^(https?:\/\/|mailto:)/i.test(url.trim())) {
-                  exec("createLink", url.trim());
-                }
+                setLinkUrl("https://");
+                setLinkError(null);
+                setLinkOpen(true);
               }}
             >
               <Link2 className="h-3.5 w-3.5" />
@@ -856,14 +869,14 @@ export function BulkMailClient({
           </div>
         </div>
 
-        <div className="flex flex-col rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5 lg:col-span-3">
+        <div className="flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:col-span-3">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">附件列表</h2>
             <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
               {files.length} 个 · {formatMailSize(totalBytes)}
             </span>
           </div>
-          <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/10 bg-[#FAFAFB] px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-canvas">
+          <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/[0.08] bg-apple-canvas px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-hover-tint">
             <span className="inline-flex items-center gap-1.5">
               <Paperclip className="h-3.5 w-3.5" />
               选择附件
@@ -973,7 +986,7 @@ export function BulkMailClient({
             placeholder={"每行一个邮箱，也支持逗号、分号分隔；可直接粘贴 Excel 列\nbuyer@example.com"}
           />
         </label>
-        <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/10 bg-[#FAFAFB] px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-canvas">
+        <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/[0.08] bg-apple-canvas px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-hover-tint">
           <span className="inline-flex items-center gap-1.5">
             <Upload className="h-3.5 w-3.5" />
             从 .txt / .csv 文件读取
@@ -995,6 +1008,30 @@ export function BulkMailClient({
         </label>
         <p className={`${meta} mt-2`}>导入时会自动去重、去除空白并丢弃格式不正确的地址。</p>
       </Modal>
+
+      <ConfirmDialog
+        open={linkOpen}
+        title="插入链接"
+        description="链接会应用到正文中选中的文字；先选中文字再插入。"
+        confirmLabel="插入"
+        onCancel={() => setLinkOpen(false)}
+        onConfirm={insertLink}
+      >
+        <label className="confirm-field">
+          <span className="font-medium text-zinc-700">链接地址</span>
+          <input
+            className={input}
+            value={linkUrl}
+            onChange={(event) => {
+              setLinkUrl(event.target.value);
+              setLinkError(null);
+            }}
+            placeholder="https://"
+            autoFocus
+          />
+          {linkError ? <span className="text-rose-600">{linkError}</span> : null}
+        </label>
+      </ConfirmDialog>
     </div>
   );
 }

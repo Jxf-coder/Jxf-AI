@@ -27,11 +27,13 @@ import {
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useColumnResize } from "@/components/ui/use-column-resize";
 import { toast } from "@/components/ui/toast";
 import { createContact } from "@/app/(app)/crm/accounts/actions";
 import {
   btnBlue,
   btnGhost,
+  emptyState,
   fieldLabel,
   formGrid,
   headerRow,
@@ -221,6 +223,22 @@ function buildQuery(input: {
   return query ? `/crm/mail?${query}` : "/crm/mail";
 }
 
+/** 邮件列表可拖动列：主题列保持自适应，其余列可调宽 */
+const MAIL_COLUMN_DEFAULT_WIDTHS: Record<ColumnKey, number> = {
+  counterparty: 160,
+  date: 112,
+  status: 110,
+  size: 76,
+  account: 180,
+};
+const MAIL_COLUMN_MIN_WIDTHS: Record<ColumnKey, number> = {
+  counterparty: 120,
+  date: 96,
+  status: 90,
+  size: 64,
+  account: 120,
+};
+
 export function MailCenterClient({
   accounts,
   counts,
@@ -279,6 +297,13 @@ export function MailCenterClient({
     messageId: string;
     accountEmail: string;
   } | null>(null);
+  /** 页内确认弹窗：彻底删除单封 / 批量删除 / 撤销归并 */
+  const [dangerConfirm, setDangerConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    run: () => void;
+  } | null>(null);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [composePrefill, setComposePrefill] = useState<MailComposePrefill | null>(null);
@@ -293,6 +318,23 @@ export function MailCenterClient({
     account: true,
   });
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [mailColumnWidths, setMailColumnWidths] = useState<{ key: ColumnKey; width: number; visible: boolean }[]>(
+    () =>
+      (Object.keys(MAIL_COLUMN_DEFAULT_WIDTHS) as ColumnKey[]).map((key) => ({
+        key,
+        width: MAIL_COLUMN_DEFAULT_WIDTHS[key],
+        visible: true,
+      })),
+  );
+  const startColumnResize = useColumnResize<
+    ColumnKey,
+    { key: ColumnKey; width: number; visible: boolean }
+  >(
+    mailColumnWidths,
+    setMailColumnWidths,
+    (key, width) => Math.max(MAIL_COLUMN_MIN_WIDTHS[key], Math.round(width)),
+    { compensateNeighbor: false },
+  );
   const [claimAccountId, setClaimAccountId] = useState("");
   const [claimContactId, setClaimContactId] = useState("");
   const [claimContacts, setClaimContacts] = useState<MailContactOption[]>([]);
@@ -820,31 +862,43 @@ export function MailCenterClient({
 
   function deleteCurrent() {
     if (!detail) return;
-    if (!window.confirm("彻底删除后不可恢复，确定删除这封邮件吗？")) {
-      return;
-    }
-    startTransition(async () => {
-      const result = await deleteMailMessages({ ids: [detail.id] });
-      toast(result.message, result.ok ? "success" : "error");
-      if (result.ok) {
-        setDetail(null);
-        router.refresh();
-      }
+    const id = detail.id;
+    setDangerConfirm({
+      title: "彻底删除邮件",
+      description: "彻底删除后不可恢复，确定删除这封邮件吗？",
+      confirmLabel: "彻底删除",
+      run: () => {
+        startTransition(async () => {
+          const result = await deleteMailMessages({ ids: [id] });
+          toast(result.message, result.ok ? "success" : "error");
+          setDangerConfirm(null);
+          if (result.ok) {
+            setDetail(null);
+            router.refresh();
+          }
+        });
+      },
     });
   }
 
   function bulkDelete() {
     if (selected.length === 0) return;
-    if (!window.confirm(`彻底删除选中的 ${selected.length} 封邮件？删除后不可恢复。`)) {
-      return;
-    }
-    startTransition(async () => {
-      const result = await deleteMailMessages({ ids: selected });
-      toast(result.message, result.ok ? "success" : "error");
-      if (result.ok) {
-        setSelected([]);
-        router.refresh();
-      }
+    const ids = selected;
+    setDangerConfirm({
+      title: "批量彻底删除",
+      description: `彻底删除选中的 ${ids.length} 封邮件？删除后不可恢复。`,
+      confirmLabel: "彻底删除",
+      run: () => {
+        startTransition(async () => {
+          const result = await deleteMailMessages({ ids });
+          toast(result.message, result.ok ? "success" : "error");
+          setDangerConfirm(null);
+          if (result.ok) {
+            setSelected([]);
+            router.refresh();
+          }
+        });
+      },
     });
   }
 
@@ -933,35 +987,54 @@ export function MailCenterClient({
   /** 撤销归并：删除归档时写入的联系记录，邮件恢复为待认领 */
   function undoArchive() {
     if (!detail) return;
+    const messageId = detail.id;
     const target = detail.crmAccountName || "该客户";
-    if (
-      !window.confirm(
-        `撤销后会把「${target}」下的这封邮件联系记录删除，邮件恢复为待认领。确定撤销？`,
-      )
-    ) {
-      return;
-    }
-    startTransition(async () => {
-      const result = await undoMailArchive({ messageId: detail.id });
-      toast(result.message, result.ok ? "success" : "error");
-      if (result.ok) {
-        setDetail(null);
-        router.refresh();
-      }
+    setDangerConfirm({
+      title: "撤销归并",
+      description: `撤销后会把「${target}」下的这封邮件联系记录删除，邮件恢复为待认领。确定撤销？`,
+      confirmLabel: "确认撤销",
+      run: () => {
+        startTransition(async () => {
+          const result = await undoMailArchive({ messageId });
+          toast(result.message, result.ok ? "success" : "error");
+          setDangerConfirm(null);
+          if (result.ok) {
+            setDetail(null);
+            router.refresh();
+          }
+        });
+      },
     });
   }
 
   // 送达状态只在「已发送」里展示，收件箱等其他文件夹不额外占一列
   const showStatusColumn = columns.status && folder === "sent";
 
+  const mailColumnWidth = (key: ColumnKey): string =>
+    `${mailColumnWidths.find((item) => item.key === key)?.width ?? MAIL_COLUMN_DEFAULT_WIDTHS[key]}px`;
+
+  /** 表头分隔线拖动调宽：只改本列，不挤压相邻列 */
+  function resizeHandle(key: ColumnKey, label: string) {
+    return (
+      <button
+        type="button"
+        aria-label={`调整${label}列宽`}
+        title="拖动调整列宽"
+        onMouseDown={(event) => startColumnResize(key, event)}
+        onClick={(event) => event.stopPropagation()}
+        className="absolute -right-1.5 top-1/2 h-4 w-1.5 -translate-y-1/2 cursor-col-resize rounded-full bg-black/10 transition-colors hover:bg-apple-blue/40"
+      />
+    );
+  }
+
   const gridTemplate = [
     "34px",
-    columns.counterparty ? "160px" : null,
+    columns.counterparty ? mailColumnWidth("counterparty") : null,
     "minmax(240px, 1fr)",
-    columns.date ? "112px" : null,
-    showStatusColumn ? "110px" : null,
-    columns.size ? "76px" : null,
-    columns.account ? "180px" : null,
+    columns.date ? mailColumnWidth("date") : null,
+    showStatusColumn ? mailColumnWidth("status") : null,
+    columns.size ? mailColumnWidth("size") : null,
+    columns.account ? mailColumnWidth("account") : null,
     "64px",
   ]
     .filter(Boolean)
@@ -1004,7 +1077,7 @@ export function MailCenterClient({
       ) : null}
 
       {syncStatus ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-black/5 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-hairline bg-white px-4 py-3 shadow-card">
           <p className="min-w-0 truncate text-[11px] font-medium text-zinc-400">
             上次收信 · {formatDate(syncStatus.at)} ·{" "}
             {accountId
@@ -1046,7 +1119,7 @@ export function MailCenterClient({
       ) : null}
 
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-[228px_minmax(0,1fr)]">
-        <aside className="rounded-2xl border border-black/5 bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <aside className="rounded-2xl border border-hairline bg-white p-3 shadow-card">
           <div className="flex flex-col gap-2">
             <button
               type="button"
@@ -1097,9 +1170,9 @@ export function MailCenterClient({
                   key={item.key}
                   type="button"
                   onClick={() => navigate({ folder: item.key, page: 1 })}
-                  className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[12px] transition-colors ${
+                  className={`flex items-center justify-between gap-2 rounded-full px-2.5 py-2 text-[12px] transition-colors ${
                     active
-                      ? "bg-zinc-900 font-semibold text-white"
+                      ? "bg-apple-blue-soft font-semibold text-apple-blue"
                       : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
                   }`}
                 >
@@ -1111,7 +1184,7 @@ export function MailCenterClient({
                     {item.key === "inbox" && counts.inboxUnread > 0 ? (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                          active ? "bg-white/20 text-white" : "bg-blue-50 text-blue-600"
+                          active ? "bg-white/70 text-apple-blue" : "bg-blue-50 text-blue-600"
                         }`}
                       >
                         {counts.inboxUnread}
@@ -1132,9 +1205,9 @@ export function MailCenterClient({
               <button
                 type="button"
                 onClick={() => navigate({ account: "", page: 1 })}
-                className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-[12px] transition-colors ${
+                className={`flex items-center justify-between rounded-full px-2.5 py-2 text-[12px] transition-colors ${
                   accountId === ""
-                    ? "bg-apple-canvas font-semibold text-zinc-900"
+                    ? "bg-apple-blue-soft font-semibold text-apple-blue"
                     : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
                 }`}
               >
@@ -1145,9 +1218,9 @@ export function MailCenterClient({
                   key={account.id}
                   type="button"
                   onClick={() => navigate({ account: account.id, page: 1 })}
-                  className={`flex min-w-0 items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[12px] transition-colors ${
+                  className={`flex min-w-0 items-center justify-between gap-2 rounded-full px-2.5 py-2 text-[12px] transition-colors ${
                     accountId === account.id
-                      ? "bg-apple-canvas font-semibold text-zinc-900"
+                      ? "bg-apple-blue-soft font-semibold text-apple-blue"
                       : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
                   }`}
                   title={account.email}
@@ -1168,7 +1241,7 @@ export function MailCenterClient({
         </aside>
 
         <section className="min-w-0">
-          <div className="rounded-2xl border border-black/5 bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="rounded-2xl border border-hairline bg-white p-3 shadow-card">
             <div className="flex flex-wrap items-center gap-2">
               <div className="w-[200px] shrink-0">
                 <Select
@@ -1202,7 +1275,7 @@ export function MailCenterClient({
                 type="button"
                 className={
                   unreadOnly
-                    ? "shrink-0 rounded-xl bg-zinc-900 px-3 py-2 text-[12px] font-semibold text-white"
+                    ? "shrink-0 rounded-xl bg-apple-blue-soft px-3 py-2 text-[12px] font-semibold text-apple-blue"
                     : btnGhost
                 }
                 onClick={() => navigate({ unread: !unreadOnly, page: 1 })}
@@ -1214,7 +1287,7 @@ export function MailCenterClient({
                 type="button"
                 className={
                   attachmentsOnly
-                    ? "shrink-0 rounded-xl bg-zinc-900 px-3 py-2 text-[12px] font-semibold text-white"
+                    ? "shrink-0 rounded-xl bg-apple-blue-soft px-3 py-2 text-[12px] font-semibold text-apple-blue"
                     : btnGhost
                 }
                 onClick={() => navigate({ attachment: !attachmentsOnly, page: 1 })}
@@ -1326,11 +1399,11 @@ export function MailCenterClient({
             ) : null}
           </div>
 
-          <div className="mt-3 overflow-hidden rounded-2xl border border-black/5 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+          <div className="mt-3 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card">
             <div className="overflow-x-auto">
               <div className="min-w-[760px]">
                 <div
-                  className="grid items-center gap-2 border-b border-black/[0.05] bg-[#FAFAFB] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-zinc-400"
+                  className="grid items-center gap-2 border-b border-black/[0.05] bg-apple-canvas/60 px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400"
                   style={{ gridTemplateColumns: gridTemplate }}
                 >
                   <input
@@ -1340,17 +1413,44 @@ export function MailCenterClient({
                     onChange={selectAll}
                     aria-label="全选当前页"
                   />
-                  {columns.counterparty ? <span>发件人 / 收件人</span> : null}
+                  {columns.counterparty ? (
+                    <span className="relative inline-flex items-center">
+                      发件人 / 收件人
+                      {resizeHandle("counterparty", "发件人")}
+                    </span>
+                  ) : null}
                   <span>主题</span>
-                  {columns.date ? <span>日期</span> : null}
-                  {showStatusColumn ? <span>状态</span> : null}
-                  {columns.size ? <span className="tabular-nums">大小</span> : null}
-                  {columns.account ? <span>邮箱账号</span> : null}
-                  <span className="text-right">操作</span>
+                  {columns.date ? (
+                    <span className="relative inline-flex items-center">
+                      日期
+                      {resizeHandle("date", "日期")}
+                    </span>
+                  ) : null}
+                  {showStatusColumn ? (
+                    <span className="relative inline-flex items-center">
+                      状态
+                      {resizeHandle("status", "状态")}
+                    </span>
+                  ) : null}
+                  {columns.size ? (
+                    <span className="relative inline-flex items-center tabular-nums">
+                      大小
+                      {resizeHandle("size", "大小")}
+                    </span>
+                  ) : null}
+                  {columns.account ? (
+                    <span className="relative inline-flex items-center">
+                      邮箱账号
+                      {resizeHandle("account", "邮箱")}
+                    </span>
+                  ) : null}
+                  <span className="sticky right-0 z-[2] bg-inherit text-right shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]">
+                    操作
+                  </span>
                 </div>
 
                 {messages.length === 0 ? (
-                  <div className="px-4 py-16 text-center text-[12px] leading-relaxed text-zinc-500">
+                  <div className={`${emptyState} m-3`}>
                     {query || unreadOnly || attachmentsOnly || range ? (
                       <span className="inline-flex flex-col items-center gap-2">
                         <span>没有匹配的邮件，换个关键词或调整筛选条件试试。</span>
@@ -1388,8 +1488,8 @@ export function MailCenterClient({
                           handleOpen(message);
                         }
                       }}
-                      className={`grid cursor-pointer items-center gap-2 border-b border-black/[0.035] px-3 py-2.5 text-[12px] transition-colors hover:bg-apple-canvas/70 ${
-                        message.isRead ? "bg-white" : "bg-blue-50/30"
+                      className={`grid cursor-pointer items-center gap-2 border-b border-black/[0.04] px-3 py-2.5 text-[12px] transition-colors hover:bg-apple-hover-tint ${
+                        message.isRead ? "bg-white" : "bg-apple-blue-soft/40"
                       }`}
                       style={{ gridTemplateColumns: gridTemplate }}
                     >
@@ -1462,10 +1562,10 @@ export function MailCenterClient({
                           {message.accountEmail}
                         </span>
                       ) : null}
-                      <div className="flex justify-end">
+                      <div className="sticky right-0 z-[2] flex justify-end bg-inherit shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]">
                         <button
                           type="button"
-                          className="rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-600 hover:bg-white hover:text-zinc-900"
+                          className="rounded-lg px-2 py-1 text-[11px] font-medium text-apple-blue transition-colors hover:bg-apple-blue-soft"
                           onClick={(event) => {
                             event.stopPropagation();
                             handleOpen(message);
@@ -1634,10 +1734,10 @@ export function MailCenterClient({
                     </div>
                   ) : null}
 
-                  <div className="mt-4 rounded-xl border border-black/[0.05] bg-[#FBFBFC] px-4 py-3">
+                  <div className="mt-4 rounded-xl border border-black/[0.05] bg-apple-canvas/60 px-4 py-3">
                     {detail.bodyHtml ? (
                       <div
-                        className="break-words text-[13px] leading-relaxed text-zinc-800 [&_a]:text-blue-600 [&_img]:max-w-full [&_table]:max-w-full"
+                        className="break-words text-[13px] leading-relaxed text-zinc-800 [&_a]:text-apple-blue [&_img]:max-w-full [&_table]:max-w-full"
                         dangerouslySetInnerHTML={{ __html: detail.bodyHtml }}
                       />
                     ) : (
@@ -1694,7 +1794,7 @@ export function MailCenterClient({
                               ) : null}
                               <a
                                 href={`/api/mail/attachments/${attachment.id}`}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-blue-600 hover:bg-blue-50"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-apple-blue hover:bg-apple-blue-soft"
                               >
                                 <Download className="h-3 w-3" />
                                 下载
@@ -1803,7 +1903,7 @@ export function MailCenterClient({
                           ) : (
                             <button
                               type="button"
-                              className="text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                              className="text-[11px] font-medium text-apple-blue hover:underline"
                               onClick={() => {
                                 setNewContactEmail(detail.fromAddr);
                                 setNewContactName("");
@@ -2050,6 +2150,21 @@ export function MailCenterClient({
           </p>
         </div>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={dangerConfirm !== null}
+        title={dangerConfirm?.title ?? ""}
+        description={dangerConfirm?.description}
+        confirmLabel={dangerConfirm?.confirmLabel}
+        danger
+        pending={pending}
+        onCancel={() => {
+          if (!pending) {
+            setDangerConfirm(null);
+          }
+        }}
+        onConfirm={() => dangerConfirm?.run()}
+      />
     </div>
   );
 }

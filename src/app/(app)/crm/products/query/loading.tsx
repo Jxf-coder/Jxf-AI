@@ -5,7 +5,7 @@ export default function ProductQueryLoading() {
       <div className="animate-pulse">
         <div className="h-7 w-36 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
-        <div className="mt-5 rounded-2xl border border-slate-200/60 bg-white p-4">
+        <div className="mt-5 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
           <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
             {Array.from({ length: 8 }).map((_, index) => (
               <div key={index}>
@@ -19,7 +19,7 @@ export default function ProductQueryLoading() {
             <div className="h-9 w-24 rounded-xl bg-black/[0.04]" />
           </div>
         </div>
-        <div className="mt-4 rounded-2xl border border-slate-200/60 bg-white p-4">
+        <div className="mt-4 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
           <div className="mb-3 h-3 w-20 rounded-full bg-black/[0.06]" />
           <div className="grid grid-cols-7 gap-4 border-b border-black/[0.05] pb-3">
             {Array.from({ length: 7 }).map((_, index) => (

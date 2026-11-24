@@ -8,7 +8,7 @@ import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { useColumnResize } from "@/components/ui/use-column-resize";
+import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
 import { ColumnSettingsModal, type ColumnSettingItem } from "../accounts/ColumnSettingsModal";
 import {
   actions,
@@ -28,6 +28,8 @@ import {
   pageSubtitle,
   pageTitle,
   pageWrap,
+  tableRow,
+  tableStickyCell,
 } from "@/components/knowledge/tokens";
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
 
@@ -95,7 +97,12 @@ type ArchiveColumnKey =
   | "source"
   | "status"
   | "owner"
-  | "createdAt";
+  | "createdAt"
+  | "action";
+
+const ARCHIVE_ACTION_COLUMN_KEY: ArchiveColumnKey = "action";
+/** 所有列（含操作列）统一的默认最低宽度 */
+const COLUMN_MIN_WIDTH = 64;
 
 const ARCHIVE_COLUMNS: {
   key: ArchiveColumnKey;
@@ -105,14 +112,22 @@ const ARCHIVE_COLUMNS: {
   maxWidth: number;
   required?: boolean;
 }[] = [
-  { key: "name", label: "客户名称", width: 220, minWidth: 160, maxWidth: 420, required: true },
-  { key: "code", label: "客户编号", width: 110, minWidth: 92, maxWidth: 240 },
-  { key: "region", label: "国家 / 地区", width: 120, minWidth: 84, maxWidth: 260 },
-  { key: "grade", label: "等级", width: 76, minWidth: 56, maxWidth: 160 },
-  { key: "source", label: "来源", width: 100, minWidth: 70, maxWidth: 240 },
-  { key: "status", label: "跟进状态", width: 110, minWidth: 84, maxWidth: 240 },
-  { key: "owner", label: "跟进人", width: 90, minWidth: 64, maxWidth: 220 },
-  { key: "createdAt", label: "建档时间", width: 110, minWidth: 96, maxWidth: 220 },
+  { key: "name", label: "客户名称", width: 220, minWidth: COLUMN_MIN_WIDTH, maxWidth: 420, required: true },
+  { key: "code", label: "客户编号", width: 110, minWidth: COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "region", label: "国家 / 地区", width: 120, minWidth: COLUMN_MIN_WIDTH, maxWidth: 260 },
+  { key: "grade", label: "等级", width: 76, minWidth: COLUMN_MIN_WIDTH, maxWidth: 160 },
+  { key: "source", label: "来源", width: 100, minWidth: COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "status", label: "跟进状态", width: 110, minWidth: COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "owner", label: "跟进人", width: 90, minWidth: COLUMN_MIN_WIDTH, maxWidth: 220 },
+  { key: "createdAt", label: "建档时间", width: 110, minWidth: COLUMN_MIN_WIDTH, maxWidth: 220 },
+  {
+    key: "action",
+    label: "操作",
+    width: 110,
+    minWidth: COLUMN_MIN_WIDTH,
+    maxWidth: 320,
+    required: true,
+  },
 ];
 
 const ARCHIVE_COLUMN_DEFINITIONS = ARCHIVE_COLUMNS.map((column) => ({
@@ -136,12 +151,19 @@ function defaultSettings(): ColumnSettingItem<ArchiveColumnKey>[] {
   }));
 }
 
+/** 旧配置兼容：缺宽度字段或非数字时回落默认值，只保底最低宽度 */
 function clampWidth(key: ArchiveColumnKey, width: number): number {
   const column = ARCHIVE_COLUMN_BY_KEY.get(key);
   if (!column) {
     return width;
   }
-  return Math.max(column.minWidth, Math.min(column.maxWidth, Math.round(width)));
+  const numeric = typeof width === "number" ? width : Number(width);
+  const value = Number.isFinite(numeric) ? numeric : column.width;
+  return Math.max(column.minWidth, Math.min(4000, Math.round(value)));
+}
+
+function archiveColumnMinWidth(key: ArchiveColumnKey): number {
+  return ARCHIVE_COLUMN_BY_KEY.get(key)?.minWidth ?? COLUMN_MIN_WIDTH;
 }
 
 function formatDay(value: string): string {
@@ -191,10 +213,22 @@ export function ArchivesClient({
   const [settings, setSettings] = useState<ColumnSettingItem<ArchiveColumnKey>[]>(defaultSettings);
   const [columnsReady, setColumnsReady] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  // 表格可用宽度：驱动列宽动态上限、拖动级联与「确认列设置后铺满」
+  const { ref: tableAreaRef, width: tableViewportWidth } = useColumnViewport<HTMLDivElement>();
+  const [layoutReady, setLayoutReady] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(
     () =>
       Boolean(filters.customerType || filters.grade || filters.source || filters.product || filters.industry),
   );
+
+  // 列配置就绪且拿到容器宽度后，把可见列铺满表格；首帧完成前展示骨架屏
+  useEffect(() => {
+    if (!columnsReady || tableViewportWidth <= 0) {
+      return;
+    }
+    setSettings((current) => fitColumnWidths(current, tableViewportWidth, archiveColumnMinWidth));
+    setLayoutReady(true);
+  }, [columnsReady, tableViewportWidth]);
 
   useEffect(() => {
     let next = defaultSettings();
@@ -221,7 +255,11 @@ export function ArchivesClient({
         }
         next = ordered.map((item) => ({
           key: item.key,
-          visible: item.key === "name" ? true : (parsed.visible?.[item.key] ?? true),
+          // 客户名称与操作列保持显示，旧配置缺失时自动补齐
+          visible:
+            item.key === "name" || item.key === ARCHIVE_ACTION_COLUMN_KEY
+              ? true
+              : (parsed.visible?.[item.key] ?? true),
           width: clampWidth(item.key, parsed.widths?.[item.key] ?? item.width),
         }));
       }
@@ -272,14 +310,33 @@ export function ArchivesClient({
     );
   }, [selectedGroupKey]);
 
-  const shownColumns = settings
+  const visibleColumns = settings
     .filter((item) => item.visible)
     .map((item) => ({
       ...(ARCHIVE_COLUMN_BY_KEY.get(item.key) ?? ARCHIVE_COLUMNS[0]),
       width: item.width,
     }));
-  const gridTemplate = `${shownColumns.map((column) => `${column.width}px`).join(" ")} minmax(90px, 1fr)`;
-  const gridMinWidth = shownColumns.reduce((sum, column) => sum + column.width, 0) + 130;
+  const dataColumns = visibleColumns.filter(
+    (column) => column.key !== ARCHIVE_ACTION_COLUMN_KEY,
+  );
+  const actionColumn =
+    visibleColumns.find((column) => column.key === ARCHIVE_ACTION_COLUMN_KEY) ??
+    (ARCHIVE_COLUMN_BY_KEY.get(ARCHIVE_ACTION_COLUMN_KEY) ?? ARCHIVE_COLUMNS[0]);
+  const gridTemplate = `${dataColumns
+    .map((column) => `${column.width}px`)
+    .join(" ")} ${actionColumn.width}px`;
+  const gridMinWidth = visibleColumns.reduce((sum, column) => sum + column.width, 0);
+
+  // 列设置弹窗的宽度上限按可用宽度换算，操作列与普通列一致可调
+  const archiveDefinitions = ARCHIVE_COLUMN_DEFINITIONS.map((definition) => ({
+    ...definition,
+    maxWidth: Math.max(
+      definition.minWidth,
+      tableViewportWidth > 0
+        ? tableViewportWidth - COLUMN_MIN_WIDTH * Math.max(0, visibleColumns.length - 1)
+        : 4000,
+    ),
+  }));
 
   /** 列表展示时把字典编码翻回中文，未收录的历史值原样显示 */
   function dictLabel(key: keyof CrmDictionaryFieldOptions, value: string): string {
@@ -311,8 +368,31 @@ export function ArchivesClient({
     );
   }
 
-  /** 拖动表头分隔线临时调整列宽，结束后自动写入本地配置 */
-  const startResize = useColumnResize(settings, setSettings, clampWidth);
+  /**
+   * 列宽夹取：所有列（含操作列）下限统一 64px；上限按
+   * 「可用宽度 - 其余可见列最小宽度」动态计算，隐藏列不再占用空间。
+   */
+  function clampColumnWidth(key: ArchiveColumnKey, width: number): number {
+    const column = ARCHIVE_COLUMN_BY_KEY.get(key);
+    if (!column) {
+      return width;
+    }
+    let upper = 4000;
+    if (tableViewportWidth > 0) {
+      const otherMin = settings.reduce(
+        (total, item) => (item.visible && item.key !== key ? total + archiveColumnMinWidth(item.key) : total),
+        0,
+      );
+      upper = Math.max(column.minWidth, tableViewportWidth - otherMin);
+    }
+    return Math.max(column.minWidth, Math.min(upper, Math.round(width)));
+  }
+
+  /** 拖动时级联转移列宽，保持总宽不变；操作列同样可拖动 */
+  const startResize = useColumnResize(settings, setSettings, clampColumnWidth, {
+    cascade: true,
+    minWidthFor: archiveColumnMinWidth,
+  });
 
   function handleCreate(formData: FormData) {
     startTransition(async () => {
@@ -433,7 +513,7 @@ export function ArchivesClient({
       ) : null}
 
       <div className="mt-4 grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
-        <aside className="min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6">
+        <aside className="min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
           <div className={cardHead}>
             <h2 className="text-[13px] font-semibold text-zinc-900">国家 / 地区</h2>
             <span className={`${meta} shrink-0`}>按大洲</span>
@@ -521,7 +601,7 @@ export function ArchivesClient({
           </ul>
         </aside>
 
-        <section className="min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6">
+        <section className="min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Select
@@ -635,8 +715,8 @@ export function ArchivesClient({
             </div>
           ) : null}
 
-          <div className="mt-4 min-w-0 border-t border-black/[0.04] pt-3">
-            {!columnsReady ? (
+          <div ref={tableAreaRef} className="mt-4 min-w-0 border-t border-black/[0.04] pt-3">
+            {!layoutReady ? (
               <div role="status" aria-label="正在读取列配置" className="animate-pulse">
                 <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3">
                   {Array.from({ length: 6 }).map((_, index) => (
@@ -659,30 +739,43 @@ export function ArchivesClient({
                 </ul>
               </div>
             ) : (
-              <div className="overflow-x-auto animate-[fade-in_0.2s_ease]">
+              <div className="min-w-0 overflow-x-auto animate-[fade-in_0.2s_ease]">
                 <div style={{ minWidth: gridMinWidth }}>
                   <div
                     className="grid items-center border-b border-black/[0.06] pb-2 text-[11px] font-medium text-zinc-400"
                     style={{ gridTemplateColumns: gridTemplate }}
                   >
-                    {shownColumns.map((column, index) => (
+                    {dataColumns.map((column, index) => (
                       <div
                         key={column.key}
                         className={`relative flex min-w-0 items-center pr-3 ${index === 0 ? "" : "pl-3"}`}
                       >
                         <span className="truncate">{column.label}</span>
-                        <span
-                          role="separator"
-                          aria-label={`调整${column.label}列宽`}
-                          title="拖动调整列宽"
-                          onMouseDown={(event) => startResize(column.key, event)}
-                          className="group absolute right-0 top-1/2 z-10 flex h-5 w-3 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
-                        >
-                          <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
-                        </span>
+                        {index < dataColumns.length - 1 ? (
+                          <span
+                            role="separator"
+                            aria-label={`调整${column.label}列宽`}
+                            title="拖动调整列宽"
+                            onMouseDown={(event) => startResize(column.key, event)}
+                            className="group absolute right-0 top-1/2 z-10 flex h-5 w-3 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
+                          >
+                            <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
+                          </span>
+                        ) : null}
                       </div>
                     ))}
-                    <div className="flex items-center justify-end pl-3">操作</div>
+                    <div className={tableStickyCell}>
+                      <span
+                        role="separator"
+                        aria-label="调整操作列列宽"
+                        title="拖动调整操作列宽"
+                        onMouseDown={(event) => startResize(ARCHIVE_ACTION_COLUMN_KEY, event, -1)}
+                        className="group absolute left-0 top-1/2 z-10 flex h-5 w-3 -translate-x-1/2 -translate-y-1/2 cursor-col-resize items-center justify-center"
+                      >
+                        <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
+                      </span>
+                      操作
+                    </div>
                   </div>
 
                   {accounts.length === 0 ? (
@@ -701,10 +794,10 @@ export function ArchivesClient({
                         return (
                           <li
                             key={account.id}
-                            className="grid items-center py-2.5"
+                            className={tableRow}
                             style={{ gridTemplateColumns: gridTemplate }}
                           >
-                            {shownColumns.map((column, index) => (
+                            {dataColumns.map((column, index) => (
                               <div
                                 key={column.key}
                                 className={`min-w-0 overflow-hidden pr-3 ${index === 0 ? "" : "pl-3"}`}
@@ -721,7 +814,12 @@ export function ArchivesClient({
                                     {account.name}
                                   </Link>
                                 ) : column.key === "code" ? (
-                                  <span className="truncate text-[11px] text-zinc-400">{account.code}</span>
+                                  <span
+                                    className="truncate text-[11px] tabular-nums text-zinc-400"
+                                    title={account.code}
+                                  >
+                                    {account.code}
+                                  </span>
                                 ) : column.key === "region" ? (
                                   <span
                                     className="truncate text-[12px] text-zinc-500"
@@ -754,13 +852,13 @@ export function ArchivesClient({
                                     {account.ownerName}
                                   </span>
                                 ) : (
-                                  <span className="whitespace-nowrap text-[11px] text-zinc-400">
+                                  <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
                                     {formatDay(account.createdAt)}
                                   </span>
                                 )}
                               </div>
                             ))}
-                            <div className="flex items-center justify-end pl-3">
+                            <div className={tableStickyCell}>
                               <Link
                                 href={`/crm/archives/${account.id}`}
                                 target="_blank"
@@ -781,7 +879,7 @@ export function ArchivesClient({
             )}
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-              <span className={meta}>
+              <span className={`${meta} tabular-nums`}>
                 共 {total} 条 · 第 {page} / {pageCount} 页
               </span>
               <div className="flex items-center gap-2">
@@ -810,10 +908,10 @@ export function ArchivesClient({
       <ColumnSettingsModal
         open={columnsOpen}
         columns={settings}
-        definitions={ARCHIVE_COLUMN_DEFINITIONS}
+        definitions={archiveDefinitions}
         onClose={() => setColumnsOpen(false)}
         onConfirm={(next) => {
-          setSettings(next);
+          setSettings(fitColumnWidths(next, tableViewportWidth, archiveColumnMinWidth));
           setColumnsOpen(false);
         }}
       />
@@ -1051,7 +1149,7 @@ export function ArchivesClient({
             <ul className="mt-2 max-h-72 divide-y divide-black/[0.04] overflow-auto">
               {importPreview.rows.map((row) => (
                 <li key={`${row.line}-${row.name}`} className="flex items-start gap-3 py-2 text-[12px]">
-                  <span className="w-10 shrink-0 text-zinc-400">#{row.line}</span>
+                  <span className="w-10 shrink-0 tabular-nums text-zinc-400">#{row.line}</span>
                   <span className="min-w-0 flex-1 truncate text-zinc-700">
                     {row.name || "（空名称）"}
                   </span>

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
  * 客户查询页的列定义与列配置状态。
  *
  * 列配置（显示、顺序、宽度）只服务客户查询页；公共池使用自己的一份默认值，
- * 两者互不覆盖。
+ * 两者互不覆盖。操作列也作为独立列参与宽度配置与拖动，但始终保持显示。
  */
 
 export type AccountColumnKey =
@@ -20,7 +20,10 @@ export type AccountColumnKey =
   | "status"
   | "owner"
   | "lastOwner"
-  | "createdAt";
+  | "createdAt"
+  | "action";
+
+export const ACCOUNT_ACTION_COLUMN_KEY: AccountColumnKey = "action";
 
 export interface AccountColumnDef {
   key: AccountColumnKey;
@@ -34,18 +37,31 @@ export interface AccountColumnDef {
   poolOnly?: boolean;
 }
 
+/**
+ * 所有列（含操作列）统一的默认最低宽度；拖动与铺满分配都以此为下限。
+ */
+export const DEFAULT_COLUMN_MIN_WIDTH = 64;
+
 export const ACCOUNT_COLUMNS: AccountColumnDef[] = [
-  { key: "name", label: "客户名称", width: 200, minWidth: 120, maxWidth: 420, required: true },
-  { key: "code", label: "客户编号", width: 110, minWidth: 92, maxWidth: 240 },
-  { key: "grade", label: "等级", width: 76, minWidth: 56, maxWidth: 160 },
-  { key: "email", label: "邮箱", width: 190, minWidth: 120, maxWidth: 360 },
-  { key: "source", label: "来源", width: 100, minWidth: 70, maxWidth: 240 },
-  { key: "country", label: "国家", width: 90, minWidth: 64, maxWidth: 220 },
-  { key: "product", label: "产品", width: 130, minWidth: 86, maxWidth: 300 },
-  { key: "status", label: "跟进状态", width: 110, minWidth: 84, maxWidth: 240 },
-  { key: "owner", label: "跟进人", width: 90, minWidth: 64, maxWidth: 220 },
-  { key: "lastOwner", label: "最后分管人", width: 100, minWidth: 76, maxWidth: 240, poolOnly: true },
-  { key: "createdAt", label: "建档时间", width: 150, minWidth: 120, maxWidth: 260 },
+  { key: "name", label: "客户名称", width: 200, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 420, required: true },
+  { key: "code", label: "客户编号", width: 110, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "grade", label: "等级", width: 76, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 160 },
+  { key: "email", label: "邮箱", width: 190, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 360 },
+  { key: "source", label: "来源", width: 100, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "country", label: "国家", width: 90, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 220 },
+  { key: "product", label: "产品", width: 130, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 300 },
+  { key: "status", label: "跟进状态", width: 110, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 240 },
+  { key: "owner", label: "跟进人", width: 90, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 220 },
+  { key: "lastOwner", label: "最后分管人", width: 100, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 240, poolOnly: true },
+  { key: "createdAt", label: "建档时间", width: 110, minWidth: DEFAULT_COLUMN_MIN_WIDTH, maxWidth: 260 },
+  {
+    key: "action",
+    label: "操作",
+    width: 130,
+    minWidth: DEFAULT_COLUMN_MIN_WIDTH,
+    maxWidth: 320,
+    required: true,
+  },
 ];
 
 const COLUMN_BY_KEY = new Map(ACCOUNT_COLUMNS.map((column) => [column.key, column]));
@@ -61,6 +77,10 @@ export const ACCOUNT_COLUMN_DEFINITIONS = ACCOUNT_COLUMNS.map((column) => ({
 
 export function accountColumn(key: AccountColumnKey): AccountColumnDef {
   return COLUMN_BY_KEY.get(key) ?? ACCOUNT_COLUMNS[0];
+}
+
+export function accountColumnMinWidth(key: AccountColumnKey): number {
+  return accountColumn(key).minWidth;
 }
 
 export interface AccountColumnSetting {
@@ -82,9 +102,24 @@ function storageKey(poolMode: boolean): string {
   return poolMode ? "crm_pool_columns_config" : "crm_accounts_columns_config";
 }
 
+/** 旧配置兼容：缺宽度字段或写入非数字时回落默认值，只保底最低宽度，不限制上限 */
 function clampWidth(key: AccountColumnKey, width: number): number {
   const column = accountColumn(key);
-  return Math.max(column.minWidth, Math.min(column.maxWidth, Math.round(width)));
+  const numeric = typeof width === "number" ? width : Number(width);
+  const value = Number.isFinite(numeric) ? numeric : column.width;
+  return Math.max(column.minWidth, Math.min(4000, Math.round(value)));
+}
+
+/** 可见列的最小宽度合计（拖动时用于换算其它列保底占用） */
+export function sumMinWidths(
+  settings: AccountColumnSetting[],
+  exclude?: AccountColumnKey,
+): number {
+  return settings.reduce(
+    (total, item) =>
+      item.visible && item.key !== exclude ? total + accountColumn(item.key).minWidth : total,
+    0,
+  );
 }
 
 export function useAccountColumnSettings(poolMode: boolean) {
@@ -118,7 +153,11 @@ export function useAccountColumnSettings(poolMode: boolean) {
         }
         next = ordered.map((item) => ({
           key: item.key,
-          visible: item.key === "name" ? true : (parsed.visible?.[item.key] ?? item.visible),
+          // 客户名称与操作列保持显示，旧配置里缺失这两列时自动补齐
+          visible:
+            item.key === "name" || item.key === ACCOUNT_ACTION_COLUMN_KEY
+              ? true
+              : (parsed.visible?.[item.key] ?? item.visible),
           width: clampWidth(item.key, parsed.widths?.[item.key] ?? item.width),
         }));
       }

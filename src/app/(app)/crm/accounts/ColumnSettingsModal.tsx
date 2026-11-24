@@ -90,7 +90,7 @@ export function ColumnSettingsModal<K extends string>({
       }
     >
       <div className="overflow-hidden rounded-xl border border-black/[0.06]">
-        <div className="grid grid-cols-[20px_1fr_56px_104px_84px] items-center gap-2 border-b border-black/[0.05] bg-[#F5F5F7] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
+        <div className="grid grid-cols-[20px_1fr_56px_104px_84px] items-center gap-2 border-b border-black/[0.05] bg-apple-canvas px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
           <span />
           <span>列名称</span>
           <span className="text-center">显示</span>
@@ -187,7 +187,7 @@ export function ColumnSettingsModal<K extends string>({
                       );
                     }}
                     aria-label={`${definition.label}列宽`}
-                    className="w-16 rounded-lg border-0 bg-[#F5F5F7] px-2 py-1 text-center text-[12px] text-zinc-900 outline-none focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                    className="w-16 rounded-lg border-0 bg-apple-canvas px-2 py-1 text-center text-[12px] text-zinc-900 outline-none focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
                   />
                   <span className="text-[10px] text-zinc-400">px</span>
                 </span>

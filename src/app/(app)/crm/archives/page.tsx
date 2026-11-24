@@ -174,6 +174,9 @@ export default async function CrmArchivesPage({
 
   const data = await withUserContext(context, async (client) => {
     const permissions = await resolveContextPermissions(client, context);
+    if (!permissions.grants.has("crm:read")) {
+      return { canRead: false as const };
+    }
 
     const dictionaryRows = await client.query<DictionaryQueryRow>(
       `select dict_type, code, label
@@ -310,6 +313,7 @@ export default async function CrmArchivesPage({
     );
 
     return {
+      canRead: true as const,
       canWrite: permissions.grants.has("crm:write"),
       rows: rows.rows,
       total: total.rows[0]?.total ?? 0,
@@ -321,6 +325,14 @@ export default async function CrmArchivesPage({
       countryIndex,
     };
   });
+
+  if (!data.canRead) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
+      </section>
+    );
+  }
 
   const accounts: ArchiveRow[] = data.rows.map((row) => ({
     id: row.id,

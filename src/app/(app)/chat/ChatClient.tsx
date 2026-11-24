@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BrandMark } from "@/components/brand/BrandMark";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   AttachmentIcon,
   CheckIcon,
@@ -262,6 +263,8 @@ export function ChatClient({
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ThreadSummary | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -897,12 +900,15 @@ export function ChatClient({
     );
   }
 
-  async function handleDelete(thread: ThreadSummary) {
-    setOpenMenuId(null);
-    if (!window.confirm(`删除「${thread.title}」？会话会从列表移除，执行记录仍保留。`)) {
+  async function handleDelete() {
+    const thread = deleteTarget;
+    if (!thread) {
       return;
     }
+    setDeletePending(true);
     const result = await deleteThreadAction(thread.id);
+    setDeletePending(false);
+    setDeleteTarget(null);
     showNotice(result.message);
     if (!result.ok) {
       return;
@@ -1094,7 +1100,10 @@ export function ChatClient({
                       <button
                         type="button"
                         className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-rose-600 hover:bg-rose-50"
-                        onClick={() => void handleDelete(thread)}
+                        onClick={() => {
+                          setOpenMenuId(null);
+                          setDeleteTarget(thread);
+                        }}
                       >
                         <TrashIcon size={13} />
                         删除
@@ -1480,6 +1489,21 @@ export function ChatClient({
           </p>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="删除会话"
+        description={
+          deleteTarget
+            ? `删除「${deleteTarget.title}」？会话会从列表移除，执行记录仍保留。`
+            : undefined
+        }
+        confirmLabel="删除"
+        danger
+        pending={deletePending}
+        onConfirm={() => void handleDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       {notice ? (
         <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-[12px] text-white shadow-lg">

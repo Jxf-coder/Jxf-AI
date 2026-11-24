@@ -14,7 +14,9 @@ import {
   type LastOwnerOption,
 } from "./AccountsClient";
 import {
+  ACCOUNT_VIEW_PAGE_KEY,
   advancedField,
+  parseAccountViews,
   parseAdvancedParam,
   type AccountFilters,
   type AdvancedCondition,
@@ -117,6 +119,9 @@ export default async function AccountsPage({
 
   const data = await withUserContext(context, async (client) => {
     const permissions = await resolveContextPermissions(client, context);
+    if (!permissions.grants.has("crm:read")) {
+      return { canRead: false as const };
+    }
     const canAssign =
       (context.accessLevel === "L1" || context.accessLevel === "L2") &&
       permissions.grants.has("crm:assign");
@@ -435,8 +440,14 @@ export default async function AccountsPage({
         limit 500`,
       [context.tenantId],
     );
+    const viewPrefs = await client.query<{ prefs: unknown }>(
+      `select prefs from user_ui_prefs
+        where tenant_id = $1 and user_id = $2 and page_key = $3`,
+      [context.tenantId, context.userId, ACCOUNT_VIEW_PAGE_KEY],
+    );
 
     return {
+      canRead: true as const,
       canWrite: permissions.grants.has("crm:write"),
       canClaim: permissions.grants.has("crm:claim"),
       canAssign,
@@ -450,8 +461,17 @@ export default async function AccountsPage({
       productOptions: productOptions.rows.map((row) => row.name),
       lastOwners: lastOwners.rows.map((row) => ({ id: row.id, name: row.name ?? "未命名成员" })),
       owners: owners.rows.map((row) => ({ id: row.id, name: row.name ?? "未命名成员" })),
+      savedViews: parseAccountViews(viewPrefs.rows[0]?.prefs ?? null),
     };
   });
+
+  if (!data.canRead) {
+    return (
+      <section className={pageWrap}>
+        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
+      </section>
+    );
+  }
 
   const accounts: AccountRow[] = data.rows.map((row) => ({
     id: row.id,
@@ -516,6 +536,7 @@ export default async function AccountsPage({
       members={members}
       claimRequests={claimRequests}
       dictOptions={buildCrmDictionaryOptions(data.dictionaryRows)}
+      savedViews={data.savedViews}
     />
   );
 }

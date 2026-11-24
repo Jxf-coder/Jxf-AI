@@ -113,7 +113,7 @@ export function MailUnmergeClient() {
   return (
     <div className="flex min-h-0 flex-col gap-3 lg:h-full lg:overflow-y-auto">
       {/* 重要提示 */}
-      <div className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5 lg:flex-1">
+      <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:flex-1">
         <div className={alert("info")}>
           <p className="flex items-center gap-1.5 text-[13px] font-semibold">
             <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -182,7 +182,7 @@ export function MailUnmergeClient() {
 
       {/* 执行结果 */}
       {result ? (
-        <div className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] motion-safe:animate-[fade-in_0.18s_ease] sm:p-5">
+        <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card motion-safe:animate-[fade-in_0.18s_ease] sm:p-5">
           <div className="flex flex-wrap items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <p className="text-[13px] font-semibold text-zinc-900">撤销完成：{result.address}</p>

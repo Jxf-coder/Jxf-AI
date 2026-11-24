@@ -53,7 +53,7 @@ export function CategoryTree({
             type="button"
             onClick={() => onSelect(category.id)}
             className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
-              active ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-slate-50"
+              active ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-apple-hover-tint"
             }`}
             style={{ paddingLeft: 8 + depth * 12 }}
           >
@@ -75,7 +75,7 @@ export function CategoryTree({
         type="button"
         onClick={() => onSelect("")}
         className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
-          !selected ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-slate-50"
+          !selected ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-apple-hover-tint"
         }`}
       >
         {rootLabel}

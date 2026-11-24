@@ -8,6 +8,7 @@ import type { ResolvedPermissions } from "@/types/permission";
 
 import { ApprovalsClient, type PendingApproval, type DecidedApproval } from "./ApprovalsClient";
 import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
+import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,18 @@ interface ClaimQueryRow {
   requester_name: string | null;
   requester_level: string | null;
   created_at: Date;
+}
+
+interface ContractQueryRow {
+  id: string;
+  code: string;
+  account_name: string | null;
+  quote_code: string | null;
+  department_name: string | null;
+  sales_name: string | null;
+  total_amount: string;
+  currency: string;
+  submitted_at: string | null;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
@@ -94,6 +107,7 @@ export default async function ApprovalsPage() {
           departmentId: context.activeDepartmentId,
         }).allowed
       : false;
+    const canApproveContracts = actor?.grants.has("trade:contract_approve") ?? false;
 
     const claimRows = await client.query<ClaimQueryRow>(
       `select r.id, r.account_id, a.code as account_code, a.name as account_name,
@@ -130,10 +144,40 @@ export default async function ApprovalsPage() {
       submittedAt: formatTime(row.created_at),
     }));
 
+    const contractRows = canApproveContracts
+      ? await client.query<ContractQueryRow>(
+          `select c.id, c.code, a.name as account_name, c.quote_code,
+                  d.name as department_name, u.name as sales_name,
+                  c.total_amount::text as total_amount, c.currency,
+                  to_char(c.submitted_at, 'YYYY-MM-DD HH24:MI') as submitted_at
+             from contracts c
+             left join crm_accounts a on a.id = c.account_id
+             left join departments d on d.id = c.department_id
+             left join users u on u.id = c.sales_user_id
+            where c.tenant_id = $1 and c.status = 'pending_approval'
+            order by c.submitted_at asc
+            limit 20`,
+          [context.tenantId],
+        )
+      : { rows: [] as ContractQueryRow[] };
+
+    const contractApprovals: ContractApprovalItem[] = contractRows.rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      accountName: row.account_name?.trim() || "",
+      quoteCode: row.quote_code ?? "",
+      departmentName: row.department_name ?? "",
+      salesName: row.sales_name ?? "",
+      totalAmount: row.total_amount,
+      currency: row.currency,
+      submittedAt: row.submitted_at ?? "—",
+    }));
+
     if (!canApprove) {
       return {
         canApprove,
         claims,
+        contracts: contractApprovals,
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
       };
@@ -197,6 +241,7 @@ export default async function ApprovalsPage() {
     return {
       canApprove,
       claims,
+      contracts: contractApprovals,
       pending: pendingRows.rows.map(toPending),
       decided: decidedRows.rows.map(toDecided),
     };
@@ -215,6 +260,7 @@ export default async function ApprovalsPage() {
 
       {/* 常驻挂载：处理完最后一条后列表会清空，成功提示仍需展示 */}
       <ClaimApprovals requests={data.claims} />
+      <ContractApprovals contracts={data.contracts} />
 
       {!data.canApprove ? (
         data.claims.length === 0 ? <p className="hint">当前账号没有待处理的审批。</p> : null

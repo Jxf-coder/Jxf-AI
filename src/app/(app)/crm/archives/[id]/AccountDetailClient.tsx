@@ -13,6 +13,10 @@ import { Select } from "@/components/ui/select";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 
 import { AccountProductsTab, type CustomerProductRow, type ProductOption } from "./AccountProductsTab";
+import { AccountBankTab } from "./AccountBankTab";
+import { AccountComplaintsTab } from "./AccountComplaintsTab";
+import { AccountInsuranceTab } from "./AccountInsuranceTab";
+import type { BankAccountRow, ComplaintRow, CreditInsuranceRow } from "./credit-types";
 
 import {
   actions,
@@ -48,7 +52,7 @@ import {
   DEFAULT_RELEASE_REASONS,
   type CrmDictionaryFieldOptions,
 } from "@/lib/crm/dictionary";
-import type { MailAccountOption, MailComposeLibrary, MailCrmOption } from "@/lib/mail/types";
+import type { MailAccountOption, MailComposeLibrary, MailComposePrefill, MailCrmOption } from "@/lib/mail/types";
 
 import { MailComposeDrawer } from "../../mail/MailComposeDrawer";
 
@@ -160,6 +164,107 @@ export interface DocumentRow {
   createdAt: string;
 }
 
+export interface QuoteHistoryRow {
+  id: string;
+  code: string;
+  quoteDate: string;
+  validUntil: string;
+  status: string;
+  currency: string;
+  totalAmount: string;
+  revisionNo: number;
+  contractCode: string;
+}
+
+export interface DealHistoryRow {
+  id: string;
+  code: string;
+  contractDate: string;
+  latestShipDate: string;
+  status: string;
+  executionStatus: string;
+  currency: string;
+  totalAmount: string;
+}
+
+export interface ShipmentHistoryRow {
+  id: string;
+  contractCode: string;
+  invoiceNo: string;
+  shipDate: string;
+  transportMode: string;
+  portLoading: string;
+  portDestination: string;
+  currency: string;
+  amount: string;
+}
+
+export interface SampleHistoryRow {
+  id: string;
+  code: string;
+  shipDate: string;
+  targetType: string;
+  status: string;
+  courierCompany: string;
+  trackingNo: string;
+  receiverName: string;
+  currency: string;
+  sampleFee: string;
+  courierFee: string;
+  itemCount: number;
+}
+
+const SAMPLE_TARGET_TEXT: Record<string, string> = {
+  customer: "给客户寄样",
+  supplier: "给供应商寄样",
+  general: "普通寄件",
+};
+
+const SAMPLE_STATUS_TEXT: Record<string, string> = {
+  requested: "已登记",
+  preparing: "备样中",
+  shipped: "已寄出",
+  received: "已签收",
+  returned: "已退回",
+  cancelled: "已作废",
+};
+
+const QUOTE_STATUS_LABEL: Record<string, string> = {
+  draft: "草稿",
+  sent: "已发送",
+  accepted: "客户已确认",
+  rejected: "已拒绝",
+  expired: "已过期",
+  converted: "已转合同",
+  archived: "已归档",
+};
+
+const CONTRACT_STATUS_LABEL: Record<string, string> = {
+  draft: "草稿",
+  revising: "修改中",
+  pending_approval: "待审批",
+  approved: "已审批",
+  rejected: "审批退回",
+  shipping: "出货中",
+  completed: "已完成",
+  cancelled: "作废",
+  archived: "已归档",
+};
+
+const EXECUTION_LABEL: Record<string, string> = {
+  not_started: "未执行",
+  partial: "部分出运",
+  completed: "出运完成",
+};
+
+function moneyText(currency: string, amount: string): string {
+  const parsed = Number(amount);
+  if (!Number.isFinite(parsed)) {
+    return `${currency} 0.00`;
+  }
+  return `${currency} ${parsed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 const CHANNEL_LABEL: Record<string, string> = {
   call: "电话",
   mail: "邮件",
@@ -189,13 +294,13 @@ const TABS: { key: string; label: string; stage?: string }[] = [
   { key: "interactions", label: "联系记录" },
   { key: "products", label: "商品信息" },
   { key: "documents", label: "相关文档" },
-  { key: "quotes", label: "报价历史", stage: "W2" },
-  { key: "deals", label: "成交历史", stage: "W2" },
-  { key: "samples", label: "寄样历史", stage: "W2" },
-  { key: "shipments", label: "出运历史", stage: "W2" },
-  { key: "complaints", label: "投诉历史", stage: "W2" },
-  { key: "banks", label: "银行信息", stage: "W2" },
-  { key: "insurance", label: "中信保", stage: "W2" },
+  { key: "quotes", label: "报价历史" },
+  { key: "deals", label: "成交历史" },
+  { key: "samples", label: "寄样历史" },
+  { key: "shipments", label: "出运历史" },
+  { key: "complaints", label: "投诉历史" },
+  { key: "banks", label: "银行信息" },
+  { key: "insurance", label: "中信保" },
   { key: "history", label: "修改历史" },
   { key: "chat", label: "聊天记录", stage: "W3" },
 ];
@@ -411,6 +516,7 @@ function formatDateTime(value: string): string {
     return "—";
   }
   return date.toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -426,6 +532,7 @@ function formatDateOnly(value: string): string {
     return "—";
   }
   return date.toLocaleDateString("zh-CN", {
+    timeZone: "Asia/Shanghai",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -447,7 +554,7 @@ function formatFileSize(bytes: number): string {
 
 /** Bento 模块卡片：不带纵向外边距，交给网格控制间距 */
 const BENTO_CARD =
-  "rounded-2xl border border-black/5 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5";
+  "rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
 /** 阅读态字段栅格：浅灰小标签 + 深色正文，列数随宽度自适应（桌面 4 列） */
 const BENTO_FIELDS = "grid grid-cols-2 gap-x-4 gap-y-4 md:grid-cols-3 xl:grid-cols-4";
 
@@ -515,11 +622,22 @@ export interface AccountReadShare {
 }
 
 export function AccountDetailClient({
+  tab,
   account,
   contacts,
   history,
   interactions,
   documents,
+  quoteHistory,
+  dealHistory,
+  shipmentHistory,
+  sampleHistory,
+  complaints,
+  bankAccounts,
+  creditInsurances,
+  canComplaintManage,
+  canCreditPolicy,
+  canCreditRead,
   customerProducts,
   productOptions,
   canWriteProduct,
@@ -537,11 +655,23 @@ export function AccountDetailClient({
   mailCrmOptions,
   mailLibrary,
 }: {
+  /** 当前页签（由 URL ?tab= 决定，切换页签时服务端只取该页签的数据） */
+  tab: string;
   account: AccountDetail;
   contacts: ContactRow[];
   history: HistoryEntry[];
   interactions: InteractionRow[];
   documents: DocumentRow[];
+  quoteHistory: QuoteHistoryRow[];
+  dealHistory: DealHistoryRow[];
+  shipmentHistory: ShipmentHistoryRow[];
+  sampleHistory: SampleHistoryRow[];
+  complaints: ComplaintRow[];
+  bankAccounts: BankAccountRow[];
+  creditInsurances: CreditInsuranceRow[];
+  canComplaintManage: boolean;
+  canCreditPolicy: boolean;
+  canCreditRead: boolean;
   customerProducts: CustomerProductRow[];
   productOptions: ProductOption[];
   canWriteProduct: boolean;
@@ -563,12 +693,12 @@ export function AccountDetailClient({
   mailLibrary: MailComposeLibrary;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState("profile");
   const [editing, setEditing] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
   const [contactEditing, setContactEditing] = useState<ContactRow | null>(null);
   const [logFormOpen, setLogFormOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [replyPrefill, setReplyPrefill] = useState<MailComposePrefill | null>(null);
   const [formContactId, setFormContactId] = useState("");
   const [formChannel, setFormChannel] = useState("note");
   const [formDirection, setFormDirection] = useState("out");
@@ -627,6 +757,15 @@ export function AccountDetailClient({
   }, [editing, pending]);
 
   const activeTab = TABS.find((item) => item.key === tab) ?? TABS[0];
+
+  /** 切换页签走路由：服务端只查当前页签的数据，避免一次拉完所有历史 */
+  function switchTab(key: string) {
+    setEditing(false);
+    setNotice(null);
+    const href =
+      key === "profile" ? `/crm/archives/${account.id}` : `/crm/archives/${account.id}?tab=${key}`;
+    router.push(href, { scroll: false });
+  }
 
   // 新记录默认带出主联系人；没有主联系人但只有一个联系人时，也直接带出
   const defaultInteractionContactId =
@@ -875,7 +1014,31 @@ export function AccountDetailClient({
     });
   }
 
-  /** 抽屉里的快捷回复：没有邮件发送模块时，先把回复内容存成一条「出 / 邮件」记录 */
+  /** 真实写信：把回复内容带进邮件抽屉，由用户确认后发出；没有任何可用邮箱时给出提示 */
+  function openComposeFromReply(item: InteractionRow) {
+    const content = replyDraft.trim();
+    if (!content) {
+      setNotice({ kind: "error", text: "请先填写回复内容" });
+      return;
+    }
+    if (mailAccounts.length === 0) {
+      setNotice({
+        kind: "error",
+        text: "暂无可用的发件邮箱，请先在「邮件设置」里绑定并启用邮箱；也可以改用「仅记录」。",
+      });
+      return;
+    }
+    const contactEmail = contacts.find((contact) => contact.id === item.contactId)?.email || "";
+    setReplyPrefill({
+      to: contactEmail || primaryContactEmail,
+      subject: item.subject.startsWith("Re:") ? item.subject : `Re: ${item.subject}`,
+      body: content,
+      crmAccountId: account.id,
+    });
+    setComposeOpen(true);
+  }
+
+  /** 仅记录：不真正发信，把回复内容存成一条「出 / 邮件」联系记录 */
   function handleQuickReply(item: InteractionRow) {
     const content = replyDraft.trim();
     if (!content) {
@@ -1289,11 +1452,7 @@ export function AccountDetailClient({
               role="tab"
               aria-selected={item.key === tab}
               className={item.key === tab ? subNavActive : subNavIdle}
-              onClick={() => {
-                setTab(item.key);
-                setEditing(false);
-                setNotice(null);
-              }}
+              onClick={() => switchTab(item.key)}
             >
               {item.label}
               {item.stage ? <span className="ml-1 text-[10px] text-zinc-400">{item.stage}</span> : null}
@@ -2061,7 +2220,7 @@ export function AccountDetailClient({
                           onMouseDown={(event) => startLogResize(column.key, event)}
                           className="group absolute right-0 top-1/2 z-10 flex h-5 w-3 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
                         >
-                          <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
+                          <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
                         </span>
                       </div>
                     ))}
@@ -2194,6 +2353,256 @@ export function AccountDetailClient({
             </ul>
           )}
         </section>
+      ) : null}
+
+      {tab === "quotes" ? (
+        <section className={`${card} mt-4`}>
+          <div className={cardHead}>
+            <h2 className={cardTitle}>报价历史</h2>
+            <span className={meta}>共 {quoteHistory.length} 条 · 只读，数据来自报价单</span>
+          </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[12px]">
+                <thead>
+                  <tr className={`border-b border-black/[0.06] text-left ${meta}`}>
+                    <th className="py-2 pr-3 font-medium">报价单号</th>
+                    <th className="py-2 pr-3 font-medium">报价日期</th>
+                    <th className="py-2 pr-3 font-medium">有效期</th>
+                    <th className="py-2 pr-3 font-medium">状态</th>
+                    <th className="py-2 pr-3 font-medium">版本</th>
+                    <th className="py-2 pr-3 text-right font-medium">金额</th>
+                    <th className="py-2 font-medium">合同号</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {quoteHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-10">
+                        <div className={emptyState}>暂无可见的报价记录。</div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  {quoteHistory.map((row) => (
+                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0">
+                      <td className="py-2 pr-3">
+                        <a
+                          className="link-action"
+                          href={`/crm/quotes?q=${encodeURIComponent(row.code)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {row.code}
+                        </a>
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums">{row.quoteDate || "—"}</td>
+                      <td className="py-2 pr-3 tabular-nums">{row.validUntil || "—"}</td>
+                      <td className="py-2 pr-3">{QUOTE_STATUS_LABEL[row.status] ?? row.status}</td>
+                      <td className="py-2 pr-3 tabular-nums">第 {row.revisionNo} 版</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        {moneyText(row.currency, row.totalAmount)}
+                      </td>
+                      <td className="py-2">{row.contractCode || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        </section>
+      ) : null}
+
+      {tab === "deals" ? (
+        <section className={`${card} mt-4`}>
+          <div className={cardHead}>
+            <h2 className={cardTitle}>成交历史</h2>
+            <span className={meta}>共 {dealHistory.length} 条 · 只读，数据来自合同</span>
+          </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[12px]">
+                <thead>
+                  <tr className={`border-b border-black/[0.06] text-left ${meta}`}>
+                    <th className="py-2 pr-3 font-medium">合同号</th>
+                    <th className="py-2 pr-3 font-medium">签约日期</th>
+                    <th className="py-2 pr-3 font-medium">最迟装运</th>
+                    <th className="py-2 pr-3 font-medium">合同状态</th>
+                    <th className="py-2 pr-3 font-medium">执行进度</th>
+                    <th className="py-2 text-right font-medium">金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dealHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-10">
+                        <div className={emptyState}>暂无可见的成交记录。</div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  {dealHistory.map((row) => (
+                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0">
+                      <td className="py-2 pr-3">
+                        <a
+                          className="link-action"
+                          href={`/crm/contracts?q=${encodeURIComponent(row.code)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {row.code}
+                        </a>
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums">{row.contractDate}</td>
+                      <td className="py-2 pr-3 tabular-nums">{row.latestShipDate || "—"}</td>
+                      <td className="py-2 pr-3">{CONTRACT_STATUS_LABEL[row.status] ?? row.status}</td>
+                      <td className="py-2 pr-3">
+                        {EXECUTION_LABEL[row.executionStatus] ?? row.executionStatus}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">
+                        {moneyText(row.currency, row.totalAmount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        </section>
+      ) : null}
+
+      {tab === "shipments" ? (
+        <section className={`${card} mt-4`}>
+          <div className={cardHead}>
+            <h2 className={cardTitle}>出运历史</h2>
+            <span className={meta}>共 {shipmentHistory.length} 条 · 只读，数据来自出货记录</span>
+          </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[12px]">
+                <thead>
+                  <tr className={`border-b border-black/[0.06] text-left ${meta}`}>
+                    <th className="py-2 pr-3 font-medium">出货日期</th>
+                    <th className="py-2 pr-3 font-medium">合同号</th>
+                    <th className="py-2 pr-3 font-medium">发票号</th>
+                    <th className="py-2 pr-3 font-medium">运输方式</th>
+                    <th className="py-2 pr-3 font-medium">装运港 → 目的港</th>
+                    <th className="py-2 text-right font-medium">出货金额</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shipmentHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-10">
+                        <div className={emptyState}>暂无可见的出运记录。</div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  {shipmentHistory.map((row) => (
+                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0">
+                      <td className="py-2 pr-3 tabular-nums">{row.shipDate}</td>
+                      <td className="py-2 pr-3">
+                        <a
+                          className="link-action"
+                          href={`/crm/contracts/shipments?contractCode=${encodeURIComponent(row.contractCode)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {row.contractCode}
+                        </a>
+                      </td>
+                      <td className="py-2 pr-3">{row.invoiceNo || "—"}</td>
+                      <td className="py-2 pr-3">{row.transportMode || "—"}</td>
+                      <td className="py-2 pr-3">
+                        {[row.portLoading, row.portDestination].filter(Boolean).join(" → ") || "—"}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">{moneyText(row.currency, row.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        </section>
+      ) : null}
+
+      {tab === "samples" ? (
+        <section className={`${card} mt-4`}>
+          <div className={cardHead}>
+            <h2 className={cardTitle}>寄样历史</h2>
+            <span className={meta}>共 {sampleHistory.length} 条 · 只读，数据来自样品寄样单</span>
+          </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[12px]">
+                <thead>
+                  <tr className={`border-b border-black/[0.06] text-left ${meta}`}>
+                    <th className="py-2 pr-3 font-medium">寄样单号</th>
+                    <th className="py-2 pr-3 font-medium">寄出日期</th>
+                    <th className="py-2 pr-3 font-medium">类型</th>
+                    <th className="py-2 pr-3 font-medium">收件人</th>
+                    <th className="py-2 pr-3 font-medium">快递公司 / 单号</th>
+                    <th className="py-2 pr-3 font-medium">状态</th>
+                    <th className="py-2 pr-3 text-right font-medium">样品费</th>
+                    <th className="py-2 text-right font-medium">快递费</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sampleHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-3 py-10">
+                        <div className={emptyState}>暂无可见的寄样记录。</div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  {sampleHistory.map((row) => (
+                    <tr key={row.id} className="border-b border-black/[0.04] last:border-0">
+                      <td className="py-2 pr-3">
+                        <a
+                          className="link-action"
+                          href={`/crm/samples?q=${encodeURIComponent(row.code)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {row.code}
+                        </a>
+                        {row.itemCount > 0 ? (
+                          <span className="ml-1.5 text-[11px] text-zinc-400">{row.itemCount} 项</span>
+                        ) : null}
+                      </td>
+                      <td className="py-2 pr-3 tabular-nums">{row.shipDate || "—"}</td>
+                      <td className="py-2 pr-3">{SAMPLE_TARGET_TEXT[row.targetType] ?? row.targetType}</td>
+                      <td className="py-2 pr-3">{row.receiverName || "—"}</td>
+                      <td className="py-2 pr-3">
+                        {[row.courierCompany, row.trackingNo].filter(Boolean).join(" / ") || "—"}
+                      </td>
+                      <td className="py-2 pr-3">{SAMPLE_STATUS_TEXT[row.status] ?? row.status}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        {moneyText(row.currency, row.sampleFee)}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">{row.courierFee}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+        </section>
+      ) : null}
+
+      {tab === "complaints" ? (
+        <AccountComplaintsTab
+          accountId={account.id}
+          rows={complaints}
+          canWrite={canComplaintManage}
+        />
+      ) : null}
+
+      {tab === "banks" ? (
+        <AccountBankTab
+          accountId={account.id}
+          rows={bankAccounts}
+          canWrite={canCreditPolicy}
+          canReveal={canCreditRead}
+        />
+      ) : null}
+
+      {tab === "insurance" ? (
+        <AccountInsuranceTab
+          accountId={account.id}
+          rows={creditInsurances}
+          canWrite={canCreditPolicy}
+        />
       ) : null}
 
       {tab === "history" ? (
@@ -2729,21 +3138,31 @@ export function AccountDetailClient({
                     value={replyDraft}
                     onChange={(event) => setReplyDraft(event.target.value)}
                     maxLength={4000}
-                    placeholder="输入回复内容，保存后会生成一条「出 / 邮件」联系记录"
+                    placeholder="输入回复内容；可写信发送，也可只记录为联系历史"
                     className={`${input} mt-2 min-h-[96px]`}
                   />
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-zinc-400">
-                      邮件发送尚未接入，先记录回复内容，便于后续跟进。
+                      「写信并发送」会打开邮件抽屉真实发信；「仅记录」只写入一条「出 / 邮件」联系记录。
                     </span>
-                    <button
-                      type="button"
-                      className={btnBlue}
-                      disabled={pending || !replyDraft.trim()}
-                      onClick={() => handleQuickReply(detailLog)}
-                    >
-                      保存回复
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        className={btnGhost}
+                        disabled={pending || !replyDraft.trim()}
+                        onClick={() => handleQuickReply(detailLog)}
+                      >
+                        仅记录
+                      </button>
+                      <button
+                        type="button"
+                        className={btnBlue}
+                        disabled={pending || !replyDraft.trim()}
+                        onClick={() => openComposeFromReply(detailLog)}
+                      >
+                        写信并发送
+                      </button>
+                    </div>
                   </div>
                 </section>
               ) : null}
@@ -2865,11 +3284,17 @@ export function AccountDetailClient({
         open={composeOpen}
         accounts={mailAccounts}
         crmOptions={mailCrmOptions}
-        prefill={{ to: primaryContactEmail, crmAccountId: account.id }}
+        prefill={replyPrefill ?? { to: primaryContactEmail, crmAccountId: account.id }}
         recipientOptions={mailRecipientOptions}
         library={mailLibrary}
-        onClose={() => setComposeOpen(false)}
-        onCompleted={() => router.refresh()}
+        onClose={() => {
+          setComposeOpen(false);
+          setReplyPrefill(null);
+        }}
+        onCompleted={() => {
+          setReplyPrefill(null);
+          router.refresh();
+        }}
       />
     </div>
   );

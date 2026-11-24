@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { usePermission } from "@/components/permissions/usePermission";
 import { BrandMark } from "@/components/brand/BrandMark";
@@ -20,6 +20,7 @@ interface ShellProps {
   memberships: DepartmentOption[];
   pendingApprovals: number;
   pendingClaimApprovals: number;
+  pendingReminders: number;
   pendingWorkReviews: number;
   children: ReactNode;
 }
@@ -33,6 +34,7 @@ export function Shell({
   memberships,
   pendingApprovals,
   pendingClaimApprovals,
+  pendingReminders,
   pendingWorkReviews,
   children,
 }: ShellProps) {
@@ -40,6 +42,8 @@ export function Shell({
   const pathname = usePathname();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement | null>(null);
 
   const chatLink = can("skill:use") ? (
     <Link
@@ -82,7 +86,7 @@ export function Shell({
 
   const crmLink = can("crm:read") ? (
     <Link
-      href="/crm/accounts"
+      href="/crm"
       className={`nav-item${pathname.startsWith("/crm") ? " is-active" : ""}`}
       aria-current={pathname.startsWith("/crm") ? "page" : undefined}
     >
@@ -135,6 +139,31 @@ export function Shell({
     </Link>
   );
 
+  const canReminder = can("crm:reminder_read");
+  const approvalTotal = pendingApprovals + pendingClaimApprovals;
+  const reminderTotal = canReminder ? pendingReminders : 0;
+  const bellTotal = approvalTotal + reminderTotal;
+  const showBell = can("member:manage") || pendingClaimApprovals > 0 || reminderTotal > 0;
+
+  const bellItems = [
+    can("member:manage") || pendingApprovals > 0
+      ? { key: "approvals", label: "交接审批", count: pendingApprovals, href: "/me/approvals" }
+      : null,
+    can("member:manage") || pendingClaimApprovals > 0
+      ? {
+          key: "claims",
+          label: "客户领用申请",
+          count: pendingClaimApprovals,
+          href: "/me/approvals",
+        }
+      : null,
+    canReminder
+      ? { key: "reminders", label: "提醒中心", count: pendingReminders, href: "/crm/reminders" }
+      : null,
+  ].filter(
+    (item): item is { key: string; label: string; count: number; href: string } => item !== null,
+  );
+
   const navContent = (
     <>
       {chatLink}
@@ -166,12 +195,26 @@ export function Shell({
       }
       if (event.key === "Escape") {
         setDrawerOpen(false);
+        setBellOpen(false);
       }
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!bellOpen) {
+      return;
+    }
+    function onMouseDown(event: MouseEvent) {
+      if (bellRef.current && !bellRef.current.contains(event.target as Node)) {
+        setBellOpen(false);
+      }
+    }
+    window.addEventListener("mousedown", onMouseDown);
+    return () => window.removeEventListener("mousedown", onMouseDown);
+  }, [bellOpen]);
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -226,34 +269,52 @@ export function Shell({
               </kbd>
             </button>
 
-            {can("member:manage") || pendingClaimApprovals > 0 ? (
-              <Link
-                href={
-                  pendingApprovals > 0 || can("member:manage")
-                    ? "/me/approvals"
-                    : "/crm/pool"
-                }
-                className="topbar-bell"
-                aria-label={
-                  pendingApprovals + pendingClaimApprovals > 0
-                    ? `审批提醒，${pendingApprovals + pendingClaimApprovals} 条待处理`
-                    : "审批中心"
-                }
-                title={
-                  pendingClaimApprovals > 0
-                    ? `审批中心 · 含 ${pendingClaimApprovals} 条客户领用申请`
-                    : "审批中心"
-                }
-              >
-                <BellIcon size={18} />
-                {pendingApprovals + pendingClaimApprovals > 0 ? (
-                  <span className="topbar-bell-count">
-                    {pendingApprovals + pendingClaimApprovals > 99
-                      ? "99+"
-                      : pendingApprovals + pendingClaimApprovals}
-                  </span>
+            {showBell ? (
+              <div className="relative" ref={bellRef}>
+                <button
+                  type="button"
+                  className="topbar-bell"
+                  aria-haspopup="menu"
+                  aria-expanded={bellOpen}
+                  aria-label={bellTotal > 0 ? `待办提醒，${bellTotal} 条待处理` : "待办中心"}
+                  title={bellTotal > 0 ? `待办提醒 · ${bellTotal} 条待处理` : "待办中心"}
+                  onClick={() => setBellOpen((current) => !current)}
+                >
+                  <BellIcon size={18} />
+                  {bellTotal > 0 ? (
+                    <span className="topbar-bell-count">
+                      {bellTotal > 99 ? "99+" : bellTotal}
+                    </span>
+                  ) : null}
+                </button>
+
+                {bellOpen ? (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
+                  >
+                    <p className="px-3 py-1.5 text-[11px] font-semibold text-zinc-400">待办</p>
+                    {bellItems.map((item) => (
+                      <Link
+                        key={item.key}
+                        href={item.href}
+                        role="menuitem"
+                        onClick={() => setBellOpen(false)}
+                        className="flex items-center justify-between rounded-lg px-3 py-2 text-[13px] text-zinc-700 transition-colors hover:bg-apple-canvas hover:text-zinc-900"
+                      >
+                        <span>{item.label}</span>
+                        <span
+                          className={`text-[11px] tabular-nums ${
+                            item.count > 0 ? "font-semibold text-rose-600" : "text-zinc-400"
+                          }`}
+                        >
+                          {item.count > 99 ? "99+" : item.count}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
                 ) : null}
-              </Link>
+              </div>
             ) : null}
 
             <button

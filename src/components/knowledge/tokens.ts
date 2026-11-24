@@ -50,6 +50,21 @@ export const cardTitle = "text-base font-semibold tracking-tight text-zinc-900";
 export const cardDesc = "mb-4 text-[13px] leading-relaxed text-zinc-500";
 export const divider = "my-4 h-px bg-black/[0.04]";
 
+/**
+ * 数据表格：统一面板内用发丝线分隔同级行（`divide-y`），悬停只提亮底色。
+ * 行不位移、不加边框，避免把"可读表格"变成"碎片卡片墙"。
+ */
+export const tableRow = "group grid items-center py-2.5 transition-colors hover:bg-apple-hover-tint";
+/** 表格右侧固定操作列：跟随行悬停同步底色，并用内阴影压出发丝分隔 */
+export const tableStickyCell =
+  "sticky right-0 z-10 flex items-center justify-end bg-white pl-2 shadow-[inset_1px_0_0_rgba(0,0,0,0.04)] transition-colors group-hover:bg-apple-hover-tint";
+/** <th> 右侧固定操作列：发丝内阴影分隔，背景与表头一致 */
+export const tableStickyTh =
+  "sticky right-0 z-[2] bg-white shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]";
+/** <td> 右侧固定操作列：跟随行悬停同步底色，内边距由各表自行补 */
+export const tableStickyTd =
+  "sticky right-0 z-[2] bg-white shadow-[inset_1px_0_0_rgba(0,0,0,0.05)] transition-colors group-hover:bg-apple-hover-tint";
+
 export const formGrid = "grid gap-3.5 sm:grid-cols-2";
 export const fieldLabel = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
 /**
@@ -61,14 +76,14 @@ const inputBase =
 export const input = `w-full ${inputBase}`;
 export const inputInline = inputBase;
 export const fileInput =
-  "w-full rounded-2xl bg-apple-canvas px-3 py-2 text-[13px] text-zinc-600 file:mr-3 file:rounded-xl file:border-0 file:bg-[#eef0f4] file:px-3.5 file:py-1.5 file:text-[12px] file:font-medium file:text-zinc-900 hover:file:bg-[#e6e9ee]";
+  "w-full rounded-2xl bg-apple-canvas px-3 py-2 text-[13px] text-zinc-600 file:mr-3 file:rounded-xl file:border-0 file:bg-apple-hover-strong file:px-3.5 file:py-1.5 file:text-[12px] file:font-medium file:text-zinc-900 hover:file:bg-apple-hover-deep";
 
 export const actions = "mt-4 flex flex-wrap items-center gap-2.5";
 const btn =
   "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 export const btnDark = `${btn} bg-zinc-900 text-white hover:bg-black`;
 export const btnBlue = `${btn} bg-apple-blue text-white hover:bg-apple-blue-hover`;
-export const btnGhost = `${btn} bg-apple-canvas text-zinc-800 hover:bg-[#eef0f4]`;
+export const btnGhost = `${btn} bg-apple-canvas text-zinc-800 hover:bg-apple-hover-strong`;
 export const linkBtn =
   "rounded-lg px-1 py-1 text-[13px] text-apple-blue transition-opacity hover:underline hover:opacity-75 disabled:cursor-default disabled:text-zinc-500 disabled:no-underline";
 

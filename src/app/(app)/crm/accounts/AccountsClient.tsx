@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useRef, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
+import { Fragment, useEffect, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
 
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
 import {
   actions,
   badge,
@@ -23,6 +24,8 @@ import {
   pageSubtitle,
   pageTitle,
   pageWrap,
+  tableRow,
+  tableStickyCell,
 } from "@/components/knowledge/tokens";
 import {
   DEFAULT_RELEASE_REASON_CODE,
@@ -41,12 +44,16 @@ import {
 import { AccountQueryControls } from "./AccountQueryControls";
 import { ColumnSettingsModal } from "./ColumnSettingsModal";
 import {
+  ACCOUNT_ACTION_COLUMN_KEY,
   ACCOUNT_COLUMN_DEFINITIONS,
   accountColumn,
+  accountColumnMinWidth,
+  sumMinWidths,
   useAccountColumnSettings,
   type AccountColumnKey,
+  type AccountColumnSetting,
 } from "./accountColumns";
-import type { AccountFilters } from "./query";
+import type { AccountFilters, AccountSavedView } from "./query";
 
 export interface AccountRow {
   id: string;
@@ -107,7 +114,7 @@ const CONTACT_STATUS: Record<string, { label: string; tone: "ok" | "warn" | "err
 const rowBtn =
   "whitespace-nowrap rounded-lg px-2.5 py-1 text-[12px] font-medium transition-all duration-150 active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100";
 const rowPrimary = `${rowBtn} bg-apple-blue text-white hover:bg-apple-blue-hover`;
-const rowGhost = `${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-[#eef0f4]`;
+const rowGhost = `${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-apple-hover-tint`;
 /** 待办类动作（如领用审批）用琥珀色提醒，避免被常规按钮淹没 */
 const rowNotice =
   `${rowBtn} bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200 hover:bg-amber-100`;
@@ -163,28 +170,36 @@ type DialogState =
 
 /**
  * 列配置尚未从 localStorage 读完时的骨架屏。
- * 先不渲染真实表头/单元格，避免 SSR 默认全量列与本地配置列之间发生闪跳。
+ * 先不渲染真实表头/单元格，避免 SSR 默认全量列与本地配置列之间发生闪跳；
+ * 列数与真实可见列保持一致，切换时不会出现宽度跳变。
  */
-function TableSkeleton({ rows }: { rows: number }) {
+function TableSkeleton({ rows, columns }: { rows: number; columns: number }) {
   const count = Math.min(Math.max(rows, 6), 50);
+  const columnCount = Math.min(Math.max(columns, 1), 10);
+  const template = `repeat(${columnCount}, minmax(0, 1fr))`;
   return (
     <div role="status" aria-label="正在读取列配置" className="animate-pulse">
       <div
         aria-hidden="true"
-        className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1"
+        className="grid items-center gap-4 border-b border-black/[0.05] pb-3 pt-1"
+        style={{ gridTemplateColumns: template }}
       >
-        {Array.from({ length: 6 }).map((_, index) => (
+        {Array.from({ length: columnCount }).map((_, index) => (
           <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
         ))}
       </div>
       <ul aria-hidden="true" className="divide-y divide-black/[0.04]">
         {Array.from({ length: count }).map((_, rowIndex) => (
-          <li key={rowIndex} className="grid grid-cols-6 items-center gap-4 py-3">
-            {Array.from({ length: 6 }).map((_, colIndex) => (
+          <li
+            key={rowIndex}
+            className="grid items-center gap-4 py-3"
+            style={{ gridTemplateColumns: template }}
+          >
+            {Array.from({ length: columnCount }).map((_, colIndex) => (
               <span
                 key={colIndex}
                 className={`h-3 rounded-full bg-black/[0.05] ${
-                  colIndex === 0 ? "w-3/4" : colIndex === 5 ? "w-1/2" : "w-2/3"
+                  colIndex === 0 ? "w-3/4" : colIndex === columnCount - 1 ? "w-1/2" : "w-2/3"
                 }`}
               />
             ))}
@@ -222,6 +237,7 @@ export function AccountsClient({
   members,
   claimRequests,
   dictOptions,
+  savedViews,
 }: {
   accounts: AccountRow[];
   view: PoolView;
@@ -243,6 +259,7 @@ export function AccountsClient({
   members: AssignCandidate[];
   claimRequests: ClaimRequestView[];
   dictOptions: CrmDictionaryFieldOptions;
+  savedViews: AccountSavedView[];
 }) {
   const router = useRouter();
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -339,13 +356,23 @@ export function AccountsClient({
   const {
     settings: columnSettings,
     setSettings: setColumnSettings,
-    clampWidth,
     ready: columnsReady,
   } = view === "mine" ? accountColumnState : poolColumnState;
   const [poolColumnsOpen, setPoolColumnsOpen] = useState(false);
-  const resizeRef = useRef<{ key: AccountColumnKey; startX: number; startWidth: number } | null>(
-    null,
-  );
+  // 表格可用宽度：驱动列宽动态上限、拖动级联与「确认列设置后铺满」
+  const { ref: tableAreaRef, width: tableViewportWidth } = useColumnViewport<HTMLDivElement>();
+  const [layoutReady, setLayoutReady] = useState(false);
+
+  // 读取完列配置且拿到容器宽度后，把可见列铺满表格；首帧完成前先展示骨架屏
+  useEffect(() => {
+    if (!columnsReady || tableViewportWidth <= 0) {
+      return;
+    }
+    setColumnSettings((current) =>
+      fitColumnWidths(current, tableViewportWidth, accountColumnMinWidth),
+    );
+    setLayoutReady(true);
+  }, [columnsReady, tableViewportWidth, setColumnSettings]);
 
   // 行内操作菜单是 fixed 定位，滚动、缩放或点到别处即收起，避免菜单漂在错误位置
   useEffect(() => {
@@ -402,35 +429,58 @@ export function AccountsClient({
     setRowMenu({ accountId, top, left, items });
   }
 
-  function startResize(key: AccountColumnKey, event: ReactMouseEvent<HTMLElement>) {
-    event.preventDefault();
-    const width = columnSettings.find((item) => item.key === key)?.width ?? accountColumn(key).width;
-    resizeRef.current = { key, startX: event.clientX, startWidth: width };
-    function onMove(moveEvent: MouseEvent) {
-      const state = resizeRef.current;
-      if (!state) {
-        return;
-      }
-      const next = clampWidth(state.key, state.startWidth + moveEvent.clientX - state.startX);
-      setColumnSettings((current) =>
-        current.map((item) => (item.key === state.key ? { ...item, width: next } : item)),
-      );
-    }
-    function onUp() {
-      resizeRef.current = null;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    }
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+  /**
+   * 列宽夹取：所有列（含操作列）下限统一 64px；上限按
+   * 「可用宽度 - 其余可见列最小宽度」动态计算，隐藏列不再占用空间。
+   */
+  function clampColumnWidth(key: AccountColumnKey, width: number): number {
+    const column = accountColumn(key);
+    const upper =
+      tableViewportWidth > 0
+        ? Math.max(column.minWidth, tableViewportWidth - sumMinWidths(columnSettings, key))
+        : 4000;
+    return Math.max(column.minWidth, Math.min(upper, Math.round(width)));
+  }
+
+  // 拖动时把宽度差级联转移给相邻可见列，保证总宽不变、表格始终铺满
+  const startResize = useColumnResize(columnSettings, setColumnSettings, clampColumnWidth, {
+    cascade: true,
+    minWidthFor: accountColumnMinWidth,
+  });
+
+  /** 应用列显示设置：确认后按当前容器宽度重新铺满，避免右侧留白 */
+  function applyColumnSettings(next: AccountColumnSetting[]) {
+    setColumnSettings(fitColumnWidths(next, tableViewportWidth, accountColumnMinWidth));
   }
 
   // 客户查询页与公共池各用一份列配置；最后分管人仅公共池展示
-  const shownColumns = columnSettings
+  const visibleColumns = columnSettings
     .filter((setting) => setting.visible)
     .map((setting) => ({ ...accountColumn(setting.key), width: setting.width }));
-  const gridTemplate = `${shownColumns.map((column) => `${column.width}px`).join(" ")} 1fr`;
-  const gridMinWidth = shownColumns.reduce((total, column) => total + column.width, 0) + 140;
+  const dataColumns = visibleColumns.filter(
+    (column) => column.key !== ACCOUNT_ACTION_COLUMN_KEY,
+  );
+  const actionColumn =
+    visibleColumns.find((column) => column.key === ACCOUNT_ACTION_COLUMN_KEY) ??
+    accountColumn(ACCOUNT_ACTION_COLUMN_KEY);
+  const gridTemplate = `${dataColumns
+    .map((column) => `${column.width}px`)
+    .join(" ")} ${actionColumn.width}px`;
+  const gridMinWidth = visibleColumns.reduce((total, column) => total + column.width, 0);
+
+  // 列设置弹窗的宽度上限同样按可用宽度换算，操作列与普通列一致可调
+  const columnMaxWidth =
+    tableViewportWidth > 0
+      ? Math.max(
+          accountColumnMinWidth(ACCOUNT_ACTION_COLUMN_KEY),
+          tableViewportWidth -
+            accountColumnMinWidth(ACCOUNT_ACTION_COLUMN_KEY) * Math.max(0, visibleColumns.length - 1),
+        )
+      : 4000;
+  const columnDefinitions = ACCOUNT_COLUMN_DEFINITIONS.map((definition) => ({
+    ...definition,
+    maxWidth: Math.max(definition.minWidth, columnMaxWidth),
+  }));
 
   function renderCell(account: AccountRow, key: AccountColumnKey) {
     const status = CONTACT_STATUS[account.contactStatus] ?? {
@@ -459,7 +509,11 @@ export function AccountsClient({
           </div>
         );
       case "code":
-        return <span className="truncate text-[11px] text-zinc-400">{account.code}</span>;
+        return (
+          <span className="truncate text-[11px] tabular-nums text-zinc-400" title={account.code}>
+            {account.code}
+          </span>
+        );
       case "grade":
         return account.grade ? (
           <span className={gradeBadge(account.grade)}>{account.grade} 级</span>
@@ -506,7 +560,7 @@ export function AccountsClient({
         );
       case "createdAt":
         return (
-          <span className="whitespace-nowrap text-[11px] text-zinc-400">
+          <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
             {formatDate(account.createdAt)}
           </span>
         );
@@ -651,9 +705,38 @@ export function AccountsClient({
         </div>
         <div className={actions}>
           {view === "mine" ? (
-            <span className={badge(cap && held >= cap ? "warn" : "muted")}>
-              持有 {held} / {cap && cap > 0 ? cap : "不限"}
-            </span>
+            cap && cap > 0 ? (
+              // 私海配额：轻量进度条代替纯文字徽章，数字等宽、只用一个强调色
+              <div className="w-40 shrink-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[11px] text-zinc-500">私海持有</span>
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      held >= cap ? "text-amber-600" : "text-zinc-900"
+                    }`}
+                  >
+                    {held} / {cap}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={`私海客户持有 ${held} / ${cap}`}
+                  aria-valuemin={0}
+                  aria-valuemax={cap}
+                  aria-valuenow={Math.min(held, cap)}
+                  className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]"
+                >
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${
+                      held >= cap ? "bg-amber-500" : "bg-apple-blue"
+                    }`}
+                    style={{ width: `${Math.min(100, Math.round((held / cap) * 100))}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <span className={badge("muted")}>持有 {held} / 不限</span>
+            )
           ) : null}
           {/* 列表按可见范围返回，持有只算本人：两者不同时显式标出，避免把可见条数误读成持有量 */}
           {view === "mine" && total !== held ? (
@@ -671,7 +754,9 @@ export function AccountsClient({
           productOptions={productFilterOptions}
           owners={owners}
           columns={columnSettings}
-          onColumnsChange={setColumnSettings}
+          definitions={columnDefinitions}
+          onColumnsChange={applyColumnSettings}
+          views={savedViews}
         />
       ) : (
       <form
@@ -752,7 +837,7 @@ export function AccountsClient({
           </div>
           <button
             type="button"
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-[#eef0f4]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint"
             onClick={() => setPoolColumnsOpen(true)}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -772,10 +857,12 @@ export function AccountsClient({
       <ColumnSettingsModal
         open={poolColumnsOpen}
         columns={poolColumnState.settings}
-        definitions={ACCOUNT_COLUMN_DEFINITIONS}
+        definitions={columnDefinitions}
         onClose={() => setPoolColumnsOpen(false)}
         onConfirm={(next) => {
-          poolColumnState.setSettings(next);
+          poolColumnState.setSettings(
+            fitColumnWidths(next, tableViewportWidth, accountColumnMinWidth),
+          );
           setPoolColumnsOpen(false);
         }}
       />
@@ -791,35 +878,52 @@ export function AccountsClient({
       ) : null}
 
       <section className={`${card} mt-4`}>
-        {!columnsReady ? (
-          <TableSkeleton rows={accounts.length} />
+        <div ref={tableAreaRef} className="min-w-0">
+        {!layoutReady ? (
+          <TableSkeleton rows={accounts.length} columns={visibleColumns.length} />
         ) : (
-        <div className="relative animate-[fade-in_0.2s_ease]">
-          <div className="overflow-x-auto">
+        <div className="relative min-w-0 animate-[fade-in_0.2s_ease]">
+          <div className="min-w-0 overflow-x-auto">
             <div style={{ minWidth: gridMinWidth }}>
               <div
                 className="grid items-center border-b border-black/[0.06] pb-2 text-[11px] font-medium text-zinc-400"
                 style={{ gridTemplateColumns: gridTemplate }}
               >
-                {shownColumns.map((column, index) => (
+                {dataColumns.map((column, index) => (
                   <div
                     key={column.key}
                     className={`relative flex min-w-0 items-center pr-3 ${index === 0 ? "" : "pl-3"}`}
                   >
                     <span className="truncate">{column.label}</span>
-                    <span
-                      role="separator"
-                      aria-label={`调整${column.label}列宽`}
-                      onMouseDown={(event) => startResize(column.key, event)}
-                      className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
-                    >
-                      <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
-                    </span>
+                    {index < dataColumns.length - 1 ? (
+                      <span
+                        role="separator"
+                        aria-label={`调整${column.label}列宽`}
+                        onMouseDown={(event) => startResize(column.key, event)}
+                        className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
+                      >
+                        <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
+                      </span>
+                    ) : null}
                   </div>
                 ))}
-                <div className="sticky right-0 z-10 flex items-center justify-end gap-2 bg-white pl-2 shadow-[inset_1px_0_0_rgba(0,0,0,0.04)]">
-                  <span className="text-[11px] font-normal text-zinc-400">{total} 条</span>
-                  <span>操作</span>
+                <div className={`${tableStickyCell} gap-2`}>
+                  <span
+                    role="separator"
+                    aria-label="调整操作列列宽"
+                    title="拖动调整操作列宽"
+                    onMouseDown={(event) => startResize(ACCOUNT_ACTION_COLUMN_KEY, event, -1)}
+                    className="group absolute left-0 top-1/2 z-10 flex h-5 w-2 -translate-x-1/2 -translate-y-1/2 cursor-col-resize items-center justify-center"
+                  >
+                    <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
+                  </span>
+                  <span
+                    className="min-w-0 truncate text-[11px] font-normal tabular-nums text-zinc-400"
+                    title={`共 ${total} 条`}
+                  >
+                    {total} 条
+                  </span>
+                  <span className="shrink-0">操作</span>
                 </div>
               </div>
 
@@ -899,10 +1003,10 @@ export function AccountsClient({
                     return (
                       <li
                         key={account.id}
-                        className="grid items-center py-2.5"
+                        className={tableRow}
                         style={{ gridTemplateColumns: gridTemplate }}
                       >
-                        {shownColumns.map((column, index) => (
+                        {dataColumns.map((column, index) => (
                           <div
                             key={column.key}
                             className={`min-w-0 overflow-hidden pr-3 ${index === 0 ? "" : "pl-3"}`}
@@ -910,7 +1014,7 @@ export function AccountsClient({
                             {renderCell(account, column.key)}
                           </div>
                         ))}
-                        <div className="sticky right-0 z-10 flex items-center justify-end gap-1.5 bg-white pl-2 shadow-[inset_1px_0_0_rgba(0,0,0,0.04)]">
+                        <div className={`${tableStickyCell} gap-1.5`}>
                           {view === "pool" && account.poolStatus === "public" && canAssign && approvableClaims.length > 0 ? (
                             <button
                               type="button"
@@ -945,9 +1049,10 @@ export function AccountsClient({
           </div>
         </div>
         )}
+        </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-          <span className={meta}>
+          <span className={`${meta} tabular-nums`}>
             共 {total} 条 · 第 {page} / {pageCount} 页
           </span>
           <div className="flex items-center gap-2">

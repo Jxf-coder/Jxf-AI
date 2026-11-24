@@ -4,21 +4,24 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import {
+  Bookmark,
+  BookmarkPlus,
   ChevronDown,
   Filter,
   Plus,
   Search,
   SlidersHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
 
+import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { btnBlue, btnGhost } from "@/components/knowledge/tokens";
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
 
-import { ColumnSettingsModal } from "./ColumnSettingsModal";
-import { ACCOUNT_COLUMN_DEFINITIONS, type AccountColumnSetting } from "./accountColumns";
+import { ColumnSettingsModal, type ColumnSettingDef } from "./ColumnSettingsModal";
+import type { AccountColumnKey, AccountColumnSetting } from "./accountColumns";
+import { deleteAccountView, saveAccountView } from "./view-actions";
 import {
   ADVANCED_FIELDS,
   advancedField,
@@ -27,6 +30,7 @@ import {
   parseAdvancedParam,
   serializeAdvancedParam,
   type AccountFilters,
+  type AccountSavedView,
   type AdvancedCondition,
   type AdvancedFieldKey,
   type AdvancedOperator,
@@ -51,12 +55,12 @@ interface QueryDraft {
 }
 
 const FILTER_INPUT =
-  "h-9 w-full rounded-xl border-0 bg-[#F5F5F7] px-3 text-[12.5px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas px-3 text-[12.5px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 const FIELD_LABEL = "mb-1 block text-[11px] font-medium text-zinc-500";
 /** 下拉框与输入框等高：内层 select 由全局样式控制，这里用子选择器压到 h-9 */
 const SELECT_COMPACT = "w-full [&>select]:!h-9 [&>select]:!rounded-xl";
 const GHOST_ACTION =
-  "inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-all duration-150 hover:bg-[#eef0f4] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
+  "inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-all duration-150 hover:bg-apple-hover-tint active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 const PRIMARY_ACTION =
   "inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-all duration-150 hover:bg-apple-blue-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 
@@ -88,14 +92,18 @@ export function AccountQueryControls({
   productOptions,
   owners,
   columns,
+  definitions,
   onColumnsChange,
+  views,
 }: {
   filters: AccountFilters;
   dictOptions: CrmDictionaryFieldOptions;
   productOptions: string[];
   owners: OwnerOption[];
   columns: AccountColumnSetting[];
+  definitions: ColumnSettingDef<AccountColumnKey>[];
   onColumnsChange: (next: AccountColumnSetting[]) => void;
+  views: AccountSavedView[];
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState<QueryDraft>(() => draftFromFilters(filters));
@@ -106,6 +114,13 @@ export function AccountQueryControls({
   const [moreOpen, setMoreOpen] = useState(() => hasSecondaryFilters(draftFromFilters(filters)));
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [viewsOpen, setViewsOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [viewName, setViewName] = useState("");
+  const [viewBusy, setViewBusy] = useState(false);
+  const [viewNotice, setViewNotice] = useState<{ kind: "info" | "error"; text: string } | null>(
+    null,
+  );
 
   // 导航后（查询/重置/翻页）让草稿回到已生效的条件
   useEffect(() => {
@@ -134,6 +149,15 @@ export function AccountQueryControls({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [advancedOpen]);
+
+  // 视图保存/删除的提示只短暂停留，避免长期占位
+  useEffect(() => {
+    if (!viewNotice) {
+      return;
+    }
+    const timer = window.setTimeout(() => setViewNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [viewNotice]);
 
   function buildUrl(nextDraft: QueryDraft, nextAdvanced: AdvancedCondition[]): string {
     const params = new URLSearchParams();
@@ -240,17 +264,46 @@ export function AccountQueryControls({
     setColumnsOpen(false);
   }
 
+  const currentQuery = buildUrl(draft, advanced);
+
+  async function submitSaveView() {
+    const name = viewName.trim();
+    if (!name) {
+      setViewNotice({ kind: "error", text: "请填写视图名称" });
+      return;
+    }
+    setViewBusy(true);
+    const result = await saveAccountView({ name, query: currentQuery });
+    setViewBusy(false);
+    setViewNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    if (result.ok) {
+      setSaveOpen(false);
+      setViewName("");
+      router.refresh();
+    }
+  }
+
+  async function removeView(id: string) {
+    setViewBusy(true);
+    const result = await deleteAccountView(id);
+    setViewBusy(false);
+    setViewNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    if (result.ok) {
+      router.refresh();
+    }
+  }
+
   return (
     <>
-      <section className="mt-4 rounded-2xl border border-black/5 bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-4">
+      <section className="mt-4 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
         <form
           onSubmit={(event) => {
             event.preventDefault();
             submit();
           }}
         >
-          {/* 第一行：最常用的检索条件，始终展示 */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+          {/* 第一行：最常用的检索条件，始终展示；宽屏 6 列，名称占两格 */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             <label>
               <span className={FIELD_LABEL}>客户代码</span>
               <input
@@ -263,7 +316,7 @@ export function AccountQueryControls({
                 }
               />
             </label>
-            <label>
+            <label className="lg:col-span-2">
               <span className={FIELD_LABEL}>客户名称</span>
               <input
                 className={FILTER_INPUT}
@@ -310,7 +363,7 @@ export function AccountQueryControls({
           {/* 其余条件收纳进可折叠区域，按需展开 */}
           {moreOpen ? (
             <div className="mt-2.5 animate-[fade-in_0.18s_ease]">
-              <div className="grid grid-cols-2 gap-2.5 pt-0.5 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2.5 pt-0.5 sm:grid-cols-3 lg:grid-cols-6">
                 <label className="col-span-2">
                   <span className={FIELD_LABEL}>建档时间</span>
                   <div className="flex items-center gap-2">
@@ -357,7 +410,7 @@ export function AccountQueryControls({
                     options={selectOptions("类型", dictOptions.customerType)}
                   />
                 </label>
-                <label>
+                <label className="lg:col-span-2">
                   <span className={FIELD_LABEL}>核心产品</span>
                   <Select
                     className={SELECT_COMPACT}
@@ -376,9 +429,18 @@ export function AccountQueryControls({
           ) : null}
 
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/[0.05] pt-2.5">
-            <span className="text-[11px] text-zinc-400">
+            <span className="text-[11px] tabular-nums text-zinc-400">
               {activeCount > 0 ? `已设置 ${activeCount} 项条件` : "未设置筛选条件"}
             </span>
+            {viewNotice ? (
+              <span
+                className={`text-[11px] ${
+                  viewNotice.kind === "error" ? "text-rose-600" : "text-emerald-600"
+                }`}
+              >
+                {viewNotice.text}
+              </span>
+            ) : null}
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <button type="button" className={GHOST_ACTION} onClick={reset}>
                 重置
@@ -416,6 +478,80 @@ export function AccountQueryControls({
               <button
                 type="button"
                 className={GHOST_ACTION}
+                onClick={() => {
+                  setViewName("");
+                  setSaveOpen(true);
+                }}
+                disabled={activeCount === 0}
+                title={activeCount === 0 ? "先设置筛选条件再保存为视图" : undefined}
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" />
+                保存为视图
+              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  className={GHOST_ACTION}
+                  onClick={() => setViewsOpen((value) => !value)}
+                  aria-haspopup="menu"
+                  aria-expanded={viewsOpen}
+                >
+                  <Bookmark className="h-3.5 w-3.5" />
+                  我的视图
+                  {views.length > 0 ? (
+                    <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600">
+                      {views.length}
+                    </span>
+                  ) : null}
+                </button>
+                {viewsOpen ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="关闭视图列表"
+                      className="fixed inset-0 z-[60] cursor-default"
+                      onClick={() => setViewsOpen(false)}
+                    />
+                    <div className="absolute right-0 top-9 z-[70] w-64 overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1.5 shadow-[0_18px_40px_-16px_rgba(0,0,0,0.28)]">
+                      {views.length === 0 ? (
+                        <p className="px-2 py-3 text-[11px] text-zinc-400">
+                          还没有保存的视图，先设置条件后点「保存为视图」。
+                        </p>
+                      ) : (
+                        <ul className="max-h-72 overflow-y-auto">
+                          {views.map((view) => (
+                            <li key={view.id} className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                className="flex-1 truncate rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-800 transition-colors hover:bg-apple-canvas"
+                                title={view.query}
+                                onClick={() => {
+                                  setViewsOpen(false);
+                                  router.push(view.query);
+                                }}
+                              >
+                                {view.name}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`删除视图 ${view.name}`}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-300 transition-colors hover:bg-white hover:text-rose-600"
+                                disabled={viewBusy}
+                                onClick={() => removeView(view.id)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className={GHOST_ACTION}
                 onClick={() => setColumnsOpen(true)}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -430,40 +566,35 @@ export function AccountQueryControls({
         </form>
       </section>
 
-      {advancedOpen ? (
-        <div className="fixed inset-0 z-[80]" role="dialog" aria-modal="true" aria-label="高级查询">
-          <button
-            type="button"
-            aria-label="关闭"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-            onClick={() => setAdvancedOpen(false)}
-          />
-          <aside className="absolute inset-y-0 right-0 flex w-full max-w-xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-              <div>
-                <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-                  高级查询
-                  <span className="ml-1.5 text-[12px] font-normal text-zinc-400">
-                    （{advanced.length} 条条件）
-                  </span>
-                </h2>
-                <p className="mt-0.5 text-[11px] text-zinc-500">
-                  条件按顺序组合，可用「并且 / 或者」连接；多条条件按先后顺序逐步收窄。
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭"
-                onClick={() => setAdvancedOpen(false)}
-                className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+      <Modal
+        open={advancedOpen}
+        title="高级查询"
+        description={`${advanced.length} 条条件`}
+        onClose={() => setAdvancedOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="mr-auto text-[12px] text-zinc-500 transition-colors hover:text-rose-600 disabled:opacity-40"
+              onClick={() => setAdvanced([])}
+              disabled={advanced.length === 0}
+            >
+              清除全部条件
+            </button>
+            <button type="button" className={btnGhost} onClick={() => setAdvancedOpen(false)}>
+              取消
+            </button>
+            <button type="button" className={btnBlue} onClick={applyAdvanced}>
+              应用查询
+            </button>
+          </>
+        }
+      >
+        <p className="mb-3 text-[12px] leading-relaxed text-zinc-500">
+          条件按顺序组合，可用「并且 / 或者」连接；多条条件按先后顺序逐步收窄。
+        </p>
               {advanced.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-black/10 bg-[#F5F5F7]/60 px-4 py-10 text-center">
+                <div className="rounded-2xl border border-dashed border-black/10 bg-apple-canvas/60 px-4 py-10 text-center">
                   <p className="text-[12px] text-zinc-500">还没有高级条件</p>
                   <p className="mt-1 text-[11px] text-zinc-400">
                     添加一条条件后，可与顶部基础检索一起生效。
@@ -477,7 +608,7 @@ export function AccountQueryControls({
                     return (
                       <li
                         key={condition.id}
-                        className="rounded-2xl border border-black/[0.05] bg-[#F5F5F7] p-3"
+                        className="rounded-2xl border border-black/[0.05] bg-apple-canvas p-3"
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           {index === 0 ? (
@@ -559,49 +690,73 @@ export function AccountQueryControls({
                 </ul>
               )}
 
-              <button
-                type="button"
-                onClick={addCondition}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-2 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-[#eef0f4]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                添加查询条件
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.05] px-5 py-3.5">
-              <button
-                type="button"
-                className="text-[12px] text-zinc-500 transition-colors hover:text-rose-600 disabled:opacity-40"
-                onClick={() => setAdvanced([])}
-                disabled={advanced.length === 0}
-              >
-                清除全部条件
-              </button>
-              <div className="ml-auto flex items-center gap-2">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => setAdvancedOpen(false)}
-                >
-                  取消
-                </button>
-                <button type="button" className={btnBlue} onClick={applyAdvanced}>
-                  应用查询
-                </button>
-              </div>
-            </div>
-          </aside>
-        </div>
-      ) : null}
+        <button
+          type="button"
+          onClick={addCondition}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-2 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          添加查询条件
+        </button>
+      </Modal>
 
       <ColumnSettingsModal
         open={columnsOpen}
         columns={columns}
-        definitions={ACCOUNT_COLUMN_DEFINITIONS}
+        definitions={definitions}
         onClose={() => setColumnsOpen(false)}
         onConfirm={confirmColumns}
       />
+
+      <Modal
+        open={saveOpen}
+        title="保存为视图"
+        description={`已设置 ${activeCount} 项条件`}
+        wide={false}
+        pending={viewBusy}
+        onClose={() => setSaveOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className={GHOST_ACTION}
+              onClick={() => setSaveOpen(false)}
+              disabled={viewBusy}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className={PRIMARY_ACTION}
+              onClick={submitSaveView}
+              disabled={viewBusy || viewName.trim() === ""}
+            >
+              保存
+            </button>
+          </>
+        }
+      >
+        <label className="block">
+          <span className={FIELD_LABEL}>视图名称</span>
+          <input
+            className={FILTER_INPUT}
+            value={viewName}
+            maxLength={40}
+            placeholder="如：A 级客户 · 本月新建"
+            autoFocus
+            onChange={(event) => setViewName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !viewBusy) {
+                event.preventDefault();
+                void submitSaveView();
+              }
+            }}
+          />
+        </label>
+        <p className="mt-2 text-[11px] text-zinc-500">
+          只保存查询条件，不含列显示设置；同名视图会被覆盖。
+        </p>
+      </Modal>
     </>
   );
 }

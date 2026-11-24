@@ -14,9 +14,9 @@ import type { MailQuickReplyItem } from "@/lib/mail/types";
 import { deleteMailQuickReply, saveMailQuickReply } from "./mail-actions";
 
 const panel =
-  "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 const searchInput =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 
 /** 常用语：左侧已有列表（可搜索、点击编辑），右侧新增/编辑表单 */
 export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickReplyItem[] }) {
@@ -85,17 +85,17 @@ export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickRe
       {/* 左：已有常用语 */}
       <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">已有常用语</h2>
-          <span className="shrink-0 text-[10px] tabular-nums text-slate-400">
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">已有常用语</h2>
+          <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
             {quickReplies.length} 条
           </span>
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           写邮件时可在「插入常用语」里一键追加；点击任一条目可在右侧编辑。
         </p>
 
         <div className="relative mt-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
           <input
             className={searchInput}
             value={search}
@@ -107,7 +107,7 @@ export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickRe
         </div>
 
         {filtered.length === 0 ? (
-          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-slate-50/70 px-4 py-8 text-center text-[12px] leading-relaxed text-slate-500">
+          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-apple-canvas px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
             {quickReplies.length === 0 ? "还没有常用语，在右侧新建。" : "没有匹配的常用语。"}
           </p>
         ) : (
@@ -124,22 +124,22 @@ export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickRe
                       openEdit(item);
                     }
                   }}
-                  className={`group flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-slate-50 ${
-                    editingId === item.id ? "bg-slate-50" : ""
+                  className={`group flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint ${
+                    editingId === item.id ? "bg-apple-blue-soft/50" : ""
                   }`}
                 >
-                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-apple-canvas text-zinc-500">
                     <MessageSquare className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-slate-800">{item.title}</p>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
+                    <p className="truncate text-[13px] font-medium text-zinc-800">{item.title}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-zinc-500">
                       {item.content}
                     </p>
                   </div>
                   <button
                     type="button"
-                    className="shrink-0 rounded-lg p-1.5 text-slate-400 opacity-100 transition-opacity hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
+                    className="shrink-0 rounded-lg p-1.5 text-zinc-400 opacity-100 transition-opacity hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
                     aria-label={`删除常用语 ${item.title}`}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -159,13 +159,13 @@ export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickRe
       {/* 右：新增/编辑表单 */}
       <div className={`${panel} lg:col-span-5`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">
             {editingId ? "编辑常用语" : "新增常用语"}
           </h2>
           {editingId ? (
             <button
               type="button"
-              className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+              className="text-[11px] font-medium text-zinc-500 hover:text-zinc-800"
               onClick={resetForm}
               disabled={pending}
             >
@@ -173,7 +173,7 @@ export function MailQuickReplyCard({ quickReplies }: { quickReplies: MailQuickRe
             </button>
           ) : null}
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           常用语仅本人可见，插入时追加到正文末尾。
         </p>
 

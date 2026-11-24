@@ -13,9 +13,9 @@ import type { MailSuppressionEntry } from "@/lib/mail/types";
 import { addMailSuppression, exportMailSuppressionsCsv, removeMailSuppression } from "./mail-actions";
 
 const panel =
-  "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 const searchInput =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 
 const REASON_LABEL: Record<MailSuppressionEntry["reason"], string> = {
   hard_bounce: "硬退信",
@@ -112,13 +112,13 @@ export function MailSuppressionCard({
       {/* 左：抑制名单 */}
       <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">退信抑制列表</h2>
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">退信抑制列表</h2>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="text-[10px] tabular-nums text-slate-400">{entries.length} 条</span>
+            <span className="text-[10px] tabular-nums text-zinc-400">{entries.length} 条</span>
             {canExport ? (
               <button
                 type="button"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800 disabled:opacity-40"
                 onClick={exportCsv}
                 disabled={pending}
               >
@@ -128,12 +128,12 @@ export function MailSuppressionCard({
             ) : null}
           </div>
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           硬退信的地址会自动加入这里；发信时命中名单会直接拦截，避免持续伤害发信信誉。
         </p>
 
         <div className="relative mt-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
           <input
             className={searchInput}
             value={search}
@@ -145,7 +145,7 @@ export function MailSuppressionCard({
         </div>
 
         {filtered.length === 0 ? (
-          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-slate-50/70 px-4 py-8 text-center text-[12px] leading-relaxed text-slate-500">
+          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-apple-canvas px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
             {entries.length === 0 ? "还没有抑制记录，硬退信会自动出现在这里。" : "没有匹配的抑制记录。"}
           </p>
         ) : (
@@ -162,37 +162,37 @@ export function MailSuppressionCard({
                       setSelectedId(entry.id);
                     }
                   }}
-                  className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-slate-50 ${
-                    selectedId === entry.id ? "bg-slate-50" : ""
+                  className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint ${
+                    selectedId === entry.id ? "bg-apple-blue-soft/50" : ""
                   }`}
                 >
                   <span
                     className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                       entry.reason === "hard_bounce"
                         ? "bg-rose-50 text-rose-500"
-                        : "bg-slate-100 text-slate-500"
+                        : "bg-apple-canvas text-zinc-500"
                     }`}
                   >
                     <Ban className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <p className="truncate text-[12px] font-medium text-slate-800">{entry.email}</p>
+                      <p className="truncate text-[12px] font-medium text-zinc-800">{entry.email}</p>
                       <span
                         className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                           entry.reason === "hard_bounce"
                             ? "bg-rose-50 text-rose-600"
-                            : "bg-slate-100 text-slate-500"
+                            : "bg-apple-canvas text-zinc-500"
                         }`}
                       >
                         {REASON_LABEL[entry.reason]}
                       </span>
                     </div>
                     {entry.note ? (
-                      <p className="mt-0.5 truncate text-[10px] text-slate-400">{entry.note}</p>
+                      <p className="mt-0.5 truncate text-[10px] text-zinc-400">{entry.note}</p>
                     ) : null}
                   </div>
-                  <span className="shrink-0 text-[10px] tabular-nums text-slate-400">
+                  <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
                     {new Date(entry.createdAt).toLocaleDateString("zh-CN")}
                   </span>
                 </div>
@@ -207,39 +207,39 @@ export function MailSuppressionCard({
         {selected ? (
           <>
             <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">抑制详情</h2>
+              <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">抑制详情</h2>
               <button
                 type="button"
-                className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                className="text-[11px] font-medium text-zinc-500 hover:text-zinc-800"
                 onClick={() => setSelectedId("")}
                 disabled={pending}
               >
                 返回新增
               </button>
             </div>
-            <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+            <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
               该地址在抑制期间不会被任何发件邮箱投递。
             </p>
 
             <dl className="mt-3 grid gap-2">
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">邮箱</dt>
                 <dd className="mt-0.5 break-all text-[13px] font-medium text-zinc-800">
                   {selected.email}
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">原因</dt>
                 <dd className="mt-0.5 text-[12px] text-zinc-800">
                   {REASON_LABEL[selected.reason]}
                   {selected.sourceAccountEmail ? ` · 来自 ${selected.sourceAccountEmail}` : ""}
                 </dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">备注</dt>
                 <dd className="mt-0.5 break-words text-[12px] text-zinc-800">{selected.note || "—"}</dd>
               </div>
-              <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+              <div className="rounded-xl bg-apple-canvas px-3 py-2">
                 <dt className="text-[10px] font-medium text-zinc-400">加入时间</dt>
                 <dd className="mt-0.5 text-[12px] tabular-nums text-zinc-800">
                   {new Date(selected.createdAt).toLocaleString("zh-CN", {
@@ -265,15 +265,15 @@ export function MailSuppressionCard({
                 </button>
               </div>
             ) : (
-              <p className="mt-3 text-[11px] text-slate-500">
+              <p className="mt-3 text-[11px] text-zinc-500">
                 只有具备退信与黑名单管理权限的成员可以解除抑制。
               </p>
             )}
           </>
         ) : (
           <>
-            <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">新增抑制</h2>
-            <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+            <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">新增抑制</h2>
+            <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
               用于手动屏蔽已确认不可用的地址；硬退信会自动加入，无需手工维护。
             </p>
 
@@ -302,7 +302,7 @@ export function MailSuppressionCard({
                 <div className="mt-1 flex justify-end">
                   <button
                     type="submit"
-                    className="inline-flex h-9 items-center justify-center rounded-xl bg-slate-900 px-4 text-[12px] font-medium text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex h-9 items-center justify-center rounded-xl bg-apple-blue px-4 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-40"
                     disabled={pending || !email.trim()}
                   >
                     {pending ? "添加中…" : "加入抑制名单"}
@@ -310,7 +310,7 @@ export function MailSuppressionCard({
                 </div>
               </form>
             ) : (
-              <p className="mt-3 rounded-xl bg-slate-50 px-3 py-6 text-center text-[12px] leading-relaxed text-slate-500">
+              <p className="mt-3 rounded-xl bg-apple-canvas px-3 py-6 text-center text-[12px] leading-relaxed text-zinc-500">
                 只有具备退信与黑名单管理权限的成员可以维护抑制名单。
               </p>
             )}

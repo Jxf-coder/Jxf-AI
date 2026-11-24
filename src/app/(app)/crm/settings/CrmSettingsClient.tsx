@@ -21,6 +21,9 @@ import {
   meta,
   pageSubtitle,
   pageTitle,
+  segmented,
+  segmentedActive,
+  segmentedIdle,
 } from "@/components/knowledge/tokens";
 import { toast } from "@/components/ui/toast";
 import { CRM_DICTIONARY_CODE_MAX, CRM_DICTIONARY_TYPES, crmDictionaryCodePrefix } from "@/lib/crm/dictionary";
@@ -96,7 +99,7 @@ function formatDay(value: string | null): string {
 
 /** Bento 模块卡片：独立白色模块，内部纵向排布，高度随内容自适应 */
 const bentoCard =
-  "flex flex-col rounded-2xl border border-black/5 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 
 /** Bento 网格：items-start 让同一行卡片不被拉齐到最高的一张 */
 const bentoGrid = "mt-3 grid items-start gap-3";
@@ -106,26 +109,24 @@ const sectionTitle = "text-[13px] font-semibold tracking-tight text-zinc-900";
 const sectionDesc = "mt-1 max-w-3xl text-[12px] leading-relaxed text-zinc-500";
 
 /** 页内分段控件：灰底槽 + 白色滑块，贴合设置页语气 */
-const segWrap = "inline-flex items-center gap-1 rounded-xl bg-black/[0.06] p-1";
-const segActive =
-  "rounded-lg bg-white px-3.5 py-1.5 text-[12px] font-semibold text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors";
-const segIdle =
-  "rounded-lg px-3.5 py-1.5 text-[12px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
+const segWrap = segmented;
+const segActive = segmentedActive;
+const segIdle = segmentedIdle;
 
 /** 卡片内次级按钮：浅灰胶囊，右侧操作区统一用它对齐 */
 const ghostAction =
-  "shrink-0 whitespace-nowrap rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-[#eef0f4] disabled:cursor-not-allowed disabled:opacity-40";
+  "shrink-0 whitespace-nowrap rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40";
 
 /** 编号规则卡片底部：前缀输入框占满剩余宽度，保存按钮固定右侧 */
 const codePrefixInput =
-  "min-w-0 flex-1 rounded-xl border-0 bg-[#F5F5F7] px-3 py-2.5 text-center text-[15px] font-semibold tracking-[0.12em] text-zinc-900 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.04)] outline-none transition-all duration-200 placeholder:text-zinc-300 hover:bg-[#eef0f4] focus:bg-white focus:shadow-[0_0_0_1px_rgba(0,113,227,0.55),0_0_0_4px_rgba(0,113,227,0.12)] disabled:cursor-not-allowed disabled:opacity-60";
+  "min-w-0 flex-1 rounded-xl border-0 bg-apple-canvas px-3 py-2.5 text-center text-[15px] font-semibold tracking-[0.12em] text-zinc-900 tabular-nums shadow-[inset_0_0_0_1px_rgba(0,0,0,0.04)] outline-none transition-all duration-200 placeholder:text-zinc-300 hover:bg-apple-hover-tint focus:bg-white focus:shadow-[0_0_0_1px_rgba(0,113,227,0.55),0_0_0_4px_rgba(0,113,227,0.12)] disabled:cursor-not-allowed disabled:opacity-60";
 
 /** 部门策略内的指标格：浅灰小块，数值与说明分层 */
 function PolicyStat({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-xl bg-[#F5F5F7] px-3 py-2">
+    <div className="rounded-xl bg-apple-canvas px-3 py-2">
       <dt className="text-[10px] font-medium text-zinc-400">{label}</dt>
-      <dd className="mt-0.5 text-[15px] font-semibold tracking-tight text-zinc-900">{value}</dd>
+      <dd className="mt-0.5 text-[15px] font-semibold tabular-nums tracking-tight text-zinc-900">{value}</dd>
     </div>
   );
 }
@@ -496,7 +497,7 @@ export function CrmSettingsClient({
             ) : null}
 
             {grouped.size === 0 ? (
-              <p className="mt-3 rounded-2xl border border-dashed border-black/10 bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
+              <p className="mt-3 rounded-2xl border border-dashed border-black/[0.08] bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
                 还没有自定义选项。新增后即可在客户表单中选择。
               </p>
             ) : (
@@ -519,7 +520,7 @@ export function CrmSettingsClient({
                       <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500" />
                     </div>
                     <div className="mt-auto flex items-baseline gap-2 pt-6">
-                      <span className="text-[24px] font-semibold tracking-tight text-zinc-900">
+                      <span className="text-[24px] font-semibold tabular-nums tracking-tight text-zinc-900">
                         {items.length}
                       </span>
                       <span className="text-[11px] text-zinc-400">
@@ -552,7 +553,7 @@ export function CrmSettingsClient({
                     {rule.configured ? "已自定义" : "默认前缀"}
                   </span>
                 </div>
-                <p className="mt-5 truncate text-lg font-semibold tracking-tight text-slate-700">
+                <p className="mt-5 truncate text-lg font-semibold tabular-nums tracking-tight text-zinc-700">
                   {(codePrefixes[rule.codeType] || rule.prefix) + "2026110001"}
                 </p>
                 <p className="mt-1 text-[11px] text-zinc-400">前缀 + 年月 + 4 位序号</p>
@@ -658,7 +659,7 @@ export function CrmSettingsClient({
           </div>
 
           {caps.length === 0 ? (
-            <p className="mt-3 rounded-2xl border border-dashed border-black/10 bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
+            <p className="mt-3 rounded-2xl border border-dashed border-black/[0.08] bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
               还没有个体上限覆盖，所有成员都按部门策略计算。
             </p>
           ) : (
@@ -692,7 +693,7 @@ export function CrmSettingsClient({
                     </div>
                   </div>
 
-                  <p className="mt-4 text-[24px] font-semibold tracking-tight text-zinc-900">
+                  <p className="mt-4 text-[24px] font-semibold tabular-nums tracking-tight text-zinc-900">
                     {row.holderCap === null ? "按部门" : row.holderCap}
                   </p>
                   <p className="mt-0.5 text-[11px] text-zinc-400">

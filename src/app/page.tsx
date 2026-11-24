@@ -6,5 +6,5 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await auth();
-  redirect(session?.user?.id ? "/chat" : "/login");
+  redirect(session?.user?.id ? "/crm/workbench" : "/login");
 }

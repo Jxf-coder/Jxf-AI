@@ -32,7 +32,7 @@ export function UnmergeRecordsCard({
   rangeLabel: string;
 }) {
   return (
-    <div className="flex min-h-0 flex-col rounded-2xl bg-white p-4 shadow-card ring-1 ring-black/[0.04] sm:p-5 lg:h-full">
+    <div className="flex min-h-0 flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:h-full">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <p className="text-[13px] font-semibold text-zinc-900">最近撤销记录</p>

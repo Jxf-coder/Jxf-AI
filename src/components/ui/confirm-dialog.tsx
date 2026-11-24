@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+
+import { acquireOverlay, isTopOverlay, releaseOverlay } from "./modal";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -36,18 +38,36 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  // 用 ref 保存最新回调，避免 effect 随重渲染反复入栈出栈
+  const onCancelRef = useRef(onCancel);
+  const pendingRef = useRef(pending);
+  onCancelRef.current = onCancel;
+  pendingRef.current = pending;
+
   useEffect(() => {
     if (!open) {
       return;
     }
+    const token = Symbol("confirm");
+    acquireOverlay(token);
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) {
-        onCancel();
+      if (event.key !== "Escape") {
+        return;
+      }
+      // 与 Modal 共用同一套栈：只有最上层弹层响应 Escape
+      if (!isTopOverlay(token)) {
+        return;
+      }
+      if (!pendingRef.current) {
+        onCancelRef.current();
       }
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, pending, onCancel]);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      releaseOverlay(token);
+    };
+  }, [open]);
 
   if (!open) {
     return null;

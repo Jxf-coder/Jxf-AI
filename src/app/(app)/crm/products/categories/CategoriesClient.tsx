@@ -21,6 +21,7 @@ import {
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "../CategoryTree";
 import { deleteCategory, moveCategory, reorderCategories, saveCategory } from "../actions";
@@ -29,11 +30,16 @@ export interface CategoryRow extends CategoryNode {
   productCount: number;
 }
 
-const panel = "rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
-const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
+const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const TH =
+  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
+/** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔 */
+const STICKY_HEAD = `${TH} ${tableStickyTh}`;
+const STICKY_CELL =
+  `${tableStickyTd} px-3 py-2.5`;
 const rowAction =
-  "inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-slate-100 hover:text-zinc-800 disabled:opacity-40";
+  "inline-flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800 disabled:opacity-40";
 
 export function CategoriesClient({
   categories,
@@ -232,7 +238,9 @@ export function CategoriesClient({
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className={`${cardTitle} text-[13px]`}>
               {parentName}
-              <span className="ml-2 text-[11px] font-normal text-zinc-500">{children.length} 个直接下级</span>
+              <span className="ml-2 text-[11px] font-normal tabular-nums text-zinc-500">
+                {children.length} 个直接下级
+              </span>
             </h2>
             {reorderMode ? (
               <span className="text-[11px] text-amber-600">排序为草稿状态，点击「保存顺序」后生效</span>
@@ -251,17 +259,15 @@ export function CategoriesClient({
                     <th className={TH}>类别名称</th>
                     <th className={TH}>类别简码</th>
                     <th className={TH}>产品数</th>
-                    <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
-                      操作
-                    </th>
+                    <th className={STICKY_HEAD}>操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {displayRows.map((row, index) => (
                     <tr
                       key={row.id}
-                      className={`group border-b border-black/[0.04] last:border-0 ${
-                        reorderMode ? "bg-amber-50/40" : "hover:bg-slate-50/60"
+                      className={`group border-b border-black/[0.04] last:border-0 transition-colors ${
+                        reorderMode ? "bg-amber-50/40" : "hover:bg-apple-hover-tint"
                       }`}
                     >
                       <td className={TD}>{index + 1}</td>
@@ -275,8 +281,8 @@ export function CategoriesClient({
                           {row.productCount}
                         </span>
                       </td>
-                      <td className="sticky right-0 z-[1] bg-white px-3 py-2.5 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
-                        <div className="flex items-center gap-1">
+                      <td className={STICKY_CELL}>
+                        <div className="flex items-center justify-end gap-1">
                           {reorderMode ? (
                             <>
                               <button

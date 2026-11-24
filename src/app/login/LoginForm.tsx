@@ -26,7 +26,7 @@ export function LoginForm() {
       return;
     }
 
-    window.location.href = "/chat";
+    window.location.href = "/crm/workbench";
   }
 
   return (

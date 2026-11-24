@@ -21,6 +21,11 @@ const config: Config = {
           "ink-soft": "#3a3a3c",
           muted: "#86868b",
           canvas: "#f7f8fa",
+          // 列表行悬停提亮：统一面板内不位移、不描边，只做极轻的底色变化
+          "hover-tint": "#fbfbfd",
+          // 灰底控件（幽灵按钮 / 文件选择）的悬停与按压底色
+          "hover-strong": "#eef0f4",
+          "hover-deep": "#e6e9ee",
         },
       },
       borderColor: {

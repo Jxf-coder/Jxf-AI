@@ -185,3 +185,48 @@ export function serializeAdvancedParam(conditions: AdvancedCondition[]): string 
     })),
   );
 }
+
+/** 客户查询页「保存为视图」在 user_ui_prefs 里的页面键 */
+export const ACCOUNT_VIEW_PAGE_KEY = "crm.accounts.query";
+/** 每人最多保存的视图数量，防止偏好行无限膨胀 */
+export const ACCOUNT_VIEW_MAX = 20;
+
+export interface AccountSavedView {
+  id: string;
+  name: string;
+  /** 完整页面地址，如 /crm/accounts?grade=A&adv=... */
+  query: string;
+  createdAt: string;
+}
+
+/** 从 user_ui_prefs.prefs 里还原视图列表；脏数据整体跳过，不做猜测 */
+export function parseAccountViews(raw: unknown): AccountSavedView[] {
+  const views = (raw as { views?: unknown } | null | undefined)?.views;
+  if (!Array.isArray(views)) {
+    return [];
+  }
+  const result: AccountSavedView[] = [];
+  for (const item of views.slice(0, ACCOUNT_VIEW_MAX)) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const { id, name, query, createdAt } = record;
+    if (typeof id !== "string" || !id.trim()) {
+      continue;
+    }
+    if (typeof name !== "string" || !name.trim()) {
+      continue;
+    }
+    if (typeof query !== "string" || !query.startsWith("/crm/accounts")) {
+      continue;
+    }
+    result.push({
+      id,
+      name: name.trim().slice(0, 40),
+      query,
+      createdAt: typeof createdAt === "string" ? createdAt : "",
+    });
+  }
+  return result;
+}

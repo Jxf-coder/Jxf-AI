@@ -22,7 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import type {
   MailDistributionKeywordItem,
   MailDistributionMessageItem,
@@ -45,11 +45,11 @@ import {
 } from "./actions";
 
 const panel =
-  "overflow-hidden rounded-2xl border border-slate-200/60 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "overflow-hidden rounded-2xl border border-hairline bg-white shadow-card";
 const searchField =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 const rowAction =
-  "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40";
 const LIST_GRID =
   "grid-cols-[26px_minmax(0,1.05fr)_minmax(0,2.2fr)_6.5rem_7rem_11rem]";
 
@@ -370,7 +370,7 @@ export function MailDistributionClient({
     <>
       <div className={`mt-4 ${panel}`}>
         {/* 工具栏：邮箱筛选、检索、分发规则 */}
-        <div className="flex flex-col gap-2 border-b border-slate-100 p-4 lg:flex-row lg:items-center">
+        <div className="flex flex-col gap-2 border-b border-black/[0.05] p-4 lg:flex-row lg:items-center">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             <Select
               className="w-56"
@@ -389,7 +389,7 @@ export function MailDistributionClient({
               ]}
             />
             <div className="relative min-w-[12rem] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 className={searchField}
                 value={search}
@@ -399,7 +399,7 @@ export function MailDistributionClient({
                 maxLength={80}
               />
             </div>
-            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium tabular-nums text-slate-500">
+            <span className="shrink-0 rounded-full bg-apple-canvas px-2 py-0.5 text-[10px] font-medium tabular-nums text-zinc-500">
               共 {filtered.length} 封 · 已分发 {distributedCount}
             </span>
           </div>
@@ -430,8 +430,8 @@ export function MailDistributionClient({
 
         {/* 批量操作条 */}
         {selectedIds.length > 0 ? (
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-apple-canvas px-4 py-2">
-            <p className="min-w-0 truncate text-[11px] tabular-nums text-slate-600">
+          <div className="flex items-center justify-between gap-2 border-b border-black/[0.05] bg-apple-canvas px-4 py-2">
+            <p className="min-w-0 truncate text-[11px] tabular-nums text-zinc-600">
               已选 {selectedIds.length} 封
             </p>
             <div className="flex shrink-0 items-center gap-2">
@@ -458,7 +458,7 @@ export function MailDistributionClient({
 
         {/* 列表表头 */}
         <div
-          className={`hidden ${LIST_GRID} items-center gap-3 border-b border-slate-100 px-4 py-2 text-[10px] font-medium text-slate-400 lg:grid`}
+          className={`hidden ${LIST_GRID} items-center gap-3 border-b border-black/[0.05] bg-apple-canvas/60 px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400 lg:grid`}
         >
           <input
             type="checkbox"
@@ -475,13 +475,13 @@ export function MailDistributionClient({
         </div>
 
         {filtered.length === 0 ? (
-          <p className="flex min-h-[10rem] items-center justify-center px-4 py-10 text-center text-[12px] leading-relaxed text-slate-500">
+          <p className={`${emptyState} m-4 min-h-[10rem]`}>
             {messages.length === 0
               ? "收件箱还没有来信；同步邮箱后会出现在这里。"
               : "没有符合筛选条件的邮件。"}
           </p>
         ) : (
-          <ul className="max-h-[520px] divide-y divide-slate-100 overflow-y-auto">
+          <ul className="max-h-[520px] divide-y divide-black/[0.05] overflow-y-auto">
             {filtered.map((message) => {
               const selected = selectedIds.includes(message.id);
               const isActive = activeId === message.id;
@@ -497,8 +497,8 @@ export function MailDistributionClient({
                         setActiveId(message.id);
                       }
                     }}
-                    className={`grid cursor-pointer grid-cols-1 items-start gap-2 px-4 py-2.5 transition-colors hover:bg-slate-50/80 lg:items-center lg:gap-3 ${LIST_GRID} ${
-                      isActive ? "bg-slate-50" : ""
+                    className={`grid cursor-pointer grid-cols-1 items-start gap-2 px-4 py-2.5 transition-colors hover:bg-apple-hover-tint lg:items-center lg:gap-3 ${LIST_GRID} ${
+                      isActive ? "bg-apple-blue-soft/50" : ""
                     }`}
                   >
                     <input
@@ -513,23 +513,23 @@ export function MailDistributionClient({
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          message.isRead ? "bg-slate-200" : "bg-apple-blue"
+                          message.isRead ? "bg-zinc-200" : "bg-apple-blue"
                         }`}
                         aria-hidden
                       />
-                      <span className="truncate text-[12px] text-slate-700">{message.fromAddr || "—"}</span>
+                      <span className="truncate text-[12px] text-zinc-700">{message.fromAddr || "—"}</span>
                       {message.hasAttachments ? (
-                        <Paperclip className="h-3 w-3 shrink-0 text-slate-300" />
+                        <Paperclip className="h-3 w-3 shrink-0 text-zinc-300" />
                       ) : null}
                     </div>
 
                     <div className="min-w-0">
-                      <p className="truncate text-[12px] font-medium text-slate-800">{message.subject}</p>
-                      <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                      <p className="truncate text-[12px] font-medium text-zinc-800">{message.subject}</p>
+                      <p className="mt-0.5 truncate text-[11px] text-zinc-400">
                         {message.crmAccountName
                           ? `${message.crmAccountCode ? `${message.crmAccountCode} · ` : ""}${message.crmAccountName}`
                           : message.accountEmail}
-                        {message.snippet ? <span className="text-slate-300"> · </span> : null}
+                        {message.snippet ? <span className="text-zinc-300"> · </span> : null}
                         {message.crmAccountName ? message.snippet : null}
                       </p>
                     </div>
@@ -541,14 +541,14 @@ export function MailDistributionClient({
                           <span className="truncate">{message.distributedName || "已分发"}</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-apple-canvas px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
                           <AlertCircle className="h-3 w-3" />
                           未分发
                         </span>
                       )}
                     </div>
 
-                    <span className="whitespace-nowrap text-[11px] tabular-nums text-slate-400">
+                    <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-400">
                       {formatTime(message.receivedAt)}
                     </span>
 
@@ -594,28 +594,28 @@ export function MailDistributionClient({
         )}
 
         {/* 底栏：选中邮件的收发件人，对应原邮件分发页的底部信息区 */}
-        <div className="border-t border-slate-100 bg-apple-canvas/60 px-4 py-3">
+        <div className="border-t border-black/[0.05] bg-apple-canvas/60 px-4 py-3">
           {active ? (
             <div className="grid gap-2 lg:grid-cols-[1.1fr_1.4fr_1fr]">
               <div className="min-w-0">
-                <p className="text-[10px] font-medium text-slate-400">发件人</p>
-                <p className="mt-0.5 truncate text-[12px] text-slate-700">{active.fromAddr || "—"}</p>
+                <p className="text-[10px] font-medium text-zinc-400">发件人</p>
+                <p className="mt-0.5 truncate text-[12px] text-zinc-700">{active.fromAddr || "—"}</p>
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] font-medium text-slate-400">收件人</p>
-                <p className="mt-0.5 truncate text-[12px] text-slate-700">
+                <p className="text-[10px] font-medium text-zinc-400">收件人</p>
+                <p className="mt-0.5 truncate text-[12px] text-zinc-700">
                   {active.toAddrs.length > 0 ? active.toAddrs.join("，") : active.accountEmail}
                 </p>
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] font-medium text-slate-400">抄送人</p>
-                <p className="mt-0.5 truncate text-[12px] text-slate-700">
+                <p className="text-[10px] font-medium text-zinc-400">抄送人</p>
+                <p className="mt-0.5 truncate text-[12px] text-zinc-700">
                   {active.ccAddrs.length > 0 ? active.ccAddrs.join("，") : "—"}
                 </p>
               </div>
             </div>
           ) : (
-            <p className="text-[11px] text-slate-400">点击任意一封邮件，在底部查看发件人、收件人与抄送人。</p>
+            <p className="text-[11px] text-zinc-400">点击任意一封邮件，在底部查看发件人、收件人与抄送人。</p>
           )}
         </div>
       </div>
@@ -691,7 +691,7 @@ export function MailDistributionClient({
               <label
                 key={item.value}
                 className={`flex cursor-pointer items-start gap-2 rounded-xl px-3 py-2 transition-colors ${
-                  mode === item.value ? "bg-apple-canvas" : "hover:bg-slate-50"
+                  mode === item.value ? "bg-apple-canvas" : "hover:bg-apple-canvas"
                 }`}
               >
                 <input
@@ -702,8 +702,8 @@ export function MailDistributionClient({
                   onChange={() => setMode(item.value)}
                 />
                 <span className="min-w-0">
-                  <span className="block text-[12px] font-medium text-slate-800">{item.label}</span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+                  <span className="block text-[12px] font-medium text-zinc-800">{item.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">
                     {item.desc}
                   </span>
                 </span>
@@ -727,24 +727,24 @@ export function MailDistributionClient({
             <div>
               <div className="flex items-center justify-between gap-2">
                 <p className={fieldLabel}>关键字规则（主题或正文包含即命中）</p>
-                <span className="text-[10px] tabular-nums text-slate-400">
+                <span className="text-[10px] tabular-nums text-zinc-400">
                   {accountKeywords.length} 条
                 </span>
               </div>
 
               {accountKeywords.length === 0 ? (
-                <p className="mt-2 rounded-xl bg-slate-50 px-3 py-4 text-center text-[11px] text-slate-500">
+                <p className="mt-2 rounded-xl bg-apple-canvas px-3 py-4 text-center text-[11px] text-zinc-500">
                   还没有关键字规则，命中顺序为先建先用。
                 </p>
               ) : (
-                <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
+                <ul className="mt-2 divide-y divide-black/[0.05] rounded-xl border border-black/[0.05]">
                   {accountKeywords.map((item) => (
                     <li key={item.id} className="flex items-center gap-2 px-3 py-2">
-                      <span className="min-w-0 flex-1 truncate text-[12px] text-slate-700">
+                      <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700">
                         {item.pattern}
                       </span>
-                      <span className="shrink-0 text-[11px] text-slate-500">{item.assigneeName}</span>
-                      <label className="flex shrink-0 items-center gap-1 text-[10px] text-slate-500">
+                      <span className="shrink-0 text-[11px] text-zinc-500">{item.assigneeName}</span>
+                      <label className="flex shrink-0 items-center gap-1 text-[10px] text-zinc-500">
                         <input
                           type="checkbox"
                           className="h-3.5 w-3.5 accent-apple-blue"
@@ -756,7 +756,7 @@ export function MailDistributionClient({
                       </label>
                       <button
                         type="button"
-                        className="shrink-0 rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        className="shrink-0 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                         onClick={() => removeKeyword(item)}
                         disabled={pending}
                         aria-label={`删除关键字 ${item.pattern}`}
@@ -798,30 +798,30 @@ export function MailDistributionClient({
             <div>
               <div className="flex items-center justify-between gap-2">
                 <p className={fieldLabel}>轮流成员（按顺序依次分派）</p>
-                <span className="text-[10px] tabular-nums text-slate-400">
+                <span className="text-[10px] tabular-nums text-zinc-400">
                   {accountRotation.length} 人
                 </span>
               </div>
 
               {accountRotation.length === 0 ? (
-                <p className="mt-2 rounded-xl bg-slate-50 px-3 py-4 text-center text-[11px] leading-relaxed text-slate-500">
+                <p className="mt-2 rounded-xl bg-apple-canvas px-3 py-4 text-center text-[11px] leading-relaxed text-zinc-500">
                   还没有轮流成员；未配置时，未命中客户的来信默认分给邮箱负责人。
                 </p>
               ) : (
-                <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
+                <ul className="mt-2 divide-y divide-black/[0.05] rounded-xl border border-black/[0.05]">
                   {accountRotation.map((item, index) => (
                     <li key={item.userId} className="flex items-center gap-1.5 px-3 py-2">
-                      <span className="w-4 shrink-0 text-[10px] tabular-nums text-slate-400">
+                      <span className="w-4 shrink-0 text-[10px] tabular-nums text-zinc-400">
                         {index + 1}
                       </span>
                       <span
                         className={`min-w-0 flex-1 truncate text-[12px] ${
-                          item.paused ? "text-slate-400 line-through" : "text-slate-700"
+                          item.paused ? "text-zinc-400 line-through" : "text-zinc-700"
                         }`}
                       >
                         {item.name}
                       </span>
-                      <label className="flex shrink-0 items-center gap-1 text-[10px] text-slate-500">
+                      <label className="flex shrink-0 items-center gap-1 text-[10px] text-zinc-500">
                         <input
                           type="checkbox"
                           className="h-3.5 w-3.5 accent-apple-blue"
@@ -833,7 +833,7 @@ export function MailDistributionClient({
                       </label>
                       <button
                         type="button"
-                        className="shrink-0 rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:pointer-events-none disabled:opacity-30"
+                        className="shrink-0 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700 disabled:pointer-events-none disabled:opacity-30"
                         onClick={() => moveRotation(item, "up")}
                         disabled={pending || index === 0}
                         aria-label={`上移 ${item.name}`}
@@ -842,7 +842,7 @@ export function MailDistributionClient({
                       </button>
                       <button
                         type="button"
-                        className="shrink-0 rounded-lg p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:pointer-events-none disabled:opacity-30"
+                        className="shrink-0 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700 disabled:pointer-events-none disabled:opacity-30"
                         onClick={() => moveRotation(item, "down")}
                         disabled={pending || index === accountRotation.length - 1}
                         aria-label={`下移 ${item.name}`}
@@ -851,7 +851,7 @@ export function MailDistributionClient({
                       </button>
                       <button
                         type="button"
-                        className="shrink-0 rounded-lg p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        className="shrink-0 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                         onClick={() => removeRotation(item)}
                         disabled={pending}
                         aria-label={`移除 ${item.name}`}
@@ -886,7 +886,7 @@ export function MailDistributionClient({
                 </button>
               </div>
 
-              <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl px-3 py-2 transition-colors hover:bg-slate-50">
+              <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl px-3 py-2 transition-colors hover:bg-apple-canvas">
                 <input
                   type="checkbox"
                   className="mt-0.5 h-3.5 w-3.5 accent-apple-blue"
@@ -895,8 +895,8 @@ export function MailDistributionClient({
                   disabled={pending}
                 />
                 <span className="min-w-0">
-                  <span className="block text-[12px] font-medium text-slate-800">跳过分发</span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+                  <span className="block text-[12px] font-medium text-zinc-800">跳过分发</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">
                     开启后，未命中客户的来信不再自动分派，留在列表里手动处理。
                   </span>
                 </span>
@@ -905,7 +905,7 @@ export function MailDistributionClient({
           ) : null}
 
           <p className={`${meta} flex items-start gap-1.5 leading-relaxed`}>
-            <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
             分发对象必须是本租户在职成员；离职成员的关键字规则会自动失效，需要重新指定。
           </p>
         </div>

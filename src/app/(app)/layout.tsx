@@ -22,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   let snapshot: PermissionSnapshot | null = null;
   let pendingApprovals = 0;
   let pendingClaimApprovals = 0;
+  let pendingReminders = 0;
   let pendingWorkReviews = 0;
 
   try {
@@ -59,6 +60,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             [context.tenantId],
           );
           pendingClaimApprovals = claimCount.rows[0]?.count ?? 0;
+          // 提醒中心未处理数：可见范围由 reminders RLS 按负责人与部门裁剪
+          try {
+            const reminderCount = await client.query<{ count: number }>(
+              `select count(*)::int as count
+                 from reminders
+                where tenant_id = $1
+                  and status in ('open', 'snoozed')
+                  and (snoozed_until is null or snoozed_until <= now())`,
+              [context.tenantId],
+            );
+            pendingReminders = reminderCount.rows[0]?.count ?? 0;
+          } catch (error) {
+            log("warn", "layout_reminder_count_failed", { error: errorMessage(error) });
+          }
           // AI 员工「待验收」数字：工作项表未建时降级为 0
           const workCount = await client.query<{ count: number }>(
             `select case when to_regclass('public.work_items') is null then 0
@@ -94,6 +109,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         }))}
         pendingApprovals={pendingApprovals}
         pendingClaimApprovals={pendingClaimApprovals}
+        pendingReminders={pendingReminders}
         pendingWorkReviews={pendingWorkReviews}
       >
         {children}

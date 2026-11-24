@@ -24,7 +24,7 @@
 
   .lx-btn {
     @apply inline-flex items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
-    @apply bg-apple-canvas text-zinc-800 hover:bg-[#eef0f4];
+    @apply bg-apple-canvas text-zinc-800 hover:bg-apple-hover-strong;
   }
 
   .lx-btn-primary {
@@ -32,7 +32,7 @@
   }
 
   .lx-btn-ghost {
-    @apply bg-transparent text-zinc-600 hover:bg-[#eef0f4] hover:text-zinc-900;
+    @apply bg-transparent text-zinc-600 hover:bg-apple-hover-strong hover:text-zinc-900;
   }
 
   .lx-input {

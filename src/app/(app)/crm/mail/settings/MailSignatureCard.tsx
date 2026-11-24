@@ -15,9 +15,9 @@ import type { MailSignatureItem } from "@/lib/mail/types";
 import { deleteMailSignature, saveMailSignature } from "./mail-actions";
 
 const panel =
-  "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 const searchInput =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 
 /** 发件邮箱选项：只用于签名绑定 */
 export interface MailSignatureAccountOption {
@@ -162,17 +162,17 @@ export function MailSignatureCard({
       {/* 左：已有签名 */}
       <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">已有邮件签名</h2>
-          <span className="shrink-0 text-[10px] tabular-nums text-slate-400">
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">已有邮件签名</h2>
+          <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
             {signatures.length} 个
           </span>
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           绑定了发件邮箱的签名只在该邮箱发信时默认带出；未绑定的作为通用签名。点击条目可在右侧编辑。
         </p>
 
         <div className="relative mt-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
           <input
             className={searchInput}
             value={search}
@@ -184,7 +184,7 @@ export function MailSignatureCard({
         </div>
 
         {filtered.length === 0 ? (
-          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-slate-50/70 px-4 py-8 text-center text-[12px] leading-relaxed text-slate-500">
+          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-apple-canvas px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
             {signatures.length === 0 ? "还没有签名，在右侧新建。" : "没有匹配的签名。"}
           </p>
         ) : (
@@ -201,35 +201,35 @@ export function MailSignatureCard({
                       openEdit(item);
                     }
                   }}
-                  className={`group flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-slate-50 ${
-                    editingId === item.id ? "bg-slate-50" : ""
+                  className={`group flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint ${
+                    editingId === item.id ? "bg-apple-blue-soft/50" : ""
                   }`}
                 >
-                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-apple-canvas text-zinc-500">
                     <Signature className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <p className="truncate text-[13px] font-medium text-slate-800">{item.name}</p>
+                      <p className="truncate text-[13px] font-medium text-zinc-800">{item.name}</p>
                       {item.isDefault ? (
                         <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                           默认
                         </span>
                       ) : null}
                       {item.imageUrl ? (
-                        <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                        <span className="shrink-0 rounded-full bg-apple-canvas px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
                           含图片
                         </span>
                       ) : null}
                     </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    <p className="mt-0.5 truncate text-[11px] text-zinc-500">
                       {item.accountId ? `绑定 ${item.accountEmail || "邮箱已解绑"}` : "通用签名"}
                       {item.text ? ` · ${item.text.replace(/\s+/g, " ").slice(0, 40)}` : ""}
                     </p>
                   </div>
                   <button
                     type="button"
-                    className="shrink-0 rounded-lg p-1.5 text-slate-400 opacity-100 transition-opacity hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
+                    className="shrink-0 rounded-lg p-1.5 text-zinc-400 opacity-100 transition-opacity hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
                     aria-label={`删除签名 ${item.name}`}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -249,13 +249,13 @@ export function MailSignatureCard({
       {/* 右：新增/编辑表单 */}
       <div className={`${panel} lg:col-span-5`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">
             {editingId ? "编辑邮件签名" : "新增邮件签名"}
           </h2>
           {editingId ? (
             <button
               type="button"
-              className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+              className="text-[11px] font-medium text-zinc-500 hover:text-zinc-800"
               onClick={resetForm}
               disabled={pending}
             >
@@ -263,7 +263,7 @@ export function MailSignatureCard({
             </button>
           ) : null}
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           仅本人可见；写邮件选好发件邮箱后会默认带出对应签名。
         </p>
 
@@ -303,9 +303,9 @@ export function MailSignatureCard({
               checked={isDefault}
               onChange={(event) => setIsDefault(event.target.checked)}
             />
-            <span className="text-[12px] leading-relaxed text-slate-600">
+            <span className="text-[12px] leading-relaxed text-zinc-600">
               设为默认签名
-              <span className="text-slate-400">
+              <span className="text-zinc-400">
                 （绑定邮箱时为该邮箱默认，未绑定时为通用默认）
               </span>
             </span>
@@ -333,13 +333,13 @@ export function MailSignatureCard({
                 placeholder="https://example.com/logo.png"
                 aria-label="签名图片公网地址"
               />
-              <span className="mt-1 block text-[11px] leading-relaxed text-slate-400">
+              <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
                 填公网图片地址最省事：发信按远程图片引用，Gmail / Outlook 不会把签名图列进附件栏；
                 留空才用下面上传的图片内嵌。
               </span>
             </label>
             {previewUrl ? (
-              <div className="mt-1 flex items-center gap-3 rounded-xl border border-slate-200/70 bg-[#FAFAFB] p-2">
+              <div className="mt-1 flex items-center gap-3 rounded-xl border border-black/[0.06] bg-apple-canvas p-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={previewUrl}
@@ -347,8 +347,8 @@ export function MailSignatureCard({
                   className="h-14 w-auto max-w-[160px] rounded-lg bg-white object-contain p-1 ring-1 ring-black/5"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12px] font-medium text-slate-700">{previewLabel}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-400">
+                  <p className="truncate text-[12px] font-medium text-zinc-700">{previewLabel}</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
                     {imageUrl.trim()
                       ? "按公网地址引用，不进附件栏"
                       : "未填公网地址时内嵌在正文，部分客户端会列进附件栏"}
@@ -365,7 +365,7 @@ export function MailSignatureCard({
                   </button>
                   <button
                     type="button"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                     aria-label="移除签名图片"
                     onClick={() => {
                       setImageFile(null);
@@ -383,7 +383,7 @@ export function MailSignatureCard({
             ) : (
               <button
                 type="button"
-                className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-black/10 bg-[#FAFAFB] px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-canvas disabled:opacity-60"
+                className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-black/[0.08] bg-apple-canvas px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-canvas disabled:opacity-60"
                 onClick={() => fileRef.current?.click()}
                 disabled={pending}
               >

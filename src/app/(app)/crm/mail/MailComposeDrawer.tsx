@@ -460,7 +460,7 @@ export const MailComposeDrawer = forwardRef<MailComposeDrawerHandle, MailCompose
                       />
                     ) : null}
                     {signatureApplied ? (
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-zinc-400">
                         已附带签名图片，发送时内嵌在正文末尾
                       </span>
                     ) : null}
@@ -468,7 +468,7 @@ export const MailComposeDrawer = forwardRef<MailComposeDrawerHandle, MailCompose
                 ) : null}
                 <div className="sm:col-span-2">
                   <span className={fieldLabel}>附件</span>
-                  <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/10 bg-[#FAFAFB] px-3 py-2.5 text-[12px] text-zinc-600 hover:bg-apple-canvas">
+                  <label className="mt-1 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-black/[0.08] bg-apple-canvas px-3 py-2.5 text-[12px] text-zinc-600 hover:bg-apple-hover-tint">
                     <span className="inline-flex items-center gap-1.5">
                       <Paperclip className="h-3.5 w-3.5" />
                       选择附件（单文件 25MB，最多 10 个）

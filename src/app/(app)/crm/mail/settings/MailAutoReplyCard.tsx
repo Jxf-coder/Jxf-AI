@@ -14,11 +14,11 @@ import type { MailAutoReplyConfig } from "@/lib/mail/types";
 import { saveMailAutoReply } from "./mail-actions";
 
 const panel =
-  "flex flex-col rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
+  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
 const searchInput =
-  "h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
 const checkboxRow =
-  "flex items-center gap-2 rounded-xl bg-slate-50/70 px-3 py-2 text-[12px] text-slate-700";
+  "flex items-center gap-2 rounded-xl bg-apple-canvas px-3 py-2 text-[12px] text-zinc-700";
 
 type ScheduleMode = MailAutoReplyConfig["scheduleMode"];
 
@@ -168,17 +168,17 @@ export function MailAutoReplyCard({
       {/* 左：发件邮箱与配置状态 */}
       <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">自动回复邮箱</h2>
-          <span className="shrink-0 text-[10px] tabular-nums text-slate-400">
+          <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">自动回复邮箱</h2>
+          <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
             {accounts.length} 个邮箱
           </span>
         </div>
-        <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
           每个发件邮箱单独配置；关闭状态下不会自动回复任何来信。
         </p>
 
         <div className="relative mt-3">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
           <input
             className={searchInput}
             value={search}
@@ -190,7 +190,7 @@ export function MailAutoReplyCard({
         </div>
 
         {filtered.length === 0 ? (
-          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-slate-50/70 px-4 py-8 text-center text-[12px] leading-relaxed text-slate-500">
+          <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-apple-canvas px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
             {accounts.length === 0 ? "还没有绑定邮箱，请先在「邮箱账号」里绑定。" : "没有匹配的邮箱。"}
           </p>
         ) : (
@@ -210,31 +210,31 @@ export function MailAutoReplyCard({
                         selectAccount(account.id);
                       }
                     }}
-                    className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-slate-50 ${
-                      selectedId === account.id ? "bg-slate-50" : ""
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint ${
+                      selectedId === account.id ? "bg-apple-blue-soft/50" : ""
                     }`}
                   >
                     <span
                       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                        enabled ? "bg-emerald-50 text-emerald-600" : "bg-slate-100 text-slate-500"
+                        enabled ? "bg-emerald-50 text-emerald-600" : "bg-apple-canvas text-zinc-500"
                       }`}
                     >
                       <Clock className="h-3.5 w-3.5" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <p className="truncate text-[12px] font-medium text-slate-800">
+                        <p className="truncate text-[12px] font-medium text-zinc-800">
                           {account.email}
                         </p>
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                            enabled ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"
+                            enabled ? "bg-emerald-50 text-emerald-700" : "bg-apple-canvas text-zinc-500"
                           }`}
                         >
                           {enabled ? "已开启" : "未开启"}
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                      <p className="mt-0.5 truncate text-[10px] text-zinc-400">
                         {config
                           ? `${SCHEDULE_LABEL[config.scheduleMode]}${
                               config.scheduleMode === "off_hours"
@@ -256,10 +256,10 @@ export function MailAutoReplyCard({
       <div className={`${panel} lg:col-span-5`}>
         {selected ? (
           <>
-            <h2 className="truncate text-[13px] font-semibold tracking-tight text-slate-900">
+            <h2 className="truncate text-[13px] font-semibold tracking-tight text-zinc-900">
               自动回复 · {selected.email}
             </h2>
-            <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+            <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
               只回复首次来信；同一发件人在冷却窗口内只回复一次，黑名单与自身地址不会回复。
             </p>
 
@@ -273,7 +273,7 @@ export function MailAutoReplyCard({
                       checked={form.enabled}
                       onChange={(event) => update({ enabled: event.target.checked })}
                     />
-                    <span className="font-medium text-slate-700">启用自动回复</span>
+                    <span className="font-medium text-zinc-700">启用自动回复</span>
                   </label>
 
                   <label>
@@ -365,7 +365,7 @@ export function MailAutoReplyCard({
                         checked={form.includeSignature}
                         onChange={(event) => update({ includeSignature: event.target.checked })}
                       />
-                      <span className="font-medium text-slate-700">附带默认签名</span>
+                      <span className="font-medium text-zinc-700">附带默认签名</span>
                     </label>
                     <label>
                       <span className={fieldLabel}>冷却（小时）</span>
@@ -391,18 +391,18 @@ export function MailAutoReplyCard({
                 </div>
               </>
             ) : (
-              <p className="mt-3 rounded-xl bg-slate-50 px-3 py-6 text-center text-[12px] leading-relaxed text-slate-500">
+              <p className="mt-3 rounded-xl bg-apple-canvas px-3 py-6 text-center text-[12px] leading-relaxed text-zinc-500">
                 只有具备该邮箱管理权限的成员可以配置自动回复。
               </p>
             )}
           </>
         ) : (
           <>
-            <h2 className="text-[13px] font-semibold tracking-tight text-slate-900">自动回复设置</h2>
-            <p className="mt-1 text-[12px] leading-relaxed text-slate-500">
+            <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">自动回复设置</h2>
+            <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
               从左侧选择一个发件邮箱开始配置。
             </p>
-            <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-slate-50/70 px-4 py-8 text-center text-[12px] leading-relaxed text-slate-500">
+            <p className="mt-3 flex min-h-[6rem] items-center justify-center rounded-xl bg-apple-canvas px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
               默认全部关闭；开启后只在设定时间段内回复首次来信。
             </p>
           </>

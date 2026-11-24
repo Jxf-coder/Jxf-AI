@@ -26,11 +26,13 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { useColumnResize } from "@/components/ui/use-column-resize";
+import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 import {
   badge,
+  badgeActive,
   btnBlue,
   btnGhost,
+  cardHover,
   cardTitle,
   emptyState,
   fieldLabel,
@@ -42,6 +44,7 @@ import {
   segmentedActive,
   segmentedIdle,
 } from "@/components/knowledge/tokens";
+import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 import { CategoryTree, type CategoryNode } from "./CategoryTree";
 import {
@@ -188,12 +191,20 @@ const STATUS_OPTIONS = [
 
 const FILTER_STATUS_OPTIONS = [{ value: "", label: "全部状态" }, ...STATUS_OPTIONS];
 
-const panel = "rounded-2xl border border-slate-200/60 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]";
-const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
+const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const TH =
+  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
-/** 固定列宽：勾选列与右侧操作列不参与列设置 */
+/** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔，层级高于列分隔线 */
+const STICKY_HEAD = `${TH} ${tableStickyTh}`;
+const STICKY_CELL = `${tableStickyTd} px-3 py-2`;
+/** 勾选列与右侧操作列不参与列设置 */
 const CHECKBOX_COL_WIDTH = 40;
 const ACTION_COL_WIDTH = 156;
+
+/** 产品列最低宽度：列设置确认与首屏铺满时使用 */
+const productMinWidth = (key: string) =>
+  PRODUCT_COLUMN_DEFINITIONS.find((item) => item.key === key)?.minWidth ?? 64;
 
 function formatNumber(value: string): string {
   if (!value) {
@@ -319,6 +330,20 @@ export function ProductsClient({
   const canSendMail = mailAccounts.some((account) => account.canSend);
 
   const columnState = useProductColumnSettings();
+  const tableViewport = useColumnViewport<HTMLDivElement>();
+  const availableWidth = Math.max(
+    0,
+    tableViewport.width - (canWrite ? CHECKBOX_COL_WIDTH : 0) - ACTION_COL_WIDTH,
+  );
+
+  // 首屏与容器变化时按容器宽度铺满可见列，放不下才出现横向滚动条
+  useEffect(() => {
+    if (!columnState.ready || availableWidth <= 0) {
+      return;
+    }
+    columnState.setSettings((current) => fitColumnWidths(current, availableWidth, productMinWidth));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnState.ready, availableWidth]);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const shownColumns = columnState.settings
     .filter((item) => item.visible)
@@ -729,7 +754,7 @@ export function ProductsClient({
             className="h-9 w-9 rounded-lg object-cover ring-1 ring-black/[0.06]"
           />
         ) : (
-          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-zinc-400">
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-apple-canvas text-zinc-400">
             <ImageIcon className="h-4 w-4" />
           </span>
         );
@@ -802,7 +827,7 @@ export function ProductsClient({
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="搜索产品代码、名称、中文简称、规格"
-                className="h-9 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                className="h-9 w-full rounded-xl border-0 bg-apple-canvas/80 pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
               />
             </div>
             <Select
@@ -815,7 +840,7 @@ export function ProductsClient({
             <button type="submit" className={btnGhost}>
               查询
             </button>
-            <span className="ml-auto text-[11px] text-zinc-500">共 {total} 条</span>
+            <span className="ml-auto text-[11px] tabular-nums text-zinc-500">共 {total} 条</span>
           </form>
 
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -843,36 +868,32 @@ export function ProductsClient({
               <SlidersHorizontal className="h-3.5 w-3.5" />
               列显示设置
             </button>
-            {canWrite ? (
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                <span className="text-[11px] tabular-nums text-zinc-500">
-                  已选 {selected.size} / {products.length}
-                </span>
+            {canWrite && selected.size > 0 ? (
+              <div className="ml-auto flex flex-wrap items-center gap-2 animate-[fade-in_0.18s_ease] motion-reduce:animate-none">
+                <span className={badgeActive}>已选 {selected.size}</span>
                 <button
                   type="button"
                   className={btnGhost}
-                  disabled={selected.size === 0 || pending}
+                  disabled={pending}
                   onClick={() => setSelected(new Set())}
                 >
                   清除
                 </button>
-                {canWrite ? (
-                  <button
-                    type="button"
-                    className={btnGhost}
-                    disabled={selected.size !== 1 || pending}
-                    onClick={copySelected}
-                    title="复制选中的一个产品"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    复制
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  className={btnGhost}
+                  disabled={selected.size !== 1 || pending}
+                  onClick={copySelected}
+                  title="复制选中的一个产品"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  复制
+                </button>
                 {canSendMail ? (
                   <button
                     type="button"
                     className={btnGhost}
-                    disabled={selected.size === 0 || pending}
+                    disabled={pending}
                     onClick={sendSelectedMail}
                     title="把选中产品资料带入写邮件"
                   >
@@ -883,7 +904,7 @@ export function ProductsClient({
                 <button
                   type="button"
                   className="inline-flex h-8 items-center gap-1 rounded-xl bg-rose-50 px-3 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
-                  disabled={selected.size === 0 || pending}
+                  disabled={pending}
                   onClick={() => setBatchDeleteOpen(true)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -893,14 +914,16 @@ export function ProductsClient({
             ) : null}
           </div>
 
-          {products.length === 0 ? (
+          {products.length === 0 && view === "grid" ? (
             <div className={emptyState}>当前条件下没有产品，换个类别或关键字试试。</div>
           ) : view === "grid" ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {products.map((row) => (
                 <article
                   key={row.id}
-                  className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-black/[0.05] bg-white transition-[border-color,box-shadow] hover:border-black/[0.08] hover:shadow-[0_4px_16px_-12px_rgba(0,0,0,0.18)]"
+                  className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-hairline bg-white shadow-card ${cardHover} ${
+                    selected.has(row.id) ? "ring-2 ring-apple-blue/20" : ""
+                  }`}
                 >
                   <div className="relative">
                     {row.hasImage ? (
@@ -959,7 +982,7 @@ export function ProductsClient({
                         <button
                           type="button"
                           onClick={() => openEdit(row)}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-zinc-700 hover:bg-slate-200"
+                          className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
                         >
                           <Pencil className="h-3 w-3" />
                           {canWrite ? "编辑" : "查看"}
@@ -998,7 +1021,7 @@ export function ProductsClient({
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
               <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
                 <colgroup>
                   {canWrite ? <col style={{ width: CHECKBOX_COL_WIDTH }} /> : null}
@@ -1023,20 +1046,25 @@ export function ProductsClient({
                           onMouseDown={(event) => startResize(column.key, event)}
                           className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
                         >
-                          <span className="h-2.5 w-px bg-[#EBEBEB] transition-colors group-hover:bg-apple-blue" />
+                          <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
                         </span>
                       </th>
                     ))}
-                    <th className={`${TH} sticky right-0 z-[1] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)]`}>
-                      操作
-                    </th>
+                    <th className={STICKY_HEAD}>操作</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {products.length === 0 ? (
+                    <tr>
+                      <td colSpan={shownColumns.length + 2} className="px-3 py-10">
+                        <div className={emptyState}>当前条件下没有产品，换个类别或关键字试试。</div>
+                      </td>
+                    </tr>
+                  ) : null}
                   {products.map((row) => (
                     <tr
                       key={row.id}
-                      className="group border-b border-black/[0.04] last:border-0 hover:bg-slate-50/60"
+                      className="group border-b border-black/[0.04] last:border-0 transition-colors hover:bg-apple-hover-tint"
                     >
                       <td className="px-3 py-2">
                         {canWrite ? (
@@ -1052,13 +1080,13 @@ export function ProductsClient({
                           {renderCell(row, column.key)}
                         </td>
                       ))}
-                      <td className="sticky right-0 z-[1] bg-white px-3 py-2 shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] group-hover:bg-slate-50">
-                        <div className="flex items-center gap-1">
+                      <td className={STICKY_CELL}>
+                        <div className="flex items-center justify-end gap-1">
                           {row.qrPayload ? (
                             <button
                               type="button"
                               onClick={() => setQrTarget({ name: row.name, payload: row.qrPayload })}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-zinc-600 hover:bg-slate-200"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-apple-canvas text-zinc-600 transition-colors hover:bg-apple-hover-tint"
                               title="二维码"
                             >
                               <QrCode className="h-3 w-3" />
@@ -1067,7 +1095,7 @@ export function ProductsClient({
                           <button
                             type="button"
                             onClick={() => openEdit(row)}
-                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] text-zinc-700 hover:bg-slate-200"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
                           >
                             <Pencil className="h-3 w-3" />
                             {canWrite ? "编辑" : "查看"}
@@ -1136,7 +1164,7 @@ export function ProductsClient({
                   {canWrite ? "代码在租户内唯一；敏感价格按权限单独保存。" : "当前为只读视图。"}
                 </p>
               </div>
-              <button type="button" onClick={closeDrawer} className="rounded-lg p-1 text-zinc-400 hover:bg-slate-100">
+              <button type="button" onClick={closeDrawer} className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1347,7 +1375,7 @@ export function ProductsClient({
                 />
               </label>
               {form.qrPayload ? (
-                <div className="mt-3 flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
+                <div className="mt-3 flex items-center gap-3 rounded-2xl bg-apple-canvas p-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={qrUrl(form.qrPayload, 120)}
@@ -1362,7 +1390,7 @@ export function ProductsClient({
               ) : null}
 
               {canPrice || canFloor ? (
-                <div className="mt-5 rounded-2xl bg-slate-50 p-3.5">
+                <div className="mt-5 rounded-2xl bg-apple-canvas p-3.5">
                   <h4 className="mb-2 text-[12px] font-semibold text-zinc-800">敏感价格</h4>
                   {pricingLoading ? (
                     <p className="text-[11px] text-zinc-500">正在读取价格…</p>
@@ -1446,7 +1474,7 @@ export function ProductsClient({
                   ) : null}
                 </div>
                 {prices.length === 0 ? (
-                  <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-zinc-500">
+                  <p className="rounded-xl bg-apple-canvas px-3 py-2 text-[11px] text-zinc-500">
                     {pricesReady
                       ? "未配置多价格表；列表与查询仍使用上方「参考售价」。"
                       : "价格表读取失败，本次保存不会改动已有价格；请重新打开后再试。"}
@@ -1533,7 +1561,7 @@ export function ProductsClient({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={imageUrl} alt={form.name} className="h-16 w-16 rounded-xl object-cover ring-1 ring-black/[0.06]" />
                   ) : (
-                    <span className="inline-flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100 text-zinc-400">
+                    <span className="inline-flex h-16 w-16 items-center justify-center rounded-xl bg-apple-canvas text-zinc-400">
                       <ImageIcon className="h-5 w-5" />
                     </span>
                   )}
@@ -1542,7 +1570,7 @@ export function ProductsClient({
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/gif"
                       disabled={!canWrite || pending}
-                      className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-slate-200"
+                      className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-apple-canvas file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-apple-hover-tint"
                       onChange={(event) => {
                         const file = event.target.files?.[0] ?? null;
                         setImageFile(file);
@@ -1580,7 +1608,7 @@ export function ProductsClient({
         definitions={PRODUCT_COLUMN_DEFINITIONS}
         onClose={() => setColumnsOpen(false)}
         onConfirm={(next) => {
-          columnState.setSettings(next);
+          columnState.setSettings(fitColumnWidths(next, availableWidth, productMinWidth));
           setColumnsOpen(false);
         }}
       />

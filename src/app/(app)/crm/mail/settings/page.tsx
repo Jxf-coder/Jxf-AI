@@ -157,26 +157,31 @@ export default async function CrmMailSettingsPage() {
           )
         : { rows: [] as MemberQueryRow[] };
 
-    const blocklist = await client.query<BlocklistQueryRow>(
-      `select id, pattern, note, created_at
-         from mail_blocklist
-        where tenant_id = $1
-        order by created_at desc
-        limit 200`,
-      [context.tenantId],
-    );
+    // 黑名单 / 抑制名单只有具管理权限的人可见；只读用户不下发这两份名单
+    const blocklist = canSuppression
+      ? await client.query<BlocklistQueryRow>(
+          `select id, pattern, note, created_at
+             from mail_blocklist
+            where tenant_id = $1
+            order by created_at desc
+            limit 200`,
+          [context.tenantId],
+        )
+      : { rows: [] as BlocklistQueryRow[] };
 
     const library = await loadMailComposeLibrary(client, context);
 
-    const suppressions = await client.query<SuppressionQueryRow>(
-      `select s.id, s.email, s.reason, s.note, s.created_at, a.email as source_email
-         from mail_suppressions s
-         left join mail_accounts a on a.id = s.source_account_id
-        where s.tenant_id = $1
-        order by s.created_at desc
-        limit 200`,
-      [context.tenantId],
-    );
+    const suppressions = canSuppression
+      ? await client.query<SuppressionQueryRow>(
+          `select s.id, s.email, s.reason, s.note, s.created_at, a.email as source_email
+             from mail_suppressions s
+             left join mail_accounts a on a.id = s.source_account_id
+            where s.tenant_id = $1
+            order by s.created_at desc
+            limit 200`,
+          [context.tenantId],
+        )
+      : { rows: [] as SuppressionQueryRow[] };
 
     const autoReplies = await client.query<AutoReplyQueryRow>(
       `select account_id, enabled, schedule_mode,
