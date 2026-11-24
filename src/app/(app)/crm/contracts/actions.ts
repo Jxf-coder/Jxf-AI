@@ -844,13 +844,13 @@ export async function updateContractStatus(
 
       const updated = await client.query(
         `update contracts
-            set status = $1,
-                submitted_at = case when $1 in ('pending_approval', 'approved') then now() else submitted_at end,
-                approved_at = case when $1 = 'approved' then now() else approved_at end,
-                approved_by = case when $1 = 'approved' then $4 else approved_by end,
+            set status = $1::text,
+                submitted_at = case when $1::text in ('pending_approval', 'approved') then now() else submitted_at end,
+                approved_at = case when $1::text = 'approved' then now() else approved_at end,
+                approved_by = case when $1::text = 'approved' then $4 else approved_by end,
                 rejected_reason = case
-                  when $1 = 'rejected' then $5
-                  when $1 in ('pending_approval', 'approved') then null
+                  when $1::text = 'rejected' then $5
+                  when $1::text in ('pending_approval', 'approved') then null
                   else rejected_reason
                 end,
                 updated_at = now()
