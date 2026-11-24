@@ -184,6 +184,17 @@
         "created_by": "Jxf-AI",
         "order": 204,
         "enabled": true
+      },
+      {
+        "rule_id": "third-party-design-skill-snapshot",
+        "action": "exclude",
+        "pattern": ".trae/skills/**",
+        "pattern_kind": "glob",
+        "reason": "第三方 Apple 设计技能快照，仅作前端视觉参考，不属于本仓库源码，不进入共享认知索引",
+        "source": "user",
+        "created_by": "Jxf-AI",
+        "order": 205,
+        "enabled": true
       }
     ]
   },
