@@ -13,12 +13,12 @@ import {
   Search,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
 
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 
@@ -406,30 +406,6 @@ export function ContractEditorDrawer({
     };
   }, [open, contractId]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, pending, onClose]);
-
   const total = useMemo(
     () => Math.round(items.reduce((sum, item) => sum + lineAmount(item), 0) * 100) / 100,
     [items],
@@ -790,53 +766,186 @@ export function ContractEditorDrawer({
     detail && !["draft", "rejected", "revising", "approved", "shipping", "completed"].includes(detail.status),
   );
 
-  return (
-    <div className="fixed inset-0 z-[95]" role="dialog" aria-modal="true" aria-label="合同编辑">
-      <button
-        type="button"
-        aria-label="关闭合同编辑"
-        className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-        onClick={() => {
-          if (!pending) onClose();
+  /** 抽屉内嵌套的弹层：必须渲染在 Drawer 的遮罩层内，才能盖住 z-[95] 面板 */
+  const overlayChildren = (
+    <>
+      <Modal
+        open={productPickerOpen}
+        title="从产品库选择"
+        description="点击「添加」把产品带入合同明细，可连续添加多个"
+        onClose={() => setProductPickerOpen(false)}
+        footer={
+          <button type="button" className={btnGhost} onClick={() => setProductPickerOpen(false)}>
+            完成
+          </button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={`${input} max-w-md`}
+            placeholder="产品代码 / 名称"
+            value={productKeyword}
+            onChange={(event) => setProductKeyword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void searchProducts();
+              }
+            }}
+          />
+          <button type="button" className={btnGhost} onClick={() => void searchProducts()}>
+            <Search className="h-4 w-4" />
+            搜索
+          </button>
+        </div>
+        <div className="mt-3 max-h-[46vh] overflow-y-auto rounded-xl border border-black/[0.06]">
+          {productSearching ? (
+            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">正在搜索…</p>
+          ) : productResults.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">没有匹配的产品，换个关键词再试。</p>
+          ) : (
+            <ul className="divide-y divide-black/[0.04]">
+              {productResults.map((product) => (
+                <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-zinc-900">
+                      {product.code} · {product.nameCn || product.name}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-500">
+                      {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-[12px] tabular-nums text-zinc-600">
+                    {product.refPrice ? `${product.currency} ${product.refPrice}` : "—"}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-lg bg-apple-blue px-2.5 py-1 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
+                    onClick={() => appendProduct(product)}
+                  >
+                    添加
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Modal>
+
+      {detail ? (
+        <>
+          <ContractShipmentModal
+            open={shipmentOpen}
+            contractId={detail.id}
+            contractCode={detail.code}
+            onClose={() => setShipmentOpen(false)}
+            onSaved={() => void refreshShips()}
+          />
+          <ContractHistoryModal
+            open={historyOpen}
+            contractId={detail.id}
+            contractCode={detail.code}
+            onClose={() => setHistoryOpen(false)}
+          />
+        </>
+      ) : null}
+
+      <ConfirmDialog
+        open={rejectOpen}
+        title="审批退回"
+        description={
+          detail
+            ? `「${detail.code}」将退回修改中，业务员可修改后重新提交。请填写退回原因。`
+            : "请填写退回原因。"
+        }
+        confirmLabel="确认退回"
+        danger
+        pending={approvalPending}
+        confirmDisabled={rejectReason.trim().length === 0}
+        onCancel={() => {
+          if (!approvalPending) {
+            setRejectOpen(false);
+          }
         }}
-      />
-      <aside className="absolute inset-y-0 right-0 flex w-full max-w-6xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] motion-reduce:animate-none sm:rounded-l-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-          <div>
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-              {detail ? `合同 ${detail.code}` : "新建合同"}
-            </h2>
-            <p className="mt-0.5 text-[11px] text-zinc-500">
-              {detail
-                ? `状态 ${detail.status} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
-                : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {detail ? (
+        onConfirm={() => decide("reject", rejectReason.trim())}
+      >
+        <textarea
+          className={`${input} mt-3 min-h-[72px] resize-y`}
+          maxLength={500}
+          placeholder="填写退回原因（必填，最多 500 字）"
+          value={rejectReason}
+          onChange={(event) => setRejectReason(event.target.value)}
+          disabled={approvalPending}
+        />
+      </ConfirmDialog>
+    </>
+  );
+
+  return (
+    <Drawer
+      title={detail ? `合同 ${detail.code}` : "新建合同"}
+      description={
+        detail
+          ? `状态 ${detail.status} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
+          : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"
+      }
+      headerActions={
+        detail ? (
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800"
+          >
+            <History className="h-3.5 w-3.5" />
+            修改历史
+          </button>
+        ) : null
+      }
+      onClose={onClose}
+      pending={pending}
+      size="2xl"
+      zClassName="z-[95]"
+      shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
+      animated
+      overlayChildren={overlayChildren}
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-end gap-2.5">
+          <button type="button" className={btnGhost} onClick={onClose} disabled={pending}>
+            关闭
+          </button>
+          {canApprove && detail?.status === "pending_approval" ? (
+            <>
               <button
                 type="button"
-                onClick={() => setHistoryOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800"
+                className={btnGhost}
+                onClick={openReject}
+                disabled={approvalPending || pending}
               >
-                <History className="h-3.5 w-3.5" />
-                修改历史
+                审批退回
               </button>
-            ) : null}
+              <button
+                type="button"
+                className={btnBlue}
+                onClick={() => decide("approve")}
+                disabled={approvalPending || pending}
+              >
+                {approvalPending ? "处理中…" : "审批通过"}
+              </button>
+            </>
+          ) : null}
+          {!readonly ? (
             <button
               type="button"
-              onClick={() => {
-                if (!pending) onClose();
-              }}
-              aria-label="关闭"
-              className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-apple-canvas hover:text-zinc-700"
+              className={btnBlue}
+              onClick={submit}
+              disabled={pending || loading || Boolean(loadingError)}
             >
-              <X className="h-4 w-4" />
+              {pending ? "保存中…" : "保存合同"}
             </button>
-          </div>
+          ) : null}
         </div>
-
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+      }
+    >
           {loading ? (
             <div className="animate-pulse space-y-3" role="status" aria-label="正在加载合同">
               <div className="grid gap-3 sm:grid-cols-4">
@@ -2005,154 +2114,6 @@ export function ContractEditorDrawer({
               ) : null}
             </>
           )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-black/[0.05] px-5 py-3.5">
-          <button type="button" className={btnGhost} onClick={onClose} disabled={pending}>
-            关闭
-          </button>
-          {canApprove && detail?.status === "pending_approval" ? (
-            <>
-              <button
-                type="button"
-                className={btnGhost}
-                onClick={openReject}
-                disabled={approvalPending || pending}
-              >
-                审批退回
-              </button>
-              <button
-                type="button"
-                className={btnBlue}
-                onClick={() => decide("approve")}
-                disabled={approvalPending || pending}
-              >
-                {approvalPending ? "处理中…" : "审批通过"}
-              </button>
-            </>
-          ) : null}
-          {!readonly ? (
-            <button
-              type="button"
-              className={btnBlue}
-              onClick={submit}
-              disabled={pending || loading || Boolean(loadingError)}
-            >
-              {pending ? "保存中…" : "保存合同"}
-            </button>
-          ) : null}
-        </div>
-      </aside>
-
-      <Modal
-        open={productPickerOpen}
-        title="从产品库选择"
-        description="点击「添加」把产品带入合同明细，可连续添加多个"
-        onClose={() => setProductPickerOpen(false)}
-        footer={
-          <button type="button" className={btnGhost} onClick={() => setProductPickerOpen(false)}>
-            完成
-          </button>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            className={`${input} max-w-md`}
-            placeholder="产品代码 / 名称"
-            value={productKeyword}
-            onChange={(event) => setProductKeyword(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void searchProducts();
-              }
-            }}
-          />
-          <button type="button" className={btnGhost} onClick={() => void searchProducts()}>
-            <Search className="h-4 w-4" />
-            搜索
-          </button>
-        </div>
-        <div className="mt-3 max-h-[46vh] overflow-y-auto rounded-xl border border-black/[0.06]">
-          {productSearching ? (
-            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">正在搜索…</p>
-          ) : productResults.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">没有匹配的产品，换个关键词再试。</p>
-          ) : (
-            <ul className="divide-y divide-black/[0.04]">
-              {productResults.map((product) => (
-                <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-zinc-900">
-                      {product.code} · {product.nameCn || product.name}
-                    </p>
-                    <p className="truncate text-[11px] text-zinc-500">
-                      {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-[12px] tabular-nums text-zinc-600">
-                    {product.refPrice ? `${product.currency} ${product.refPrice}` : "—"}
-                  </span>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-lg bg-apple-blue px-2.5 py-1 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
-                    onClick={() => appendProduct(product)}
-                  >
-                    添加
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Modal>
-
-      {detail ? (
-        <>
-          <ContractShipmentModal
-            open={shipmentOpen}
-            contractId={detail.id}
-            contractCode={detail.code}
-            onClose={() => setShipmentOpen(false)}
-            onSaved={() => void refreshShips()}
-          />
-          <ContractHistoryModal
-            open={historyOpen}
-            contractId={detail.id}
-            contractCode={detail.code}
-            onClose={() => setHistoryOpen(false)}
-          />
-        </>
-      ) : null}
-
-      <ConfirmDialog
-        open={rejectOpen}
-        title="审批退回"
-        description={
-          detail
-            ? `「${detail.code}」将退回修改中，业务员可修改后重新提交。请填写退回原因。`
-            : "请填写退回原因。"
-        }
-        confirmLabel="确认退回"
-        danger
-        pending={approvalPending}
-        confirmDisabled={rejectReason.trim().length === 0}
-        onCancel={() => {
-          if (!approvalPending) {
-            setRejectOpen(false);
-          }
-        }}
-        onConfirm={() => decide("reject", rejectReason.trim())}
-      >
-        <textarea
-          className={`${input} mt-3 min-h-[72px] resize-y`}
-          maxLength={500}
-          placeholder="填写退回原因（必填，最多 500 字）"
-          value={rejectReason}
-          onChange={(event) => setRejectReason(event.target.value)}
-          disabled={approvalPending}
-        />
-      </ConfirmDialog>
-    </div>
+    </Drawer>
   );
 }
