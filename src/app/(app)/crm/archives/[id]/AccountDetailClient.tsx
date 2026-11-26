@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type FormEvent } from "react";
 
-import { ChevronDown, Copy, History, Mail, Search, Share2, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, Copy, History, Mail, Search, Share2, SlidersHorizontal } from "lucide-react";
 
 import { ColumnSettingsModal, type ColumnSettingItem } from "../../accounts/ColumnSettingsModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { useColumnResize } from "@/components/ui/use-column-resize";
@@ -737,25 +738,6 @@ export function AccountDetailClient({
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
 
-  /** 编辑抽屉打开时锁定页面滚动，并支持 Esc 收起 */
-  useEffect(() => {
-    if (!editing) {
-      return;
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) {
-        setEditing(false);
-      }
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [editing, pending]);
-
   const activeTab = TABS.find((item) => item.key === tab) ?? TABS[0];
 
   /** 切换页签走路由：服务端只查当前页签的数据，避免一次拉完所有历史 */
@@ -1474,49 +1456,37 @@ export function AccountDetailClient({
       {tab === "profile" ? (
         <div className="mt-4">
           {editing ? (
-            <div className="fixed inset-0 z-[80]" role="dialog" aria-modal="true" aria-label="编辑档案">
-              <button
-                type="button"
-                aria-label="关闭"
-                className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-                onClick={() => {
-                  if (!pending) {
-                    setEditing(false);
-                  }
-                }}
-              />
-              <aside className="absolute inset-y-0 right-0 flex w-full max-w-xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
-                <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-                  <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-                      编辑档案
-                      <span className="ml-1.5 text-[12px] font-normal text-zinc-400">{account.code}</span>
-                    </h2>
-                    <p className="mt-0.5 text-[11px] text-zinc-500">
-                      保存后只记录有变化的字段，修改历史里能看到前后值。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="关闭"
-                    onClick={() => {
-                      if (!pending) {
-                        setEditing(false);
-                      }
-                    }}
-                    className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700"
-                  >
-                    <X className="h-4 w-4" />
+            <Drawer
+              title="编辑档案"
+              description={
+                <>
+                  <span className="block tabular-nums text-zinc-400">{account.code}</span>
+                  <span className="block">保存后只记录有变化的字段，修改历史里能看到前后值。</span>
+                </>
+              }
+              onClose={() => setEditing(false)}
+              pending={pending}
+              zClassName="z-[80]"
+              shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
+              animated
+              footer={
+                <>
+                  <button type="button" className={btnGhost} onClick={() => setEditing(false)} disabled={pending}>
+                    取消
                   </button>
-                </div>
+                  <button type="submit" form="account-edit-form" className={btnBlue} disabled={pending}>
+                    {pending ? "保存中…" : "保存"}
+                  </button>
+                </>
+              }
+            >
                 <form
-                  className="flex min-h-0 flex-1 flex-col"
+                  id="account-edit-form"
                   onSubmit={(event) => {
                     event.preventDefault();
                     handleSave(new FormData(event.currentTarget));
                   }}
                 >
-                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
                     <div className={formGrid}>
                 {EDIT_FIELDS.map((field) => {
                   const dictFieldOptions =
@@ -1608,18 +1578,8 @@ export function AccountDetailClient({
                   />
                 </label>
                     </div>
-                  </div>
-                  <div className="flex items-center justify-end gap-2.5 border-t border-black/[0.05] px-5 py-3.5">
-                    <button type="button" className={btnGhost} onClick={() => setEditing(false)} disabled={pending}>
-                      取消
-                    </button>
-                    <button type="submit" className={btnBlue} disabled={pending}>
-                      {pending ? "保存中…" : "保存"}
-                    </button>
-                  </div>
                 </form>
-              </aside>
-            </div>
+            </Drawer>
           ) : (
             <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
               <div className="flex min-w-0 flex-col gap-3">

@@ -26,6 +26,7 @@ export type DrawerSize = keyof typeof SIZES;
  * - pending 时禁用 Escape、遮罩与关闭按钮。
  *
  * 层级默认 z-50，高于它的全屏编辑器（z-95）不受影响；需要沿用历史层级的页面可传 zClassName。
+ * 面板投影默认 shadow-2xl；需要保留页面原有单侧投影时可传 shadowClassName。
  */
 export function Drawer({
   title,
@@ -36,6 +37,7 @@ export function Drawer({
   pending = false,
   size = "md",
   zClassName = "z-50",
+  shadowClassName = "shadow-2xl",
   animated = false,
 }: {
   title: string;
@@ -46,6 +48,7 @@ export function Drawer({
   pending?: boolean;
   size?: DrawerSize;
   zClassName?: string;
+  shadowClassName?: string;
   animated?: boolean;
 }) {
   // Drawer 仅在打开时挂载，因此 open 恒为 true；pending 时不允许任何方式关闭
@@ -65,7 +68,7 @@ export function Drawer({
       ariaLabel={title}
     >
       <aside
-        className={`relative flex h-full w-full ${SIZES[size]} flex-col overflow-hidden bg-white p-5 shadow-2xl ${
+        className={`relative flex h-full w-full ${SIZES[size]} flex-col overflow-hidden bg-white p-5 ${shadowClassName} ${
           animated ? "animate-sheet-in motion-reduce:animate-none sm:rounded-l-2xl" : ""
         }`}
       >
