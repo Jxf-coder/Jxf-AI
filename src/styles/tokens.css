@@ -31,6 +31,18 @@
   --ok: #059669;
   --error: #be123c;
 
+  /* Tailwind apple 调色板：RGB 通道是唯一来源（hex 仅注释对照） */
+  --apple-blue-rgb: 0 113 227; /* #0071e3 */
+  --apple-blue-hover-rgb: 0 119 237; /* #0077ed */
+  --apple-blue-soft-rgb: 239 244 255; /* #eff4ff */
+  --apple-ink-rgb: 29 29 31; /* #1d1d1f */
+  --apple-ink-soft-rgb: 58 58 60; /* #3a3a3c */
+  --apple-muted-rgb: 134 134 139; /* #86868b */
+  --apple-canvas-rgb: 247 248 250; /* #f7f8fa */
+  --apple-hover-tint-rgb: 251 251 253; /* #fbfbfd */
+  --apple-hover-strong-rgb: 238 240 244; /* #eef0f4 */
+  --apple-hover-deep-rgb: 230 233 238; /* #e6e9ee */
+
   /* 布局尺寸（rem，随根字号流式缩放） */
   --sidebar-w: 15rem;
   /* 全站工作区统一宽度：顶栏、主内容区、窄版页面、加载骨架共用这一个值。

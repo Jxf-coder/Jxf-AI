@@ -1,14 +1,13 @@
 import type { Config } from "tailwindcss";
 
 /**
- * 设计令牌映射（P0-2a）
+ * 设计令牌映射（P0-2a / P0-2a2）
  *
  * - 原始值统一放在 src/styles/tokens.css；
  * - 这里只做映射，不覆盖 Tailwind 既有 borderRadius / fontSize / zIndex 键，
- *   因此现有 rounded-xl 等计算值保持不变；
- * - apple-* 颜色暂保留字面量：Tailwind 3 无法对纯 var() 颜色应用透明度修饰符，
- *   而现有代码有 96 处 apple-* 带透明度，Phase 1 不允许视觉变化。
- *   颜色通道化（rgb(var(--…) / <alpha-value>)）作为 P0-2a2 单独验证。
+ *   因此现有 `rounded-xl` 等计算值保持不变；
+ * - `apple-*` 使用 RGB 通道变量 + `<alpha-value>`：纯 var() 无法被 Tailwind
+ *   解析出 alpha，带透明度修饰符的工具类会整类丢失；通道值见 tokens.css。
  */
 const config: Config = {
   content: ["./src/**/*.{ts,tsx,mdx}"],
@@ -16,18 +15,18 @@ const config: Config = {
     extend: {
       colors: {
         apple: {
-          blue: "#0071e3",
-          "blue-hover": "#0077ed",
-          "blue-soft": "#eff4ff",
-          ink: "#1d1d1f",
-          "ink-soft": "#3a3a3c",
-          muted: "#86868b",
-          canvas: "#f7f8fa",
+          blue: "rgb(var(--apple-blue-rgb) / <alpha-value>)",
+          "blue-hover": "rgb(var(--apple-blue-hover-rgb) / <alpha-value>)",
+          "blue-soft": "rgb(var(--apple-blue-soft-rgb) / <alpha-value>)",
+          ink: "rgb(var(--apple-ink-rgb) / <alpha-value>)",
+          "ink-soft": "rgb(var(--apple-ink-soft-rgb) / <alpha-value>)",
+          muted: "rgb(var(--apple-muted-rgb) / <alpha-value>)",
+          canvas: "rgb(var(--apple-canvas-rgb) / <alpha-value>)",
           // 列表行悬停提亮：统一面板内不位移、不描边，只做极轻的底色变化
-          "hover-tint": "#fbfbfd",
+          "hover-tint": "rgb(var(--apple-hover-tint-rgb) / <alpha-value>)",
           // 灰底控件（幽灵按钮 / 文件选择）的悬停与按压底色
-          "hover-strong": "#eef0f4",
-          "hover-deep": "#e6e9ee",
+          "hover-strong": "rgb(var(--apple-hover-strong-rgb) / <alpha-value>)",
+          "hover-deep": "rgb(var(--apple-hover-deep-rgb) / <alpha-value>)",
         },
       },
       borderColor: {
