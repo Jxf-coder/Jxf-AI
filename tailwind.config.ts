@@ -1,15 +1,17 @@
 import type { Config } from "tailwindcss";
 
 /**
- * 设计令牌（FastGPT 风格 · Apple 极简）
- * - 主工作区纯白 / 二级导航冷灰 #f7f8fa
- * - 分割线极细：rgba(0,0,0,0.04)
- * - 激活态：浅蓝胶囊 #eff4ff + 苹果蓝字 #0071e3
+ * 设计令牌映射（P0-2a）
+ *
+ * - 原始值统一放在 src/styles/tokens.css；
+ * - 这里只做映射，不覆盖 Tailwind 既有 borderRadius / fontSize / zIndex 键，
+ *   因此现有 rounded-xl 等计算值保持不变；
+ * - apple-* 颜色暂保留字面量：Tailwind 3 无法对纯 var() 颜色应用透明度修饰符，
+ *   而现有代码有 96 处 apple-* 带透明度，Phase 1 不允许视觉变化。
+ *   颜色通道化（rgb(var(--…) / <alpha-value>)）作为 P0-2a2 单独验证。
  */
 const config: Config = {
   content: ["./src/**/*.{ts,tsx,mdx}"],
-  // 兼容类由原项目组件直接使用，尚未出现在 src 中，先加入白名单避免被裁剪
-  safelist: ["lx-card", "lx-btn", "lx-btn-primary", "lx-btn-ghost", "lx-input"],
   theme: {
     extend: {
       colors: {
@@ -29,12 +31,40 @@ const config: Config = {
         },
       },
       borderColor: {
-        hairline: "rgba(0, 0, 0, 0.04)",
+        hairline: "var(--separator)",
+      },
+      // 仅新增语义键，不改写 xl/lg/md/sm 的既有计算
+      borderRadius: {
+        hero: "var(--radius-hero)",
+        panel: "var(--radius-panel)",
+        control: "var(--radius-control)",
+        chip: "var(--radius-chip)",
+        pill: "var(--radius-pill)",
+      },
+      // 仅新增语义键，业务仍可继续使用 text-[…]
+      fontSize: {
+        micro: "var(--font-size-micro)",
+        caption: "var(--font-size-caption)",
+        table: "var(--font-size-table)",
+        body: "var(--font-size-body)",
+        title: "var(--font-size-title)",
+        card: "var(--font-size-card)",
+        page: "var(--font-size-page)",
+      },
+      // 仅新增语义键，现有 z-30 / z-[80] 不受影响
+      zIndex: {
+        sticky: "var(--z-sticky)",
+        shell: "var(--z-shell)",
+        drawer: "var(--z-drawer)",
+        dialog: "var(--z-dialog)",
+        editor: "var(--z-editor)",
+        toast: "var(--z-toast)",
+        popover: "var(--z-popover)",
       },
       boxShadow: {
-        card: "0 1px 2px rgba(0, 0, 0, 0.03), 0 16px 40px -24px rgba(0, 0, 0, 0.18)",
-        pill: "0 1px 2px rgba(0, 0, 0, 0.06)",
-        "focus-blue": "0 0 0 3px rgba(0, 113, 227, 0.18)",
+        card: "var(--shadow-card)",
+        pill: "var(--shadow-pill)",
+        "focus-blue": "var(--shadow-focus-blue)",
       },
       keyframes: {
         "sheet-in": {

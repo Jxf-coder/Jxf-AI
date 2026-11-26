@@ -1,3 +1,5 @@
+@import "../styles/tokens.css";
+
 @tailwind base;
 @tailwind components;
 
@@ -16,30 +18,6 @@
   --accent: var(--brand-500);
 }
 
-/* 原项目仅依赖这 3 个组件类，映射到 Apple 令牌 */
-@layer components {
-  .lx-card {
-    @apply rounded-2xl border border-hairline bg-white p-4 shadow-card;
-  }
-
-  .lx-btn {
-    @apply inline-flex items-center justify-center gap-1 rounded-xl px-3 py-1.5 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100;
-    @apply bg-apple-canvas text-zinc-800 hover:bg-apple-hover-strong;
-  }
-
-  .lx-btn-primary {
-    @apply bg-apple-blue text-white hover:bg-apple-blue-hover;
-  }
-
-  .lx-btn-ghost {
-    @apply bg-transparent text-zinc-600 hover:bg-apple-hover-strong hover:text-zinc-900;
-  }
-
-  .lx-input {
-    @apply w-full rounded-xl border-0 bg-apple-canvas px-3 py-1.5 text-[13px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20;
-  }
-}
-
 /* ------------------------------------------------------------------------- */
 /* 根字号流式缩放：13px 兜底 / 0.35vw + 10px / 16.5px 封顶                     */
 /* 布局尺寸统一使用 rem，随根字号一起流式缩放                                   */
@@ -53,51 +31,7 @@
   }
 }
 
-/* ------------------------------------------------------------------------- */
-/* 设计令牌：Apple (macOS / iPadOS) 系统质感                                   */
-/* ------------------------------------------------------------------------- */
-
-:root {
-  /* 品牌（可由私有化交付替换） */
-  --brand-900: #0b2545;
-  --brand-700: #13315c;
-  --brand-500: #0071e3;
-  --brand-100: #eff4ff;
-
-  /* 系统色板：主工作区纯白 + 二级导航冷灰 */
-  --bg: #ffffff;
-  --sidebar-bg: #f7f8fa;
-  --text: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-tertiary: #86868b;
-  --separator: rgba(0, 0, 0, 0.04);
-  --separator-strong: rgba(0, 0, 0, 0.06);
-  --active-bg: #eff4ff;
-
-  --glass: rgba(255, 255, 255, 0.86);
-  --glass-strong: #ffffff;
-  --sidebar-glass: #f7f8fa;
-  --hover: rgba(0, 0, 0, 0.03);
-
-  --ok: #059669;
-  --error: #be123c;
-
-  /* 布局尺寸（rem，随根字号流式缩放） */
-  --sidebar-w: 15rem;
-
-  --radius-xl: 1.25rem;
-  --radius-lg: 1rem;
-  --radius-md: 0.75rem;
-  --radius-sm: 0.625rem;
-
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 16px 40px -24px rgba(0, 0, 0, 0.18);
-  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.05);
-  --hairline: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
-
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-    "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
+/* 设计令牌已迁移至 src/styles/tokens.css（文件顶部 @import 引入） */
 
 * {
   box-sizing: border-box;

@@ -1,0 +1,106 @@
+/**
+ * 设计令牌唯一真源（P0-2a）
+ *
+ * - 原始颜色 / 尺寸 / 圆角 / 阴影 / 层级 / 字号只在本文件定义；
+ * - Tailwind 通过 var(--…) 映射，组件通过 atoms/预设消费；
+ * - 旧 --radius-* 保留为兼容别名，值不变，避免一次性改动导致视觉漂移。
+ */
+
+:root {
+  /* 品牌（可由私有化交付替换） */
+  --brand-900: #0b2545;
+  --brand-700: #13315c;
+  --brand-500: #0071e3;
+  --brand-100: #eff4ff;
+
+  /* 系统色板：主工作区纯白 + 二级导航冷灰 */
+  --bg: #ffffff;
+  --sidebar-bg: #f7f8fa;
+  --text: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #86868b;
+  --separator: rgba(0, 0, 0, 0.04);
+  --separator-strong: rgba(0, 0, 0, 0.06);
+  --active-bg: #eff4ff;
+
+  --glass: rgba(255, 255, 255, 0.86);
+  --glass-strong: #ffffff;
+  --sidebar-glass: #f7f8fa;
+  --hover: rgba(0, 0, 0, 0.03);
+
+  --ok: #059669;
+  --error: #be123c;
+
+  /* 布局尺寸（rem，随根字号流式缩放） */
+  --sidebar-w: 15rem;
+  /* 全站工作区统一宽度：顶栏、主内容区、窄版页面、加载骨架共用这一个值。
+     100% 表示跟随可用宽度，收起侧边栏后工作区自动变宽；若需在超宽屏收敛，改回具体 rem 即可 */
+  --workspace-max-w: 100%;
+
+  /* 语义圆角（唯一真源） */
+  --radius-hero: 1.25rem;
+  --radius-panel: 1rem;
+  --radius-control: 0.75rem;
+  --radius-chip: 0.625rem;
+  --radius-pill: 9999px;
+
+  /* 兼容别名：旧名保留，值不变；下线旧组件类后再删除 */
+  --radius-xl: var(--radius-hero);
+  --radius-lg: var(--radius-panel);
+  --radius-md: var(--radius-control);
+  --radius-sm: var(--radius-chip);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 16px 40px -24px rgba(0, 0, 0, 0.18);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-focus-blue: 0 0 0 3px rgba(0, 113, 227, 0.18);
+  --hairline: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
+
+  /* 表面语义：页面底 / 面板 / 次级面 */
+  --surface-page: #f8fafc;
+  --surface-panel: #ffffff;
+  --surface-subtle: var(--sidebar-bg);
+
+  /* 控件统一规格（v2）：输入 / 搜索 / 下拉共用同一套语义变量 */
+  --control-h: 2.25rem;
+  --control-h-touch: 2.75rem;
+  --control-radius: var(--radius-control);
+  --control-bg: var(--surface-panel);
+  --control-bg-disabled: var(--surface-subtle);
+  --control-border: #e8e8e8;
+  --control-border-hover: #d8d8dd;
+  --control-border-focus: rgba(0, 113, 227, 0.45);
+  --control-ring: 0 0 0 2px rgba(0, 113, 227, 0.15);
+  --control-text: var(--text);
+  --control-placeholder: #aeaeb2;
+  --control-px: 0.75rem;
+  --control-px-icon: 2rem;
+  --control-px-select-right: 1.875rem;
+  --control-font: 0.8125rem;
+  --control-leading: 1.4;
+  --control-disabled-opacity: 0.6;
+  --control-transition: border-color 0.16s ease, background-color 0.16s ease,
+    box-shadow 0.16s ease;
+
+  /* 层级（Phase 1 仅新增语义名，不批量替换现有 z-[…]） */
+  --z-sticky: 10;
+  --z-shell: 30;
+  --z-drawer: 80;
+  --z-dialog: 90;
+  --z-editor: 95;
+  --z-toast: 100;
+  --z-popover: 110;
+
+  /* 字号阶梯（Phase 1 仅新增，不批量替换 text-[…]） */
+  --font-size-micro: 10px;
+  --font-size-caption: 11px;
+  --font-size-table: 12px;
+  --font-size-body: 13px;
+  --font-size-title: 15px;
+  --font-size-card: 16px;
+  --font-size-page: 24px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
