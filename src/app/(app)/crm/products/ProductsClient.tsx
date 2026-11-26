@@ -18,11 +18,11 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
 
 import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
@@ -447,28 +447,6 @@ export function ProductsClient({
       }
     };
   }, [imagePreview]);
-
-  /** 抽屉打开期间锁定页面滚动，并支持 Esc 关闭（保存中不关闭） */
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) {
-        setOpen(false);
-        setPrices([]);
-        setImageFile(null);
-        setImagePreview(null);
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, pending]);
 
   function openCreate() {
     setEditingId(null);
@@ -1142,34 +1120,27 @@ export function ProductsClient({
       </div>
 
       {open ? (
-        <div className="fixed inset-0 z-[80]">
-          <button
-            type="button"
-            aria-label="关闭"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px] motion-reduce:animate-none"
-            onClick={closeDrawer}
-          />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label={editingId ? "编辑产品" : "新增产品"}
-            className="absolute right-0 top-0 flex h-full w-full max-w-[600px] animate-sheet-in flex-col bg-white shadow-2xl motion-reduce:animate-none sm:rounded-l-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-              <div>
-                <h3 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-                  {editingId ? `编辑产品：${editing?.name ?? ""}` : "新增产品"}
-                </h3>
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  {canWrite ? "代码在租户内唯一；敏感价格按权限单独保存。" : "当前为只读视图。"}
-                </p>
-              </div>
-              <button type="button" onClick={closeDrawer} className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas">
-                <X className="h-4 w-4" />
+        <Drawer
+          title={editingId ? `编辑产品：${editing?.name ?? ""}` : "新增产品"}
+          description={canWrite ? "代码在租户内唯一；敏感价格按权限单独保存。" : "当前为只读视图。"}
+          onClose={closeDrawer}
+          pending={pending}
+          size="lg"
+          zClassName="z-[80]"
+          animated
+          footer={
+            <>
+              <button type="button" className={btnGhost} onClick={closeDrawer} disabled={pending}>
+                取消
               </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+              {canWrite ? (
+                <button type="button" className={btnBlue} onClick={submit} disabled={pending}>
+                  {pending ? "保存中…" : "保存"}
+                </button>
+              ) : null}
+            </>
+          }
+        >
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <label className="block">
                   <span className={fieldLabel}>产品代码 *</span>
@@ -1586,20 +1557,7 @@ export function ProductsClient({
                   </div>
                 </div>
               </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-black/[0.05] px-5 py-3.5">
-              <button type="button" className={btnGhost} onClick={closeDrawer} disabled={pending}>
-                取消
-              </button>
-              {canWrite ? (
-                <button type="button" className={btnBlue} onClick={submit} disabled={pending}>
-                  {pending ? "保存中…" : "保存"}
-                </button>
-              ) : null}
-            </div>
-          </aside>
-        </div>
+        </Drawer>
       ) : null}
 
       <ColumnSettingsModal

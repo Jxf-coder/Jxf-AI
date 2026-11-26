@@ -589,7 +589,7 @@ export function McpClient({
       ) : null}
 
       {drawer === "approvals" ? (
-        <Drawer title="写工具审批" onClose={() => setDrawer(null)} wide>
+        <Drawer title="写工具审批" onClose={() => setDrawer(null)} size="xl">
           <p className={`${meta} mb-3`}>
             带审批要求的写类工具不会直接执行；批准后按令牌绑定的任用身份执行，结果留档。
           </p>
@@ -647,7 +647,7 @@ export function McpClient({
       ) : null}
 
       {drawer === "events" ? (
-        <Drawer title="最近事件" onClose={() => setDrawer(null)} wide>
+        <Drawer title="最近事件" onClose={() => setDrawer(null)} size="xl">
           {visibleBridge.events.length === 0 ? (
             <p className={emptyState}>还没有事件。</p>
           ) : (

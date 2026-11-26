@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { Eye, Filter, ImageIcon, Search, SlidersHorizontal, X } from "lucide-react";
+import { Eye, Filter, ImageIcon, Search, SlidersHorizontal } from "lucide-react";
 
 import { ColumnSettingsModal } from "../../accounts/ColumnSettingsModal";
+import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 import {
@@ -154,25 +155,6 @@ export function ProductQueryClient({
     columnState.setSettings,
     columnState.clampWidth,
   );
-
-  /** 预览抽屉打开期间锁定页面滚动，Esc 关闭 */
-  useEffect(() => {
-    if (!preview) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setPreview(null);
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [preview]);
 
   const buildHref = (target: number) => {
     const params = new URLSearchParams();
@@ -478,36 +460,19 @@ export function ProductQueryClient({
       />
 
       {preview ? (
-        <div className="fixed inset-0 z-[80]">
-          <button
-            type="button"
-            aria-label="关闭预览"
-            onClick={() => setPreview(null)}
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px] motion-reduce:animate-none"
-          />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label={`产品预览：${preview.name}`}
-            className="absolute right-0 top-0 flex h-full w-full max-w-[480px] animate-sheet-in flex-col bg-white shadow-2xl motion-reduce:animate-none sm:rounded-l-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-              <div>
-                <h3 className="text-[15px] font-semibold tracking-tight text-zinc-900">{preview.name}</h3>
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  {preview.code} · {preview.categoryName || "未分类"}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreview(null)}
-                className="rounded-lg p-1 text-zinc-400 transition-colors hover:bg-apple-canvas"
-                aria-label="关闭"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto px-5 py-4">
+        <Drawer
+          title={preview.name}
+          description={`${preview.code} · ${preview.categoryName || "未分类"}`}
+          onClose={() => setPreview(null)}
+          size="sm"
+          zClassName="z-[80]"
+          animated
+          footer={
+            <button type="button" className={btnGhost} onClick={() => setPreview(null)}>
+              关闭
+            </button>
+          }
+        >
               {preview.hasImage ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -545,14 +510,7 @@ export function ProductQueryClient({
                   {preview.description || "—"}
                 </p>
               </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-black/[0.05] px-5 py-3.5">
-              <button type="button" className={btnGhost} onClick={() => setPreview(null)}>
-                关闭
-              </button>
-            </div>
-          </aside>
-        </div>
+        </Drawer>
       ) : null}
     </section>
   );

@@ -8,6 +8,15 @@ import { Overlay, useOverlaySession } from "./overlay";
 const closeButton =
   "rounded-lg px-1 py-1 text-[13px] text-apple-blue transition-opacity hover:underline hover:opacity-75 disabled:cursor-default disabled:text-zinc-500 disabled:no-underline text-[12px]";
 
+const SIZES = {
+  sm: "max-w-[480px]",
+  md: "max-w-xl",
+  lg: "max-w-[600px]",
+  xl: "max-w-3xl",
+} as const;
+
+export type DrawerSize = keyof typeof SIZES;
+
 /**
  * 通用右侧抽屉：遮罩 + 右对齐面板，固定标题栏、可选固定底栏、独立滚动内容区。
  *
@@ -16,22 +25,28 @@ const closeButton =
  * - 最后一个弹层关闭后才恢复 body 滚动；
  * - pending 时禁用 Escape、遮罩与关闭按钮。
  *
- * 层级固定 z-50，高于它的全屏编辑器（z-95）不受影响。
+ * 层级默认 z-50，高于它的全屏编辑器（z-95）不受影响；需要沿用历史层级的页面可传 zClassName。
  */
 export function Drawer({
   title,
+  description,
   onClose,
   children,
   footer,
   pending = false,
-  wide = false,
+  size = "md",
+  zClassName = "z-50",
+  animated = false,
 }: {
   title: string;
+  description?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   pending?: boolean;
-  wide?: boolean;
+  size?: DrawerSize;
+  zClassName?: string;
+  animated?: boolean;
 }) {
   // Drawer 仅在打开时挂载，因此 open 恒为 true；pending 时不允许任何方式关闭
   useOverlaySession(true, onClose, !pending);
@@ -40,25 +55,38 @@ export function Drawer({
     <Overlay
       onClose={onClose}
       pending={pending}
-      zClassName="z-50"
+      zClassName={zClassName}
       layoutClassName="flex justify-end"
-      backdropClassName="bg-black/25"
+      backdropClassName={
+        animated
+          ? "animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px] motion-reduce:animate-none"
+          : "bg-black/25"
+      }
       ariaLabel={title}
     >
       <aside
-        className={`relative flex h-full w-full ${
-          wide ? "max-w-3xl" : "max-w-xl"
-        } flex-col overflow-hidden bg-white p-5 shadow-2xl`}
+        className={`relative flex h-full w-full ${SIZES[size]} flex-col overflow-hidden bg-white p-5 shadow-2xl ${
+          animated ? "animate-sheet-in motion-reduce:animate-none sm:rounded-l-2xl" : ""
+        }`}
       >
-        <div className="relative mb-4 flex items-center justify-between gap-3 after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-2 after:h-px after:bg-black/[0.05]">
-          <h2 className="text-base font-semibold tracking-tight text-zinc-900">{title}</h2>
+        <div
+          className={`relative mb-4 flex ${
+            description ? "items-start" : "items-center"
+          } justify-between gap-3 after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-2 after:h-px after:bg-black/[0.05]`}
+        >
+          <div>
+            <h2 className="text-base font-semibold tracking-tight text-zinc-900">{title}</h2>
+            {description ? <p className="mt-1 text-[11px] text-zinc-500">{description}</p> : null}
+          </div>
           <button type="button" className={closeButton} onClick={onClose} disabled={pending}>
             关闭
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
         {footer ? (
-          <div className="mt-4 border-t border-black/[0.05] pt-4">{footer}</div>
+          <div className="mt-4 flex items-center justify-end gap-2 border-t border-black/[0.05] pt-4">
+            {footer}
+          </div>
         ) : null}
       </aside>
     </Overlay>

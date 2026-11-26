@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
+import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
 
 import {
@@ -211,31 +212,11 @@ export function ConnectorSection({
         ) : null}
 
         {creating ? (
-          <div className="fixed inset-0 z-50 flex justify-end">
-            <button
-              type="button"
-              aria-label="关闭"
-              className="absolute inset-0 bg-black/25"
-              onClick={() => setCreating(false)}
-            />
-            <aside
-              role="dialog"
-              aria-modal="true"
-              aria-label={direction === "inbound" ? "新增接入节点" : "新增接出节点"}
-              className="relative h-full w-full max-w-xl overflow-y-auto bg-white p-5 shadow-2xl"
-            >
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <h2 className="text-base font-semibold tracking-tight text-zinc-900">
-                  {direction === "inbound" ? "新增接入节点" : "新增接出节点"}
-                </h2>
-                <button
-                  type="button"
-                  className={`${linkBtn} text-[12px]`}
-                  onClick={() => setCreating(false)}
-                >
-                  关闭
-                </button>
-              </div>
+          <Drawer
+            title={direction === "inbound" ? "新增接入节点" : "新增接出节点"}
+            onClose={() => setCreating(false)}
+            pending={pending}
+          >
               <div className="grid gap-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block">
@@ -345,8 +326,7 @@ export function ConnectorSection({
                   </button>
                 </div>
               </div>
-            </aside>
-          </div>
+          </Drawer>
         ) : null}
 
         <div className={divider} />
