@@ -8,6 +8,8 @@ import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { Table, TableBody, TableHeader } from "@/components/ui/table";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
 import { ColumnSettingsModal, type ColumnSettingItem } from "../accounts/ColumnSettingsModal";
 import {
@@ -717,34 +719,15 @@ export function ArchivesClient({
 
           <div ref={tableAreaRef} className="mt-4 min-w-0 border-t border-black/[0.04] pt-3">
             {!layoutReady ? (
-              <div role="status" aria-label="正在读取列配置" className="animate-pulse">
-                <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3">
-                  {Array.from({ length: 6 }).map((_, index) => (
-                    <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
-                  ))}
-                </div>
-                <ul className="divide-y divide-black/[0.04]">
-                  {Array.from({ length: Math.min(Math.max(accounts.length, 6), 20) }).map((_, row) => (
-                    <li key={row} className="grid grid-cols-6 items-center gap-4 py-3">
-                      {Array.from({ length: 6 }).map((__, column) => (
-                        <span
-                          key={column}
-                          className={`h-3 rounded-full bg-black/[0.05] ${
-                            column === 0 ? "w-3/4" : column === 5 ? "w-1/2" : "w-2/3"
-                          }`}
-                        />
-                      ))}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <TableSkeleton
+                rows={accounts.length}
+                columns={6}
+                maxRows={20}
+                headerPaddingClassName="pb-3"
+              />
             ) : (
-              <div className="min-w-0 overflow-x-auto animate-[fade-in_0.2s_ease]">
-                <div style={{ minWidth: gridMinWidth }}>
-                  <div
-                    className="grid items-center border-b border-black/[0.06] pb-2 text-[11px] font-medium text-zinc-400"
-                    style={{ gridTemplateColumns: gridTemplate }}
-                  >
+              <Table minWidth={gridMinWidth} className="animate-[fade-in_0.2s_ease]">
+                <TableHeader columns={gridTemplate}>
                     {dataColumns.map((column, index) => (
                       <div
                         key={column.key}
@@ -776,7 +759,7 @@ export function ArchivesClient({
                       </span>
                       操作
                     </div>
-                  </div>
+                </TableHeader>
 
                   {accounts.length === 0 ? (
                     <p className={`${emptyState} mt-3`}>
@@ -785,7 +768,7 @@ export function ArchivesClient({
                         : "还没有客户档案，可以新增建档或批量导入。"}
                     </p>
                   ) : (
-                    <ul className="divide-y divide-black/[0.04]">
+                    <TableBody>
                       {accounts.map((account) => {
                         const status = CONTACT_STATUS[account.contactStatus] ?? {
                           label: account.contactStatus || "—",
@@ -872,10 +855,9 @@ export function ArchivesClient({
                           </li>
                         );
                       })}
-                    </ul>
+                    </TableBody>
                   )}
-                </div>
-              </div>
+              </Table>
             )}
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">

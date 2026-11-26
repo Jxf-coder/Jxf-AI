@@ -22,6 +22,7 @@ import {
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
 import {
   actions,
@@ -850,22 +851,7 @@ export function ContractsClient({
 
           <section className={`${card} mt-3`}>
             {!columnState.ready ? (
-              <div role="status" aria-label="正在读取列配置" className="animate-pulse">
-                <div className="grid grid-cols-6 items-center gap-4 border-b border-black/[0.05] pb-3 pt-1">
-                  {Array.from({ length: 6 }).map((_, index) => (
-                    <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
-                  ))}
-                </div>
-                <div className="divide-y divide-black/[0.04]">
-                  {Array.from({ length: 8 }).map((_, row) => (
-                    <div key={row} className="grid grid-cols-6 items-center gap-4 py-3.5">
-                      {Array.from({ length: 6 }).map((_, col) => (
-                        <span key={col} className="h-3 rounded-full bg-black/[0.05]" />
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <TableSkeleton rows={8} columns={6} barWidths="full" rowClassName="py-3.5" />
             ) : (
               <div className="animate-[fade-in_0.2s_ease] motion-reduce:animate-none">
                 <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">

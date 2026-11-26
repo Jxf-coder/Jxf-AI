@@ -10,6 +10,10 @@ export interface TableSkeletonProps {
   maxColumns?: number;
   /** 读屏状态文案 */
   label?: string;
+  /** 占位条宽度：staggered 首列 3/4、末列 1/2、其余 2/3；full 全部铺满 */
+  barWidths?: "staggered" | "full";
+  /** 表头骨架的上下内边距，供无顶部留白的表格覆盖 */
+  headerPaddingClassName?: string;
   /** 行内边距，按业务表格行高传入，如 "py-3" */
   rowClassName?: string;
   /** 列间距，需与真实表格保持一致，避免加载完成后的宽度跳变 */
@@ -29,6 +33,8 @@ export function TableSkeleton({
   maxRows = 50,
   maxColumns = 10,
   label = "正在读取列配置",
+  barWidths = "staggered",
+  headerPaddingClassName = "pb-3 pt-1",
   rowClassName = "py-3",
   gapClassName = "gap-4",
   className = "",
@@ -36,12 +42,18 @@ export function TableSkeleton({
   const rowCount = Math.min(Math.max(rows, minRows), maxRows);
   const columnCount = Math.min(Math.max(columns, 1), maxColumns);
   const template = `repeat(${columnCount}, minmax(0, 1fr))`;
+  const barWidth = (colIndex: number) => {
+    if (barWidths === "full") {
+      return "";
+    }
+    return colIndex === 0 ? " w-3/4" : colIndex === columnCount - 1 ? " w-1/2" : " w-2/3";
+  };
 
   return (
     <div role="status" aria-label={label} className={`animate-pulse ${className}`}>
       <div
         aria-hidden="true"
-        className={`grid items-center ${gapClassName} border-b border-black/[0.05] pb-3 pt-1`}
+        className={`grid items-center ${gapClassName} border-b border-black/[0.05] ${headerPaddingClassName}`}
         style={{ gridTemplateColumns: template }}
       >
         {Array.from({ length: columnCount }).map((_, index) => (
@@ -58,9 +70,7 @@ export function TableSkeleton({
             {Array.from({ length: columnCount }).map((_, colIndex) => (
               <Skeleton
                 key={colIndex}
-                className={`h-3 rounded-full bg-black/[0.05] ${
-                  colIndex === 0 ? "w-3/4" : colIndex === columnCount - 1 ? "w-1/2" : "w-2/3"
-                }`}
+                className={`h-3 rounded-full bg-black/[0.05]${barWidth(colIndex)}`}
               />
             ))}
           </li>
