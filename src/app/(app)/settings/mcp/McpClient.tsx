@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
 
 import {
@@ -39,7 +40,6 @@ import {
   type McpActionResult,
 } from "./actions";
 import { ConnectorSection } from "./ConnectorSection";
-import { Drawer } from "./McpDrawer";
 import { OutboundPanel } from "./OutboundPanel";
 import { TokenManager } from "./TokenManager";
 import { TokenRevealModal } from "./TokenRevealModal";
@@ -404,7 +404,7 @@ export function McpClient({
       ) : null}
 
       {drawer === "token" ? (
-        <Drawer title="签发 MCP 令牌" onClose={() => setDrawer(null)}>
+        <Drawer title="签发 MCP 令牌" onClose={() => setDrawer(null)} pending={pending}>
           <div className="rounded-xl bg-apple-canvas px-3.5 py-2.5">
             <p className={fieldLabel}>对外端点</p>
             <p className="break-all font-mono text-[12px] text-zinc-700">{endpoint}</p>

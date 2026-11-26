@@ -1,0 +1,66 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import { Overlay, useOverlaySession } from "./overlay";
+
+/** 关闭按钮：沿用既有链接按钮的中性类名，避免 UI 层依赖业务模块 tokens */
+const closeButton =
+  "rounded-lg px-1 py-1 text-[13px] text-apple-blue transition-opacity hover:underline hover:opacity-75 disabled:cursor-default disabled:text-zinc-500 disabled:no-underline text-[12px]";
+
+/**
+ * 通用右侧抽屉：遮罩 + 右对齐面板，固定标题栏、可选固定底栏、独立滚动内容区。
+ *
+ * 弹层栈、body 滚动锁、Escape 关闭全部复用共享 overlay：
+ * - 与 Modal / ConfirmDialog 嵌套时只有最上层响应 Escape；
+ * - 最后一个弹层关闭后才恢复 body 滚动；
+ * - pending 时禁用 Escape、遮罩与关闭按钮。
+ *
+ * 层级固定 z-50，高于它的全屏编辑器（z-95）不受影响。
+ */
+export function Drawer({
+  title,
+  onClose,
+  children,
+  footer,
+  pending = false,
+  wide = false,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  pending?: boolean;
+  wide?: boolean;
+}) {
+  // Drawer 仅在打开时挂载，因此 open 恒为 true；pending 时不允许任何方式关闭
+  useOverlaySession(true, onClose, !pending);
+
+  return (
+    <Overlay
+      onClose={onClose}
+      pending={pending}
+      zClassName="z-50"
+      layoutClassName="flex justify-end"
+      backdropClassName="bg-black/25"
+      ariaLabel={title}
+    >
+      <aside
+        className={`relative flex h-full w-full ${
+          wide ? "max-w-3xl" : "max-w-xl"
+        } flex-col overflow-hidden bg-white p-5 shadow-2xl`}
+      >
+        <div className="relative mb-4 flex items-center justify-between gap-3 after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-2 after:h-px after:bg-black/[0.05]">
+          <h2 className="text-base font-semibold tracking-tight text-zinc-900">{title}</h2>
+          <button type="button" className={closeButton} onClick={onClose} disabled={pending}>
+            关闭
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {footer ? (
+          <div className="mt-4 border-t border-black/[0.05] pt-4">{footer}</div>
+        ) : null}
+      </aside>
+    </Overlay>
+  );
+}

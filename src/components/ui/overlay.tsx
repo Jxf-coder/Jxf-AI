@@ -73,24 +73,37 @@ export function useOverlaySession(open: boolean, onEscape: () => void, escapeEna
 }
 
 /**
- * 共享遮罩层：固定全屏 + 淡入背景，负责点击遮罩关闭（pending 时忽略）。
- * 只承载遮罩与定位，弹层内容由调用方传入，便于 Modal / 后续 Drawer 共用。
+ * 共享遮罩层：固定全屏 + 可定制背景，负责点击遮罩关闭（pending 时忽略）。
+ * 只承载遮罩与定位，弹层内容由调用方传入，Modal 与 Drawer 共用同一套层级与关闭语义。
  */
 export function Overlay({
   onClose,
   pending = false,
+  zClassName = "z-[90]",
+  layoutClassName = "flex items-center justify-center p-4",
+  backdropClassName = "animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]",
+  ariaLabel,
   children,
 }: {
   onClose: () => void;
   pending?: boolean;
+  zClassName?: string;
+  layoutClassName?: string;
+  backdropClassName?: string;
+  ariaLabel?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div
+      className={`fixed inset-0 ${zClassName} ${layoutClassName}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+    >
       <button
         type="button"
         aria-label="关闭"
-        className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
+        className={`absolute inset-0 ${backdropClassName}`}
         onClick={() => {
           if (!pending) {
             onClose();

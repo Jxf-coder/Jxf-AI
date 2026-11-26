@@ -14,6 +14,7 @@ import {
   linkBtn,
   meta,
 } from "@/components/knowledge/tokens";
+import { Drawer } from "@/components/ui/drawer";
 import { toast } from "@/components/ui/toast";
 import { MCP_CLIENT_LABELS } from "@/lib/mcp/clients";
 import type { McpTokenView } from "@/lib/mcp/tokens";
@@ -26,7 +27,6 @@ import {
   upgradeTokenScopeAction,
   type McpActionResult,
 } from "./actions";
-import { Drawer } from "./McpDrawer";
 
 const PAGE_SIZE = 10;
 
@@ -311,7 +311,7 @@ export function TokenManager({ tokens, query }: TokenManagerProps) {
       </div>
 
       {renewing ? (
-        <Drawer title="续期 / 重新激活" onClose={() => setRenewId(null)}>
+        <Drawer title="续期 / 重新激活" onClose={() => setRenewId(null)} pending={pending}>
           <div className="rounded-xl bg-apple-canvas px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[13px] font-medium text-zinc-900">{renewing.name}</span>
