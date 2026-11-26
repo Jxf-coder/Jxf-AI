@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { acquireOverlay, isTopOverlay, releaseOverlay } from "./modal";
+import { acquireOverlay, isTopOverlay, releaseOverlay } from "./overlay";
 
 export interface ConfirmDialogProps {
   open: boolean;
