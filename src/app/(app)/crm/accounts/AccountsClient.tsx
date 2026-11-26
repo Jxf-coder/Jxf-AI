@@ -9,6 +9,8 @@ import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { Table, TableBody, TableHeader } from "@/components/ui/table";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
 import {
   actions,
@@ -167,49 +169,6 @@ type DialogState =
   | { kind: "assign"; account: AccountRow }
   | { kind: "key"; account: AccountRow; confirm: boolean }
   | null;
-
-/**
- * 列配置尚未从 localStorage 读完时的骨架屏。
- * 先不渲染真实表头/单元格，避免 SSR 默认全量列与本地配置列之间发生闪跳；
- * 列数与真实可见列保持一致，切换时不会出现宽度跳变。
- */
-function TableSkeleton({ rows, columns }: { rows: number; columns: number }) {
-  const count = Math.min(Math.max(rows, 6), 50);
-  const columnCount = Math.min(Math.max(columns, 1), 10);
-  const template = `repeat(${columnCount}, minmax(0, 1fr))`;
-  return (
-    <div role="status" aria-label="正在读取列配置" className="animate-pulse">
-      <div
-        aria-hidden="true"
-        className="grid items-center gap-4 border-b border-black/[0.05] pb-3 pt-1"
-        style={{ gridTemplateColumns: template }}
-      >
-        {Array.from({ length: columnCount }).map((_, index) => (
-          <span key={index} className="h-2.5 rounded-full bg-black/[0.06]" />
-        ))}
-      </div>
-      <ul aria-hidden="true" className="divide-y divide-black/[0.04]">
-        {Array.from({ length: count }).map((_, rowIndex) => (
-          <li
-            key={rowIndex}
-            className="grid items-center gap-4 py-3"
-            style={{ gridTemplateColumns: template }}
-          >
-            {Array.from({ length: columnCount }).map((_, colIndex) => (
-              <span
-                key={colIndex}
-                className={`h-3 rounded-full bg-black/[0.05] ${
-                  colIndex === 0 ? "w-3/4" : colIndex === columnCount - 1 ? "w-1/2" : "w-2/3"
-                }`}
-              />
-            ))}
-          </li>
-        ))}
-      </ul>
-      <span className="sr-only">正在读取列配置</span>
-    </div>
-  );
-}
 
 export interface LastOwnerOption {
   id: string;
@@ -883,12 +842,8 @@ export function AccountsClient({
           <TableSkeleton rows={accounts.length} columns={visibleColumns.length} />
         ) : (
         <div className="relative min-w-0 animate-[fade-in_0.2s_ease]">
-          <div className="min-w-0 overflow-x-auto">
-            <div style={{ minWidth: gridMinWidth }}>
-              <div
-                className="grid items-center border-b border-black/[0.06] pb-2 text-[11px] font-medium text-zinc-400"
-                style={{ gridTemplateColumns: gridTemplate }}
-              >
+          <Table minWidth={gridMinWidth}>
+            <TableHeader columns={gridTemplate}>
                 {dataColumns.map((column, index) => (
                   <div
                     key={column.key}
@@ -925,7 +880,7 @@ export function AccountsClient({
                   </span>
                   <span className="shrink-0">操作</span>
                 </div>
-              </div>
+            </TableHeader>
 
               {accounts.length === 0 ? (
                 <p className={`${emptyState} mt-3`}>
@@ -938,7 +893,7 @@ export function AccountsClient({
                         : "还没有客户。可以新增建档，或去公共池领用。"}
                 </p>
               ) : (
-                <ul className="divide-y divide-black/[0.04]">
+                <TableBody>
                   {accounts.map((account) => {
                     const isMine = account.ownerId === myUserId;
                     const canRelease = view === "mine" && canWrite && (isMine || isManager);
@@ -1043,10 +998,9 @@ export function AccountsClient({
                       </li>
                     );
                   })}
-                </ul>
+                </TableBody>
               )}
-            </div>
-          </div>
+          </Table>
         </div>
         )}
         </div>
