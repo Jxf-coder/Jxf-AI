@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 
-import { badge, btnBlue, btnGhost, card, emptyState, meta, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, card, emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { Pagination } from "@/components/ui/pagination";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -376,31 +377,15 @@ export default async function ContractShipmentsReportPage({
             </tfoot>
           </table>
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-          <span className={`${meta} tabular-nums`}>
-            共 {data.total} 行 · 第 {data.page} / {data.pageCount} 页
-          </span>
-          <div className="flex items-center gap-2">
-            {data.page > 1 ? (
-              <a className={btnGhost} href={pageHref(data.page - 1)}>
-                上一页
-              </a>
-            ) : (
-              <span className={`${btnGhost} cursor-not-allowed opacity-40`} aria-disabled>
-                上一页
-              </span>
-            )}
-            {data.page < data.pageCount ? (
-              <a className={btnGhost} href={pageHref(data.page + 1)}>
-                下一页
-              </a>
-            ) : (
-              <span className={`${btnGhost} cursor-not-allowed opacity-40`} aria-disabled>
-                下一页
-              </span>
-            )}
-          </div>
-        </div>
+        <Pagination
+          page={data.page}
+          pageCount={data.pageCount}
+          summary={`共 ${data.total} 行`}
+          bordered
+          className="mt-3"
+          prevHref={pageHref(Math.max(1, data.page - 1))}
+          nextHref={pageHref(Math.min(data.pageCount, data.page + 1))}
+        />
       </section>
     </section>
   );

@@ -15,6 +15,7 @@ import {
   meta,
 } from "@/components/knowledge/tokens";
 import { Drawer } from "@/components/ui/drawer";
+import { Pagination } from "@/components/ui/pagination";
 import { toast } from "@/components/ui/toast";
 import { MCP_CLIENT_LABELS } from "@/lib/mcp/clients";
 import type { McpTokenView } from "@/lib/mcp/tokens";
@@ -285,29 +286,15 @@ export function TokenManager({ tokens, query }: TokenManagerProps) {
           </div>
         )}
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className={meta}>
-            共 {filtered.length} 条 · 第 {currentPage} / {totalPages} 页
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className={btnGhost}
-              disabled={pending || currentPage <= 1}
-              onClick={() => setPage(currentPage - 1)}
-            >
-              上一页
-            </button>
-            <button
-              type="button"
-              className={btnGhost}
-              disabled={pending || currentPage >= totalPages}
-              onClick={() => setPage(currentPage + 1)}
-            >
-              下一页
-            </button>
-          </div>
-        </div>
+        <Pagination
+          page={currentPage}
+          pageCount={totalPages}
+          summary={`共 ${filtered.length} 条`}
+          pending={pending}
+          className="mt-3"
+          onPrev={() => setPage(currentPage - 1)}
+          onNext={() => setPage(currentPage + 1)}
+        />
       </div>
 
       {renewing ? (

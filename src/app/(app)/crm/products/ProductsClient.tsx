@@ -24,6 +24,7 @@ import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
@@ -1098,23 +1099,14 @@ export function ProductsClient({
           )}
 
           {totalPages > 1 ? (
-            <div className="mt-3 flex items-center justify-end gap-2 text-[12px] text-zinc-500">
-              <Link
-                href={buildHref(filters, filters.category, Math.max(1, page - 1))}
-                className={`${btnGhost} ${page <= 1 ? "pointer-events-none opacity-40" : ""}`}
-              >
-                上一页
-              </Link>
-              <span className="tabular-nums">
-                {page} / {totalPages}
-              </span>
-              <Link
-                href={buildHref(filters, filters.category, Math.min(totalPages, page + 1))}
-                className={`${btnGhost} ${page >= totalPages ? "pointer-events-none opacity-40" : ""}`}
-              >
-                下一页
-              </Link>
-            </div>
+            <Pagination
+              variant="compact"
+              page={page}
+              pageCount={totalPages}
+              className="mt-3"
+              prevHref={buildHref(filters, filters.category, Math.max(1, page - 1))}
+              nextHref={buildHref(filters, filters.category, Math.min(totalPages, page + 1))}
+            />
           ) : null}
         </div>
       </div>

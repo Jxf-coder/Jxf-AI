@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import {
@@ -32,7 +33,6 @@ import {
   emptyState,
   headerRow,
   input,
-  meta,
   pageSubtitle,
   pageTitle,
   pageWrap,
@@ -981,30 +981,17 @@ export function ContractsClient({
               </table>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-              <span className={`${meta} tabular-nums`}>
-                共 {total} 条 · 第 {page} / {pageCount} 页
-                {selected.size > 0 ? ` · 已选 ${selected.size} 条` : ""}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page <= 1 || pending}
-                  onClick={() => router.push(buildHref(filters, page - 1))}
-                >
-                  上一页
-                </button>
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page >= pageCount || pending}
-                  onClick={() => router.push(buildHref(filters, page + 1))}
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={page}
+              pageCount={pageCount}
+              summary={`共 ${total} 条`}
+              extra={selected.size > 0 ? `已选 ${selected.size} 条` : undefined}
+              bordered
+              pending={pending}
+              className="mt-4"
+              onPrev={() => router.push(buildHref(filters, page - 1))}
+              onNext={() => router.push(buildHref(filters, page + 1))}
+            />
               </div>
             )}
           </section>
