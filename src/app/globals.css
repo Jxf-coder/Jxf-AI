@@ -1608,32 +1608,6 @@ a.nav-item-primary.is-active .nav-icon {
   word-break: break-word;
 }
 
-.card-actions {
-  margin-top: 1rem;
-}
-
-.card-actions-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.card-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
-}
-
-.card-edit label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
 /* 问答结果 */
 .qa-answer {
   margin-top: 1rem;
