@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 
 import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -132,7 +133,7 @@ export default async function CountryStatsPage({
 
         <div className="mt-4 overflow-x-auto">
           {data.rows.length === 0 ? (
-            <div className={emptyState}>当前年度没有已成交合同。</div>
+            <EmptyState>当前年度没有已成交合同。</EmptyState>
           ) : (
             <table className="w-full min-w-[1040px] border-collapse">
               <thead>

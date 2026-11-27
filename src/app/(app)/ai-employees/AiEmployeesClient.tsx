@@ -15,12 +15,12 @@ import {
   cardHead,
   cardTitle,
   divider,
-  emptyState,
   fieldLabel,
   input,
   linkBtn,
   meta,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Select } from "@/components/ui/select";
 import type { AiEmployeeDetail, AiEmployeeGrantCandidates, AiEmployeeStatus, AiEmployeeView } from "@/lib/ai-employees";
 import type { McpToolOptionView } from "@/lib/mcp/connectors";
@@ -442,9 +442,9 @@ export function AiEmployeesClient({
         ) : null}
 
         {!detail ? (
-          <div className={emptyState}>
+          <EmptyState>
             当前没有可见的 AI 员工。未授权账号看不到任何名称与描述；如需开通请联系 L1 管理员。
-          </div>
+          </EmptyState>
         ) : (
           <section className={card}>
             <div className={cardHead}>

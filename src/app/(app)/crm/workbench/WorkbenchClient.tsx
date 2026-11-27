@@ -13,12 +13,12 @@ import {
   btnBlue,
   btnGhost,
   cardDesc,
-  emptyState,
   headerRow,
   pageSubtitle,
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { saveWorkbenchPrefs } from "./prefs-actions";
 import { WorkbenchTrend } from "./WorkbenchTrend";
@@ -235,9 +235,9 @@ export function WorkbenchClient({
       </div>
 
       {widgets.length === 0 ? (
-        <div className={`${emptyState} mt-5`}>
+        <EmptyState className="mt-5">
           所有展示项都已隐藏，点右上「工作台设置」重新勾选。
-        </div>
+        </EmptyState>
       ) : (
         <div className="mt-5 grid gap-4 lg:grid-cols-12">
           {visible.has("quick") ? (

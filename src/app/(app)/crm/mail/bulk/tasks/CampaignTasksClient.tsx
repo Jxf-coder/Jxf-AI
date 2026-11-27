@@ -9,7 +9,8 @@ import { AlertCircle, CheckCircle2, Clock, Copy, Loader2, Pause, Play, RotateCcw
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
-import { badge, btnBlue, btnGhost, emptyState, fieldLabel, linkBtn, meta } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, fieldLabel, linkBtn, meta } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import {
   cancelMailCampaign,
@@ -171,9 +172,9 @@ export function CampaignTasksClient({
 
   if (items.length === 0) {
     return (
-      <div className={`${emptyState} mt-4`}>
+      <EmptyState className="mt-4">
         {rangeLabel}还没有群发任务。去「邮件群发」提交一个任务后，这里会显示发送进度与统计。
-      </div>
+      </EmptyState>
     );
   }
 
