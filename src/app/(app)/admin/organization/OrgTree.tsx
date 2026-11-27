@@ -624,6 +624,7 @@ export function OrgTree({
             </>
           }
           confirmLabel="确定移动"
+          cancelVariant="secondary"
           pending={isPending}
           onConfirm={confirmMove}
           onCancel={() => setPendingMove(null)}

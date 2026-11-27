@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { Button, type ButtonVariant } from "./button";
 import { acquireOverlay, isTopOverlay, releaseOverlay } from "./overlay";
 
 export interface ConfirmDialogProps {
@@ -14,6 +15,8 @@ export interface ConfirmDialogProps {
   cardClassName?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** 取消按钮视觉：默认 ghost；需要保留浅灰填充形态时传 secondary */
+  cancelVariant?: ButtonVariant;
   danger?: boolean;
   pending?: boolean;
   confirmDisabled?: boolean;
@@ -35,6 +38,7 @@ export function ConfirmDialog({
   cardClassName,
   confirmLabel = "确认",
   cancelLabel = "取消",
+  cancelVariant = "ghost",
   danger = false,
   pending = false,
   confirmDisabled = false,
@@ -93,22 +97,22 @@ export function ConfirmDialog({
         {description ? <p className="confirm-desc">{description}</p> : null}
         {children}
         <div className="confirm-actions">
-          <button
+          <Button
             type="button"
-            className="button button-ghost"
+            variant={cancelVariant}
             onClick={onCancel}
             disabled={pending}
           >
             {cancelLabel}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className={`button${danger ? " button-danger" : ""}`}
+            variant={danger ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={pending || confirmDisabled}
           >
             {pending ? "处理中…" : confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>
