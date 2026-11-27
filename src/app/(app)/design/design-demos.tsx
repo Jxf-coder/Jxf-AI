@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CollapsibleSection } from "@/components/ui/collapsible";
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
@@ -139,7 +140,7 @@ export function DesignDemos() {
         </Button>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-hairline p-3">
           <p className="text-[11px] font-semibold text-zinc-600">SkeletonGroup + Skeleton</p>
           <SkeletonGroup label="骨架样张" className="mt-2 space-y-2">
@@ -150,6 +151,16 @@ export function DesignDemos() {
         <div className="rounded-xl border border-hairline p-3">
           <p className="text-[11px] font-semibold text-zinc-600">EmptyState</p>
           <EmptyState className="mt-2">暂无数据时使用统一空态。</EmptyState>
+        </div>
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="text-[11px] font-semibold text-zinc-600">Badge</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Badge>中性</Badge>
+            <Badge tone="ok">已完成</Badge>
+            <Badge tone="error">失败</Badge>
+            <Badge tone="accent">主邮箱</Badge>
+            <Badge className="level-l1">老板</Badge>
+          </div>
         </div>
       </div>
 

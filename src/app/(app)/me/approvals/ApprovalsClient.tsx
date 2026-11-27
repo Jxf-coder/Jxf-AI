@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
@@ -93,9 +94,9 @@ export function ApprovalsClient({
                 <span className="settings-label">成员</span>
                 <div className="settings-value">
                   {item.memberName || "未命名成员"}
-                  <span className={`badge level-${(item.level ?? "L3").toLowerCase()}`}>
+                  <Badge className={`level-${(item.level ?? "L3").toLowerCase()}`}>
                     {item.level === "L1" ? "老板" : item.level || "—"}
-                  </span>
+                  </Badge>
                 </div>
               </div>
               <div className="settings-row">

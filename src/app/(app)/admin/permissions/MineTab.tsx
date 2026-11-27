@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions/catalog";
 import { PERMISSION_SCOPE_LABEL } from "@/lib/permissions/scope";
 import { resolveContextPermissions } from "@/lib/permissions/server";
+import { Badge } from "@/components/ui/badge";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { ResolvedPermissions } from "@/types/permission";
 
@@ -71,9 +72,9 @@ export async function MineTab() {
                 <div className="effective-group-title">{module.nameZh}</div>
                 <div className="effective-chips">
                   {module.nodes.map((node) => (
-                    <span className="badge" key={node.key}>
+                    <Badge key={node.key}>
                       {node.nameZh} · {node.scope}
-                    </span>
+                    </Badge>
                   ))}
                 </div>
               </div>

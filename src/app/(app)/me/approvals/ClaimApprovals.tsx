@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
@@ -85,9 +86,9 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
               <span className="settings-label">申请人</span>
               <div className="settings-value">
                 {item.requesterName}
-                <span className={`badge level-${item.requesterLevel.toLowerCase()}`}>
+                <Badge className={`level-${item.requesterLevel.toLowerCase()}`}>
                   {item.requesterLevel === "L1" ? "老板" : item.requesterLevel}
-                </span>
+                </Badge>
                 <span className="perm-muted"> · {item.submittedAt}</span>
               </div>
             </div>

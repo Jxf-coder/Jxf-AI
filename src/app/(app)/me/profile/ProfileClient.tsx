@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { Select } from "@/components/ui/select";
 import type {
@@ -34,7 +35,7 @@ interface Notice {
 
 function LevelBadge({ level }: { level: AccessLevel }) {
   return (
-    <span className={`badge level-${level.toLowerCase()}`}>{level === "L1" ? "老板" : level}</span>
+    <Badge className={`level-${level.toLowerCase()}`}>{level === "L1" ? "老板" : level}</Badge>
   );
 }
 
@@ -576,14 +577,14 @@ export function ProfileClient({
                 <div className="settings-value email-line">
                   <span className="email-address">{identity.email}</span>
                   {identity.isPrimary ? (
-                    <span className="badge badge-accent">默认主邮箱</span>
+                    <Badge tone="accent">默认主邮箱</Badge>
                   ) : (
-                    <span className="badge">备用邮箱</span>
+                    <Badge>备用邮箱</Badge>
                   )}
                   {identity.verifiedAt ? (
-                    <span className="badge badge-ok">已验证</span>
+                    <Badge tone="ok">已验证</Badge>
                   ) : (
-                    <span className="badge">待验证</span>
+                    <Badge>待验证</Badge>
                   )}
                 </div>
                 <div className="email-actions">

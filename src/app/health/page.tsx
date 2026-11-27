@@ -1,5 +1,6 @@
 import { errorMessage } from "@/lib/logger";
 import { runReadinessChecks, type ReadinessReport } from "@/lib/health";
+import { Badge } from "@/components/ui/badge";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 
 export const dynamic = "force-dynamic";
@@ -22,11 +23,11 @@ export default async function HealthPage() {
           <p className="page-subtitle">空库可启动性检查 · Phase 0</p>
         </div>
         {report ? (
-          <span className={`badge ${report.status === "ok" ? "badge-ok" : "badge-error"}`}>
+          <Badge tone={report.status === "ok" ? "ok" : "error"}>
             {report.status === "ok" ? "READY" : "DEGRADED"}
-          </span>
+          </Badge>
         ) : (
-          <span className="badge badge-error">FAILED</span>
+          <Badge tone="error">FAILED</Badge>
         )}
       </header>
 
@@ -76,9 +77,9 @@ export default async function HealthPage() {
                   <tr key={check.name}>
                     <td className="mono">{check.name}</td>
                     <td>
-                      <span className={`badge ${check.status === "ok" ? "badge-ok" : "badge-error"}`}>
+                      <Badge tone={check.status === "ok" ? "ok" : "error"}>
                         {check.status === "ok" ? "OK" : "ERROR"}
-                      </span>
+                      </Badge>
                     </td>
                     <td className="mono">{check.latency_ms}ms</td>
                     <td className="mono">{check.detail}</td>

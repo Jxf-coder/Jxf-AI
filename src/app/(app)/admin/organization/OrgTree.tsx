@@ -5,6 +5,7 @@ import type { DragEvent, ReactNode } from "react";
 import Link from "next/link";
 
 import { usePermission } from "@/components/permissions/usePermission";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
@@ -85,7 +86,7 @@ const MAX_MEMBERS_PER_DEPARTMENT = 50;
 
 function LevelBadge({ level }: { level: "L1" | "L2" | "L3" }) {
   return (
-    <span className={`badge level-${level.toLowerCase()}`}>{level === "L1" ? "老板" : level}</span>
+    <Badge className={`level-${level.toLowerCase()}`}>{level === "L1" ? "老板" : level}</Badge>
   );
 }
 

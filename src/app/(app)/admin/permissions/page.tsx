@@ -7,6 +7,8 @@ import { authorize, authorizeProtected } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
+import { Badge } from "@/components/ui/badge";
+
 import { AuditTab } from "./AuditTab";
 import { GrantsTab } from "./GrantsTab";
 import { MineTab } from "./MineTab";
@@ -72,9 +74,9 @@ export default async function PermissionsPage({
             我的权限、角色模板、成员授权与审计日志统一入口 · 角色与授权仅 L1 可编辑
           </p>
         </div>
-        <span className={`badge ${context.accessLevel ? "badge-ok" : "badge-error"}`}>
+        <Badge tone={context.accessLevel ? "ok" : "error"}>
           {context.accessLevel ?? "NO ACCESS"}
-        </span>
+        </Badge>
       </header>
 
       <nav className="perm-tabs" role="tablist" aria-label="权限管理">

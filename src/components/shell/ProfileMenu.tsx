@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { usePermission } from "@/components/permissions/usePermission";
+import { Badge } from "@/components/ui/badge";
 import {
   ChevronIcon,
   LogoutIcon,
@@ -63,7 +64,7 @@ export function ProfileMenu({ email, name, accessLevel }: ProfileMenuProps) {
         <span className="avatar">{initial}</span>
         <span className="profile-meta">
           <span className="profile-name">{name || "未命名账号"}</span>
-          {accessLevel ? <span className="badge badge-accent">{accessLevel}</span> : null}
+          {accessLevel ? <Badge tone="accent">{accessLevel}</Badge> : null}
         </span>
         <ChevronIcon className={`chevron${open ? " is-open" : ""}`} size={12} strokeWidth={1.4} />
       </button>

@@ -2,6 +2,9 @@
 
 import { useEffect } from "react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+
 export default function ErrorPage({
   error,
   reset,
@@ -29,7 +32,7 @@ export default function ErrorPage({
           <h1 className="page-title">页面加载失败</h1>
           <p className="page-subtitle">错误已被记录，可尝试重试</p>
         </div>
-        <span className="badge badge-error">ERROR</span>
+        <Badge tone="error">ERROR</Badge>
       </header>
 
       <div className="alert-error">
@@ -37,9 +40,7 @@ export default function ErrorPage({
         {error.digest ? ` (digest: ${error.digest})` : ""}
       </div>
 
-      <button className="button" type="button" onClick={reset}>
-        重试
-      </button>
+      <Button onClick={reset}>重试</Button>
     </main>
   );
 }
