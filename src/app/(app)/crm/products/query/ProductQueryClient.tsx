@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Eye, Filter, ImageIcon, Search, SlidersHorizontal } from "lucide-react";
 
 import { ColumnSettingsModal } from "../../accounts/ColumnSettingsModal";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { Drawer } from "@/components/ui/drawer";
 import { Pagination } from "@/components/ui/pagination";
@@ -22,7 +23,6 @@ import {
   btnBlue,
   btnGhost,
   cardTitle,
-  emptyState,
   fieldLabel,
   input,
   pageSubtitle,
@@ -361,7 +361,7 @@ export function ProductQueryClient({
             viewportRef={tableViewport.ref}
             minWidth={tableMinWidth}
             cellClassName={CELL}
-            empty={<div className={emptyState}>没有匹配的产品，调整条件后再试。</div>}
+            empty={<EmptyState>没有匹配的产品，调整条件后再试。</EmptyState>}
             action={{
               width: ACTION_COL_WIDTH,
               headClassName: tableStickyTh,

@@ -8,6 +8,7 @@ import { Plus } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
   btnBlue,
@@ -15,7 +16,6 @@ import {
   card,
   cardHead,
   cardTitle,
-  emptyState,
   fieldLabel,
   input,
   meta,
@@ -159,7 +159,7 @@ export function AccountComplaintsTab({
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-3 py-10">
-                    <div className={emptyState}>暂无投诉记录。</div>
+                    <EmptyState>暂无投诉记录。</EmptyState>
                   </td>
                 </tr>
               ) : null}

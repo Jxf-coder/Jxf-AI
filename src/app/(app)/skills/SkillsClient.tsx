@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
 import { InlineMessage } from "@/components/knowledge/InlineMessage";
 import { SectionCard } from "@/components/knowledge/SectionCard";
@@ -13,7 +14,6 @@ import {
   btnBlue,
   btnGhost,
   cardHover,
-  emptyState,
   formGrid,
   input,
   linkBtn,
@@ -285,7 +285,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
         </div>
 
         {filtered.length === 0 ? (
-          <div className={emptyState}>没有匹配的技能。</div>
+          <EmptyState>没有匹配的技能。</EmptyState>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((skill) => (
@@ -395,7 +395,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
 
         <SectionCard title="最近执行" count={`${recentRuns.length} 条`}>
           {recentRuns.length === 0 ? (
-            <div className={emptyState}>还没有执行记录。打开一个技能开始第一次运行。</div>
+            <EmptyState>还没有执行记录。打开一个技能开始第一次运行。</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <table className={TABLE_PRESET_CLASS}>

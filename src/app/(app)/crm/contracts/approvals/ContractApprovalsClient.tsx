@@ -7,11 +7,11 @@ import { CheckCircle2, Eye, Paperclip, RotateCcw } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   actions,
   badge,
   card,
-  emptyState,
   headerRow,
   input,
   meta,
@@ -129,7 +129,7 @@ export function ContractApprovalsClient({ rows }: { rows: ContractApprovalRow[] 
                   {rows.length === 0 ? (
                     <tr>
                       <td colSpan={11} className="px-3 py-10">
-                        <div className={emptyState}>当前没有待审批合同。</div>
+                        <EmptyState>当前没有待审批合同。</EmptyState>
                       </td>
                     </tr>
                   ) : null}

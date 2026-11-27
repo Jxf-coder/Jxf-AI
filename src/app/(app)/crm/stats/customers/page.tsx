@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap, tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
@@ -319,7 +320,7 @@ export default async function CustomerStatsPage({
 
         <div className="mt-4 overflow-x-auto">
           {rows.length === 0 ? (
-            <div className={emptyState}>当前条件下没有客户数据。</div>
+            <EmptyState>当前条件下没有客户数据。</EmptyState>
           ) : (
             <table className="w-full min-w-[860px] border-collapse">
               <thead>

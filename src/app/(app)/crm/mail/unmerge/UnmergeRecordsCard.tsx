@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { badge, btnGhost, emptyState, inputInline, meta, segmented, segmentedActive, segmentedIdle } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
+import { badge, btnGhost, inputInline, meta, segmented, segmentedActive, segmentedIdle } from "@/components/knowledge/tokens";
 
 import type { MailUnmergeRecord } from "./records";
 
@@ -81,10 +82,10 @@ export function UnmergeRecordsCard({
 
       <div className="mt-2 min-h-0 flex-1 lg:overflow-y-auto lg:pr-1">
         {records.length === 0 ? (
-          <div className={emptyState}>
+          <EmptyState>
             {keyword ? `没有包含「${keyword}」的撤销记录。` : `${rangeLabel}还没有撤销记录。`}
             执行一次邮件归并撤销后，这里会保留操作人、时间与各项影响数量。
-          </div>
+          </EmptyState>
         ) : (
           <ul className="divide-y divide-black/[0.04]">
             {records.map((row) => (

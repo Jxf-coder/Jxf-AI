@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
 import { InlineMessage } from "@/components/knowledge/InlineMessage";
 import { SectionCard } from "@/components/knowledge/SectionCard";
@@ -329,7 +330,7 @@ export function DistributePanel({ view, canManage }: DistributePanelProps) {
 
       <SectionCard title="任务" count={`${view.jobs.length} 条`}>
         {view.jobs.length === 0 ? (
-          <div className={emptyState}>还没有任务。</div>
+          <EmptyState>还没有任务。</EmptyState>
         ) : (
           <ul className="space-y-2">
             {view.jobs.map((item) => (

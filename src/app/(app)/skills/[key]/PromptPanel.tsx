@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
 import { InlineMessage } from "@/components/knowledge/InlineMessage";
 import { SectionCard } from "@/components/knowledge/SectionCard";
@@ -11,7 +12,6 @@ import {
   badge,
   btnBlue,
   btnGhost,
-  emptyState,
   formGrid,
   input,
   meta,
@@ -162,13 +162,13 @@ export function PromptPanel({ skill, runs }: PromptPanelProps) {
             {output}
           </pre>
         ) : (
-          <div className={emptyState}>还没有结果。填写输入后点「开始执行」。</div>
+          <EmptyState>还没有结果。填写输入后点「开始执行」。</EmptyState>
         )}
       </SectionCard>
 
       <SectionCard title="历史记录" count={`${runs.length} 条`}>
         {runs.length === 0 ? (
-          <div className={emptyState}>还没有执行记录。</div>
+          <EmptyState>还没有执行记录。</EmptyState>
         ) : (
           <ul className="space-y-2">
             {runs.map((run) => (

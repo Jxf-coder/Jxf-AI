@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
 import { InlineMessage } from "@/components/knowledge/InlineMessage";
 import { SectionCard } from "@/components/knowledge/SectionCard";
@@ -11,7 +12,6 @@ import {
   badge,
   btnBlue,
   btnGhost,
-  emptyState,
   formGrid,
   input,
   meta,
@@ -209,7 +209,7 @@ export function MetaPanel({ connection, drafts }: MetaPanelProps) {
 
       <SectionCard title="动作日志" count={`${drafts.length} 条`}>
         {drafts.length === 0 ? (
-          <div className={emptyState}>还没有草稿。同步后所有待确认动作会出现在这里。</div>
+          <EmptyState>还没有草稿。同步后所有待确认动作会出现在这里。</EmptyState>
         ) : (
           <ul className="space-y-2">
             {drafts.map((draft) => (

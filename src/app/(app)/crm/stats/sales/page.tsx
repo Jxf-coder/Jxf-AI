@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap, tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -276,7 +277,7 @@ export default async function SalesStatsPage({
         <div className="mt-4 overflow-x-auto">
           {view === "volume" ? (
             volumeRows.length === 0 ? (
-              <div className={emptyState}>当前条件下没有已成交合同。</div>
+              <EmptyState>当前条件下没有已成交合同。</EmptyState>
             ) : (
               <table className="w-full min-w-[900px] border-collapse">
                 <thead>
@@ -325,7 +326,7 @@ export default async function SalesStatsPage({
 
           {view === "trend" ? (
             trendRows.length === 0 ? (
-              <div className={emptyState}>当前条件下没有已成交合同。</div>
+              <EmptyState>当前条件下没有已成交合同。</EmptyState>
             ) : (
               <table className="w-full min-w-[660px] border-collapse">
                 <thead>
@@ -367,7 +368,7 @@ export default async function SalesStatsPage({
 
           {view === "share" ? (
             shareRows.length === 0 ? (
-              <div className={emptyState}>当前条件下没有已成交合同。</div>
+              <EmptyState>当前条件下没有已成交合同。</EmptyState>
             ) : (
               <table className="w-full min-w-[660px] border-collapse">
                 <thead>
