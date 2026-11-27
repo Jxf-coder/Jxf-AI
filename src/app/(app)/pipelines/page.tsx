@@ -1,12 +1,6 @@
 import { headers } from "next/headers";
 
-import {
-  emptyState,
-  headerRow,
-  pageSubtitle,
-  pageTitle,
-  pageWrap,
-} from "@/components/knowledge/tokens";
+import { headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { listAiEmployees } from "@/lib/ai-employees";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -16,6 +10,7 @@ import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { PipelinesClient } from "./PipelinesClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +36,7 @@ export default async function PipelinesPage() {
     return (
       <section className={pageWrap}>
         {header}
-        <div className={`mt-5 ${emptyState}`}>当前账号没有有效任用，无法使用产线。</div>
+        <EmptyState className="mt-5">当前账号没有有效任用，无法使用产线。</EmptyState>
       </section>
     );
   }
@@ -56,7 +51,7 @@ export default async function PipelinesPage() {
     return (
       <section className={pageWrap}>
         {header}
-        <div className={`mt-5 ${emptyState}`}>缺少「运行产线」权限，请联系管理员授权。</div>
+        <EmptyState className="mt-5">缺少「运行产线」权限，请联系管理员授权。</EmptyState>
       </section>
     );
   }

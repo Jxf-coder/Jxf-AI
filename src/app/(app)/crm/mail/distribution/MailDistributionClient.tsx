@@ -22,7 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import type {
   MailDistributionKeywordItem,

@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -53,7 +53,7 @@ export default async function CountryStatsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看出口国家统计。</div>
+        <EmptyState>当前账号没有有效任用，无法查看出口国家统计。</EmptyState>
       </section>
     );
   }
@@ -95,7 +95,7 @@ export default async function CountryStatsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看合同」权限，无法查看出口国家统计。</div>
+        <EmptyState>当前账号没有「查看合同」权限，无法查看出口国家统计。</EmptyState>
       </section>
     );
   }

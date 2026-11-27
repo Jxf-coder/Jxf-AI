@@ -1,11 +1,12 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { SamplesClient, type SampleListFilters, type SampleRowView } from "./SamplesClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,7 @@ export default async function SamplesPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看寄样记录。</div>
+        <EmptyState>当前账号没有有效任用，无法查看寄样记录。</EmptyState>
       </section>
     );
   }
@@ -127,7 +128,7 @@ export default async function SamplesPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看样品与寄样」权限。</div>
+        <EmptyState>当前账号没有「查看样品与寄样」权限。</EmptyState>
       </section>
     );
   }

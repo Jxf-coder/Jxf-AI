@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -8,6 +8,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import { MailUnmergeClient } from "./MailUnmergeClient";
 import { UnmergeRecordsCard, RANGE_OPTIONS } from "./UnmergeRecordsCard";
 import { queryMailUnmergeRecords } from "./records";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export default async function CrmMailUnmergePage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法使用邮件归并撤销。</div>
+        <EmptyState>当前账号没有有效任用，无法使用邮件归并撤销。</EmptyState>
       </section>
     );
   }
@@ -46,7 +47,7 @@ export default async function CrmMailUnmergePage({
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮件权限，请联系上级管理员授权。</div>
+        <EmptyState>当前账号没有邮件权限，请联系上级管理员授权。</EmptyState>
       </section>
     );
   }

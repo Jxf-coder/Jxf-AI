@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { loadMailComposeLibrary } from "@/lib/mail/library";
@@ -8,6 +8,7 @@ import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ProductsClient, type ProductCategoryNode, type ProductFilters, type ProductRow } from "./ProductsClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -78,7 +79,7 @@ export default async function CrmProductsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看产品。</div>
+        <EmptyState>当前账号没有有效任用，无法查看产品。</EmptyState>
       </section>
     );
   }
@@ -202,7 +203,7 @@ export default async function CrmProductsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看产品」权限，无法查看产品档案。</div>
+        <EmptyState>当前账号没有「查看产品」权限，无法查看产品档案。</EmptyState>
       </section>
     );
   }

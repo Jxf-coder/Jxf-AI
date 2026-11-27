@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -22,6 +22,7 @@ import {
   type AdvancedCondition,
   type AdvancedFieldKey,
 } from "./query";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export type PoolView = "mine" | "pool" | "key";
 
@@ -112,7 +113,7 @@ export default async function AccountsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看客户。</div>
+        <EmptyState>当前账号没有有效任用，无法查看客户。</EmptyState>
       </section>
     );
   }
@@ -468,7 +469,7 @@ export default async function AccountsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
+        <EmptyState>当前账号没有「查看客户」权限。</EmptyState>
       </section>
     );
   }

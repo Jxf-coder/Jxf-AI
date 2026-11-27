@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -13,6 +13,7 @@ import {
   type ContinentGroup,
   type CountryNode,
 } from "./ArchivesClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -167,7 +168,7 @@ export default async function CrmArchivesPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看客户。</div>
+        <EmptyState>当前账号没有有效任用，无法查看客户。</EmptyState>
       </section>
     );
   }
@@ -329,7 +330,7 @@ export default async function CrmArchivesPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
+        <EmptyState>当前账号没有「查看客户」权限。</EmptyState>
       </section>
     );
   }

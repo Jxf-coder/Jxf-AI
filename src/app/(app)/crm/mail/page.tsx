@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import type {
@@ -16,6 +16,7 @@ import { toMailSyncSummary } from "@/lib/mail/summary";
 import { unrepliedMailCondition } from "@/lib/mail/unreplied";
 
 import { MailCenterClient } from "./MailCenterClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -130,7 +131,7 @@ export default async function MailCenterPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看邮件。</div>
+        <EmptyState>当前账号没有有效任用，无法查看邮件。</EmptyState>
       </section>
     );
   }
@@ -287,7 +288,7 @@ export default async function MailCenterPage({
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮件查看权限，请联系上级管理员授权。</div>
+        <EmptyState>当前账号没有邮件查看权限，请联系上级管理员授权。</EmptyState>
       </section>
     );
   }

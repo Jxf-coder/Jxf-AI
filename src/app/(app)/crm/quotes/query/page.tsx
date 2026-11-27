@@ -1,11 +1,12 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { QuoteQueryClient, type QuoteQueryFilters, type QuoteQueryRow } from "./QuoteQueryClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +65,7 @@ export default async function QuoteQueryPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看报价。</div>
+        <EmptyState>当前账号没有有效任用，无法查看报价。</EmptyState>
       </section>
     );
   }
@@ -143,7 +144,7 @@ export default async function QuoteQueryPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看报价」权限，无法查询报价明细。</div>
+        <EmptyState>当前账号没有「查看报价」权限，无法查询报价明细。</EmptyState>
       </section>
     );
   }

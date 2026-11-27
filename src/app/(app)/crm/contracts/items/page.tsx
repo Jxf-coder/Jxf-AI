@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { badge, btnBlue, btnGhost, card, emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, card, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
@@ -80,7 +80,7 @@ export default async function ContractItemsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查询合同明细。</div>
+        <EmptyState>当前账号没有有效任用，无法查询合同明细。</EmptyState>
       </section>
     );
   }
@@ -194,7 +194,7 @@ export default async function ContractItemsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看合同」权限。</div>
+        <EmptyState>当前账号没有「查看合同」权限。</EmptyState>
       </section>
     );
   }

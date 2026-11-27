@@ -1,12 +1,6 @@
 import { headers } from "next/headers";
 
-import {
-  emptyState,
-  headerRow,
-  pageSubtitle,
-  pageTitle,
-  pageWrap,
-} from "@/components/knowledge/tokens";
+import { headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { loadEnv } from "@/lib/env";
@@ -17,6 +11,7 @@ import { readDeliveryStatus } from "@/lib/settings/delivery-status";
 import { readPlatformSettings } from "@/lib/settings/store";
 
 import { SettingsClient } from "./SettingsClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +36,7 @@ export default async function SettingsPage() {
     return (
       <section className={pageWrap}>
         {header}
-        <div className={`mt-5 ${emptyState}`}>只有 L1 可以修改平台设置。</div>
+        <EmptyState className="mt-5">只有 L1 可以修改平台设置。</EmptyState>
       </section>
     );
   }

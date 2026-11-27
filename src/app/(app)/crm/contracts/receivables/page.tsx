@@ -1,11 +1,12 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ReceivablesClient, type ReceivableRow } from "./ReceivablesClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ export default async function ReceivablesPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法查看应收款。</div>
+        <EmptyState>当前账号没有有效任用，无法查看应收款。</EmptyState>
       </section>
     );
   }
@@ -159,7 +160,7 @@ export default async function ReceivablesPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看应收台账」权限。</div>
+        <EmptyState>当前账号没有「查看应收台账」权限。</EmptyState>
       </section>
     );
   }

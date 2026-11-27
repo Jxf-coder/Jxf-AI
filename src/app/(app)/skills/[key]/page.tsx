@@ -56,7 +56,7 @@ export default async function SkillDetailPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用。</div>
+        <EmptyState>当前账号没有有效任用。</EmptyState>
       </section>
     );
   }
@@ -80,7 +80,7 @@ export default async function SkillDetailPage({
   if (!canUse) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前等级没有「使用技能」权限。</div>
+        <EmptyState>当前等级没有「使用技能」权限。</EmptyState>
       </section>
     );
   }

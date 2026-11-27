@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import {
@@ -16,6 +16,7 @@ import type {
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { MailDistributionClient } from "./MailDistributionClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -82,7 +83,7 @@ export default async function CrmMailDistributionPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有有效任用，无法使用邮件分发。</div>
+        <EmptyState>当前账号没有有效任用，无法使用邮件分发。</EmptyState>
       </section>
     );
   }
@@ -172,7 +173,7 @@ export default async function CrmMailDistributionPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有邮件分发权限，请联系上级管理员授予「邮件分发」权限。</div>
+        <EmptyState>当前账号没有邮件分发权限，请联系上级管理员授予「邮件分发」权限。</EmptyState>
       </section>
     );
   }

@@ -1,12 +1,6 @@
 import { headers } from "next/headers";
 
-import {
-  emptyState,
-  headerRow,
-  pageSubtitle,
-  pageTitle,
-  pageWrap,
-} from "@/components/knowledge/tokens";
+import { headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext } from "@/lib/db/user-context";
 import { listToolApprovals } from "@/lib/mcp/approvals";
@@ -22,6 +16,7 @@ import { listMcpTokenCandidates, listMcpTokens } from "@/lib/mcp/tokens";
 import { listPipelineEventBridge } from "@/lib/pipeline-events";
 
 import { McpClient } from "./McpClient";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export default async function McpSettingsPage() {
   const session = await requireSession();
@@ -54,7 +49,7 @@ export default async function McpSettingsPage() {
     return (
       <section className={pageWrap}>
         {header}
-        <div className={`mt-5 ${emptyState}`}>只有 L1 可以管理 MCP 令牌。</div>
+        <EmptyState className="mt-5">只有 L1 可以管理 MCP 令牌。</EmptyState>
       </section>
     );
   }
