@@ -26,10 +26,10 @@ export type DrawerSize = keyof typeof SIZES;
  * - 最后一个弹层关闭后才恢复 body 滚动；
  * - pending 时禁用 Escape、遮罩与关闭按钮。
  *
- * 层级默认 z-50，高于它的全屏编辑器（z-95）不受影响；需要沿用历史层级的页面可传 zClassName。
+ * 层级默认 z-50，高于它的全屏编辑器（z-editor）不受影响；需要沿用历史层级的页面可传 zClassName。
  * 面板投影默认 shadow-2xl；需要保留页面原有单侧投影时可传 shadowClassName。
  * headerActions 放在关闭按钮左侧；overlayChildren 渲染在遮罩层内、面板之外，
- * 供抽屉内嵌套的 Modal / ConfirmDialog 使用（层级高于 z-[95] 面板）。
+ * 供抽屉内嵌套的 Modal / ConfirmDialog 使用（层级高于 z-editor 面板）。
  */
 export function Drawer({
   title,

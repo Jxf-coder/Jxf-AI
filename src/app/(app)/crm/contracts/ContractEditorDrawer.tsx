@@ -768,7 +768,7 @@ export function ContractEditorDrawer({
     detail && !["draft", "rejected", "revising", "approved", "shipping", "completed"].includes(detail.status),
   );
 
-  /** 抽屉内嵌套的弹层：必须渲染在 Drawer 的遮罩层内，才能盖住 z-[95] 面板 */
+  /** 抽屉内嵌套的弹层：必须渲染在 Drawer 的遮罩层内，才能盖住 z-editor 面板 */
   const overlayChildren = (
     <>
       <Modal
@@ -906,7 +906,7 @@ export function ContractEditorDrawer({
       onClose={onClose}
       pending={pending}
       size="2xl"
-      zClassName="z-[95]"
+      zClassName="z-editor"
       shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
       animated
       overlayChildren={overlayChildren}

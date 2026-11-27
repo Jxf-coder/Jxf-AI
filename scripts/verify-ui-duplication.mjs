@@ -11,7 +11,7 @@
  *   node scripts/verify-ui-duplication.mjs --write-baseline
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const SRC = "src";
 const BASELINE = "scripts/ui-duplication-baseline.json";
@@ -65,12 +65,24 @@ for (const file of files) {
   for (const rule of RULES) {
     lines.forEach((line, index) => {
       if (rule.pattern.test(line)) {
-        findings.push({ rule: rule.id, file: relative(".", file), line: index + 1 });
+        findings.push({
+          rule: rule.id,
+          file: relative(".", file).split(sep).join("/"),
+          line: index + 1,
+        });
       }
       rule.pattern.lastIndex = 0;
     });
   }
 }
+
+// 固定排序：报告不依赖文件系统遍历顺序，Windows / Linux 生成结果一致
+findings.sort(
+  (a, b) =>
+    a.rule.localeCompare(b.rule) ||
+    a.file.localeCompare(b.file) ||
+    a.line - b.line,
+);
 
 const summary = RULES.map((rule) => ({
   id: rule.id,

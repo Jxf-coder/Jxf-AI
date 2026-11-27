@@ -36,6 +36,9 @@ jobs:
       - name: 控件规范扫描（A 级规则）
         run: npm run verify:ui
 
+      - name: A 级基线审计（仅新增阻断）
+        run: npm run verify:ui:audit
+
       - name: 组件目录守卫（/design 覆盖，仅新增阻断）
         run: npm run verify:ui:catalog
 

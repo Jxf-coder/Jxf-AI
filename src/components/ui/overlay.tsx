@@ -79,7 +79,7 @@ export function useOverlaySession(open: boolean, onEscape: () => void, escapeEna
 export function Overlay({
   onClose,
   pending = false,
-  zClassName = "z-[90]",
+  zClassName = "z-dialog",
   layoutClassName = "flex items-center justify-center p-4",
   backdropClassName = "animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]",
   ariaLabel,
