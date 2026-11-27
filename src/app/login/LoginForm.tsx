@@ -3,6 +3,8 @@
 import { signIn } from "next-auth/react";
 import { useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+
 export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -26,7 +28,7 @@ export function LoginForm() {
       return;
     }
 
-    window.location.href = "/crm/workbench";
+    window.location.href = "/chat";
   }
 
   return (
@@ -42,9 +44,9 @@ export function LoginForm() {
           密码
           <input name="password" type="password" autoComplete="current-password" required />
         </label>
-        <button type="submit" className="button" disabled={pending}>
+        <Button type="submit" disabled={pending}>
           {pending ? "登录中…" : "登录"}
-        </button>
+        </Button>
       </form>
 
       <p className="hint">会话由 Auth.js 签发；权限每次请求从数据库重新解析。</p>

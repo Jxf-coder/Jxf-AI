@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { Select } from "@/components/ui/select";
 import type {
@@ -371,9 +372,9 @@ export function ProfileClient({
             {!permissions.canEditCore ? (
               <span className="lock-tag">🔒 无编辑权限</span>
             ) : (
-              <button type="submit" className="button" disabled={pending === "core"}>
+              <Button type="submit" disabled={pending === "core"}>
                 {pending === "core" ? "保存中…" : "保存核心资料"}
-              </button>
+              </Button>
             )}
           </div>
         </form>
@@ -477,13 +478,13 @@ export function ProfileClient({
 
                   {editable ? (
                     <div className="settings-actions">
-                      <button
+                      <Button
                         type="submit"
-                        className="button button-secondary"
+                        variant="secondary"
                         disabled={pending === `membership-${membership.id}`}
                       >
                         {pending === `membership-${membership.id}` ? "保存中…" : "保存组织与头衔"}
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <div className="settings-actions">
@@ -542,14 +543,13 @@ export function ProfileClient({
               </div>
               {permissions.canEditBirthday ? (
                 <div className="settings-actions">
-                  <button
-                    type="button"
-                    className="button button-secondary"
+                  <Button
+                    variant="secondary"
                     onClick={() => void handleBirthdaySubmit()}
                     disabled={pending === "birthday" || birthdayDraft === (profile.birthday ?? "")}
                   >
                     {pending === "birthday" ? "保存中…" : "保存生日"}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </>
@@ -627,9 +627,9 @@ export function ProfileClient({
                     maxLength={254}
                     required
                   />
-                  <button type="submit" className="button" disabled={pending === "email-add"}>
+                  <Button type="submit" disabled={pending === "email-add"}>
                     {pending === "email-add" ? "添加中…" : "添加"}
-                  </button>
+                  </Button>
                 </form>
               ) : (
                 <span className="lock-tag">🔒 只读</span>
