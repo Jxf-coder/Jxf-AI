@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 
@@ -135,9 +136,8 @@ export function ApprovalsClient({
                   >
                     导出交接包
                   </a>
-                  <button
-                    type="button"
-                    className="button button-ghost"
+                  <Button
+                    variant="ghost"
                     onClick={() => {
                       setReason("");
                       setDialog({ item, action: "reject" });
@@ -145,18 +145,15 @@ export function ApprovalsClient({
                     disabled={busy !== null}
                   >
                     驳回
-                  </button>
-                  <button
-                    type="button"
-                    className="button button-ghost"
+                  </Button>
+                  <Button
+                    variant="ghost"
                     onClick={() => void execute(item.id, "cancel", "")}
                     disabled={busy !== null}
                   >
                     撤回
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
+                  </Button>
+                  <Button
                     onClick={() => {
                       setReason("");
                       setDialog({ item, action: "approve" });
@@ -164,7 +161,7 @@ export function ApprovalsClient({
                     disabled={busy !== null}
                   >
                     {busy === item.id ? "处理中…" : "通过并停用"}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>

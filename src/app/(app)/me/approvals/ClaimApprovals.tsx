@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 
@@ -96,9 +97,8 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
                 <Link className="button button-ghost" href="/crm/pool">
                   去公共池处理
                 </Link>
-                <button
-                  type="button"
-                  className="button button-ghost"
+                <Button
+                  variant="ghost"
                   onClick={() => {
                     setNote("");
                     setDialog({ item, approve: false });
@@ -106,10 +106,8 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
                   disabled={busyId !== null}
                 >
                   驳回
-                </button>
-                <button
-                  type="button"
-                  className="button"
+                </Button>
+                <Button
                   onClick={() => {
                     setNote("");
                     setDialog({ item, approve: true });
@@ -117,7 +115,7 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
                   disabled={busyId !== null}
                 >
                   {busyId === item.id ? "处理中…" : "批准领用"}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

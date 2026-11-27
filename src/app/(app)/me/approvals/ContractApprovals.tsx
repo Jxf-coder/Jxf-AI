@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { updateContractStatus } from "@/app/(app)/crm/contracts/actions";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 
@@ -87,9 +88,8 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
               <div className="settings-row">
                 <span className="settings-label">操作</span>
                 <div className="settings-value approval-actions">
-                  <button
-                    type="button"
-                    className="button button-ghost"
+                  <Button
+                    variant="ghost"
                     onClick={() => {
                       setReason("");
                       setDialog({ item, approve: false });
@@ -97,10 +97,8 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
                     disabled={busyId !== null}
                   >
                     驳回
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
+                  </Button>
+                  <Button
                     onClick={() => {
                       setReason("");
                       setDialog({ item, approve: true });
@@ -108,7 +106,7 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
                     disabled={busyId !== null}
                   >
                     {busyId === item.id ? "处理中…" : "审批通过"}
-                  </button>
+                  </Button>
                 </div>
               </div>
             </div>
