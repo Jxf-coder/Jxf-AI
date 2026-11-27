@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 
+import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
@@ -111,11 +112,9 @@ const rowMenuBtn =
 const barBtn =
   "inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:opacity-40";
 
-const TH =
-  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停/选中同底色，发丝内阴影分隔 */
-const STICKY_HEAD = `${TH} ${tableStickyTh} text-right`;
+const STICKY_HEAD = `${tableStickyTh} text-right`;
 const STICKY_CELL = `${tableStickyTd} px-2 py-2`;
 
 interface RowAction {
@@ -817,19 +816,27 @@ export function QuotesClient({
                       : "还没有报价单。点右上角「新建报价」开始。"}
                   </div>
                 ) : (
-                <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
-                  <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
-                    <colgroup>
-                      {canWrite ? <col style={{ width: CHECKBOX_COL_WIDTH }} /> : null}
-                      {shownColumns.map((column) => (
-                        <col key={column.key} style={{ width: column.width }} />
-                      ))}
-                      <col style={{ width: ACTION_COL_WIDTH }} />
-                    </colgroup>
-                    <thead>
-                      <tr className="border-b border-black/[0.06]">
-                        {canWrite ? (
-                          <th className={`${TH} px-2 text-center`}>
+                <ColumnResizeTable
+                  columns={shownColumns}
+                  rows={quotes}
+                  rowKey={(quote) => quote.id}
+                  renderCell={(quote, column) => renderCell(quote, column.key)}
+                  onResize={startResize}
+                  viewportRef={tableViewport.ref}
+                  minWidth={tableMinWidth}
+                  cellClassName={TD}
+                  rowClassName={(quote) =>
+                    `group border-b border-black/[0.04] last:border-0 transition-colors ${
+                      selected.has(quote.id) ? "bg-apple-blue-soft/40" : "hover:bg-apple-hover-tint"
+                    }`
+                  }
+                  leading={
+                    canWrite
+                      ? {
+                          width: CHECKBOX_COL_WIDTH,
+                          headClassName: "px-2 text-center",
+                          cellClassName: "px-2 py-2.5 text-center",
+                          head: (
                             <input
                               type="checkbox"
                               aria-label="全选本页报价"
@@ -837,91 +844,60 @@ export function QuotesClient({
                               checked={quotes.length > 0 && selected.size === quotes.length}
                               onChange={toggleAll}
                             />
-                          </th>
-                        ) : null}
-                        {shownColumns.map((column) => (
-                          <th key={column.key} className={`${TH} relative`}>
-                            <span className="block truncate">{column.label}</span>
-                            <span
-                              role="separator"
-                              aria-label={`调整${column.label}列宽`}
-                              onMouseDown={(event) => startResize(column.key, event)}
-                              className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
-                            >
-                              <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
-                            </span>
-                          </th>
-                        ))}
-                        <th className={STICKY_HEAD}>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {quotes.map((quote) => {
-                        const items = rowActions(quote);
-                        const canEdit = canWrite && quote.status !== "archived";
-                        return (
-                          <tr
-                            key={quote.id}
-                            className={`group border-b border-black/[0.04] last:border-0 transition-colors ${
-                              selected.has(quote.id) ? "bg-apple-blue-soft/40" : "hover:bg-apple-hover-tint"
-                            }`}
+                          ),
+                          render: (quote) => (
+                            <input
+                              type="checkbox"
+                              aria-label={`选择报价 ${quote.code}`}
+                              className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
+                              checked={selected.has(quote.id)}
+                              onChange={() => toggleOne(quote.id)}
+                            />
+                          ),
+                        }
+                      : undefined
+                  }
+                  action={{
+                    width: ACTION_COL_WIDTH,
+                    headClassName: STICKY_HEAD,
+                    cellClassName: (quote) =>
+                      `${STICKY_CELL} ${selected.has(quote.id) ? "!bg-apple-blue-soft/40" : ""}`,
+                    render: (quote) => {
+                      const items = rowActions(quote);
+                      const canEdit = canWrite && quote.status !== "archived";
+                      return (
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            className={rowGhost}
+                            disabled={!canEdit}
+                            onClick={() => openEditor(quote.id)}
                           >
-                            {canWrite ? (
-                              <td className="px-2 py-2.5 text-center">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`选择报价 ${quote.code}`}
-                                  className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
-                                  checked={selected.has(quote.id)}
-                                  onChange={() => toggleOne(quote.id)}
-                                />
-                              </td>
-                            ) : null}
-                            {shownColumns.map((column) => (
-                              <td key={column.key} className={TD}>
-                                {renderCell(quote, column.key)}
-                              </td>
-                            ))}
-                            <td
-                              className={`${STICKY_CELL} ${
-                                selected.has(quote.id) ? "!bg-apple-blue-soft/40" : ""
-                              }`}
-                            >
-                              <div className="flex items-center justify-end gap-1">
-                                <button
-                                  type="button"
-                                  className={rowGhost}
-                                  disabled={!canEdit}
-                                  onClick={() => openEditor(quote.id)}
-                                >
-                                  编辑
-                                </button>
-                                <button
-                                  type="button"
-                                  className={rowGhost}
-                                  onClick={() => openPrint(quote)}
-                                >
-                                  预览
-                                </button>
-                                <button
-                                  type="button"
-                                  data-row-menu
-                                  className={rowMenuBtn}
-                                  onClick={(event) => toggleRowMenu(quote, items, event)}
-                                  aria-haspopup="menu"
-                                  aria-expanded={rowMenu?.quoteId === quote.id}
-                                >
-                                  更多
-                                  <ChevronDown className="h-3 w-3" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            className={rowGhost}
+                            onClick={() => openPrint(quote)}
+                          >
+                            预览
+                          </button>
+                          <button
+                            type="button"
+                            data-row-menu
+                            className={rowMenuBtn}
+                            onClick={(event) => toggleRowMenu(quote, items, event)}
+                            aria-haspopup="menu"
+                            aria-expanded={rowMenu?.quoteId === quote.id}
+                          >
+                            更多
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    },
+                  }}
+                />
                 )}
 
                 <Pagination

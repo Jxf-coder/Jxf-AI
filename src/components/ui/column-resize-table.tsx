@@ -24,8 +24,8 @@ export interface ColumnResizeActionColumn<R> {
   label?: ReactNode;
   /** 追加在表头基础样式之后，用于接入固定列等页面级样式 */
   headClassName?: string;
-  /** 完整替换操作单元格样式（固定列的内边距与悬浮底色由页面决定） */
-  cellClassName?: string;
+  /** 完整替换操作单元格样式；传入函数可按行叠加选中态等样式 */
+  cellClassName?: string | ((row: R) => string);
   render: (row: R) => ReactNode;
 }
 
@@ -49,8 +49,8 @@ export interface ColumnResizeTableProps<K extends string, R> {
   columns: ColumnResizeColumn<K>[];
   rows: R[];
   rowKey: (row: R) => string;
-  /** 业务单元格内容由页面渲染，组件不感知字段含义 */
-  renderCell: (row: R, column: ColumnResizeColumn<K>) => ReactNode;
+  /** 业务单元格内容由页面渲染，组件不感知字段含义；index 供序号列等场景使用 */
+  renderCell: (row: R, column: ColumnResizeColumn<K>, index: number) => ReactNode;
   /** useColumnResize 返回的拖拽入口 */
   onResize: (key: K, event: ReactMouseEvent<HTMLElement>) => void;
   /** useColumnViewport 返回的回调 ref，用于测量容器宽度 */
@@ -64,7 +64,8 @@ export interface ColumnResizeTableProps<K extends string, R> {
   action?: ColumnResizeActionColumn<R>;
   headClassName?: string;
   cellClassName?: string;
-  rowClassName?: string;
+  /** 行样式；传入函数可按行叠加选中态等样式 */
+  rowClassName?: string | ((row: R) => string);
   className?: string;
 }
 
@@ -133,18 +134,29 @@ export function ColumnResizeTable<K extends string, R>({
               </td>
             </tr>
           ) : null}
-          {rows.map((row) => (
-            <tr key={rowKey(row)} className={rowClassName}>
+          {rows.map((row, rowIndex) => (
+            <tr
+              key={rowKey(row)}
+              className={typeof rowClassName === "function" ? rowClassName(row) : rowClassName}
+            >
               {leading ? (
                 <td className={leading.cellClassName ?? cellClassName}>{leading.render?.(row)}</td>
               ) : null}
               {columns.map((column) => (
                 <td key={column.key} className={cellClassName}>
-                  {renderCell(row, column)}
+                  {renderCell(row, column, rowIndex)}
                 </td>
               ))}
               {action ? (
-                <td className={action.cellClassName ?? cellClassName}>{action.render(row)}</td>
+                <td
+                  className={
+                    typeof action.cellClassName === "function"
+                      ? action.cellClassName(row)
+                      : action.cellClassName ?? cellClassName
+                  }
+                >
+                  {action.render(row)}
+                </td>
               ) : null}
             </tr>
           ))}

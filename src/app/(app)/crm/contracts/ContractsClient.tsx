@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 
+import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
@@ -129,11 +130,9 @@ const rowGhostActive = `${rowBtn} bg-apple-blue-soft text-apple-blue`;
 const rowMenuBtn =
   `${rowBtn} inline-flex items-center gap-1 bg-white text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-inset ring-black/[0.06] hover:bg-apple-canvas`;
 
-const TH =
-  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停/选中同底色，发丝内阴影分隔 */
-const STICKY_HEAD = `${TH} ${tableStickyTh} text-right`;
+const STICKY_HEAD = `${tableStickyTh} text-right`;
 const STICKY_CELL = `${tableStickyTd} px-2 py-2`;
 
 interface RowAction {
@@ -546,8 +545,10 @@ export function ContractsClient({
     setRowMenu({ contractId: contract.id, top, left, items });
   }
 
-  const columns = columnState.settings.filter((column) => column.visible);
   const columnLabels = new Map(CONTRACT_COLUMN_DEFINITIONS.map((item) => [item.key, item.label]));
+  const columns = columnState.settings
+    .filter((column) => column.visible)
+    .map((column) => ({ ...column, label: columnLabels.get(column.key) ?? column.key }));
   const tableMinWidth =
     columns.reduce((sum, column) => sum + column.width, 0) + (canWrite ? CHECKBOX_COL_WIDTH : 0) + ACTION_COL_WIDTH;
 
@@ -854,68 +855,45 @@ export function ContractsClient({
               <TableSkeleton rows={8} columns={6} barWidths="full" rowClassName="py-3.5" />
             ) : (
               <div className="animate-[fade-in_0.2s_ease] motion-reduce:animate-none">
-                <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
-              <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
-                <colgroup>
-                  {canWrite ? <col style={{ width: CHECKBOX_COL_WIDTH }} /> : null}
-                  {columns.map((column) => (
-                    <col key={column.key} style={{ width: column.width }} />
-                  ))}
-                  <col style={{ width: ACTION_COL_WIDTH }} />
-                </colgroup>
-                <thead>
-                  <tr className="border-b border-black/[0.06]">
-                    {canWrite ? (
-                      <th className={`${TH} px-2 text-center`}>
-                        <input
-                          type="checkbox"
-                          aria-label="全选本页合同"
-                          className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
-                          checked={contracts.length > 0 && selected.size === contracts.length}
-                          onChange={toggleAll}
-                        />
-                      </th>
-                    ) : null}
-                    {columns.map((column) => (
-                      <th key={column.key} className={`${TH} relative`}>
-                        <span className="block truncate">{columnLabels.get(column.key) ?? column.key}</span>
-                        <span
-                          role="separator"
-                          aria-label={`调整${columnLabels.get(column.key) ?? column.key}列宽`}
-                          onMouseDown={(event) => startResize(column.key, event)}
-                          className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
-                        >
-                          <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
-                        </span>
-                      </th>
-                    ))}
-                    <th className={STICKY_HEAD}>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {contracts.length === 0 ? (
-                    <tr>
-                      <td colSpan={columns.length + (canWrite ? 1 : 0) + 1} className="px-3 py-10">
-                        <div className={emptyState}>
-                          {filters.q || filters.status || filters.execution || filters.dateFrom || filters.dateTo
-                          || filters.account || filters.contractCode || filters.exporter || filters.product || filters.hsCode
-                            ? "没有符合当前筛选条件的合同。"
-                            : "还没有合同。可从客户已确认的报价转合同，或点右上角新建。"}
-                        </div>
-                      </td>
-                    </tr>
-                  ) : null}
-                  {contracts.map((contract, index) => {
-                    const items = rowActions(contract);
-                    return (
-                      <tr
-                        key={contract.id}
-                        className={`group border-b border-black/[0.04] last:border-0 transition-colors ${
-                          selected.has(contract.id) ? "bg-apple-blue-soft/40" : "hover:bg-apple-hover-tint"
-                        }`}
-                      >
-                        {canWrite ? (
-                          <td className="px-2 py-2.5 text-center">
+                <ColumnResizeTable
+                  columns={columns}
+                  rows={contracts}
+                  rowKey={(contract) => contract.id}
+                  renderCell={(contract, column, index) => renderCell(contract, column.key, index)}
+                  onResize={startResize}
+                  viewportRef={tableViewport.ref}
+                  minWidth={tableMinWidth}
+                  cellClassName={TD}
+                  emptyCellClassName="px-3 py-10"
+                  rowClassName={(contract) =>
+                    `group border-b border-black/[0.04] last:border-0 transition-colors ${
+                      selected.has(contract.id) ? "bg-apple-blue-soft/40" : "hover:bg-apple-hover-tint"
+                    }`
+                  }
+                  empty={
+                    <div className={emptyState}>
+                      {filters.q || filters.status || filters.execution || filters.dateFrom || filters.dateTo
+                      || filters.account || filters.contractCode || filters.exporter || filters.product || filters.hsCode
+                        ? "没有符合当前筛选条件的合同。"
+                        : "还没有合同。可从客户已确认的报价转合同，或点右上角新建。"}
+                    </div>
+                  }
+                  leading={
+                    canWrite
+                      ? {
+                          width: CHECKBOX_COL_WIDTH,
+                          headClassName: "px-2 text-center",
+                          cellClassName: "px-2 py-2.5 text-center",
+                          head: (
+                            <input
+                              type="checkbox"
+                              aria-label="全选本页合同"
+                              className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
+                              checked={contracts.length > 0 && selected.size === contracts.length}
+                              onChange={toggleAll}
+                            />
+                          ),
+                          render: (contract) => (
                             <input
                               type="checkbox"
                               aria-label={`选择合同 ${contract.code}`}
@@ -923,49 +901,46 @@ export function ContractsClient({
                               checked={selected.has(contract.id)}
                               onChange={() => toggleOne(contract.id)}
                             />
-                          </td>
-                        ) : null}
-                        {columns.map((column) => (
-                          <td key={column.key} className={TD}>
-                            {renderCell(contract, column.key, index)}
-                          </td>
-                        ))}
-                        <td
-                          className={`${STICKY_CELL} ${
-                            selected.has(contract.id) ? "!bg-apple-blue-soft/40" : ""
-                          }`}
-                        >
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              className={rowGhost}
-                              disabled={!canWrite || contract.status !== "draft"}
-                              onClick={() => openEditor(contract.id)}
-                            >
-                              编辑
-                            </button>
-                            <button type="button" className={rowGhost} onClick={() => openPrint(contract)}>
-                              预览
-                            </button>
-                            <button
-                              type="button"
-                              data-row-menu
-                              className={rowMenuBtn}
-                              onClick={(event) => toggleRowMenu(contract, items, event)}
-                              aria-haspopup="menu"
-                              aria-expanded={rowMenu?.contractId === contract.id}
-                            >
-                              更多
-                              <ChevronDown className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          ),
+                        }
+                      : undefined
+                  }
+                  action={{
+                    width: ACTION_COL_WIDTH,
+                    headClassName: STICKY_HEAD,
+                    cellClassName: (contract) =>
+                      `${STICKY_CELL} ${selected.has(contract.id) ? "!bg-apple-blue-soft/40" : ""}`,
+                    render: (contract) => {
+                      const items = rowActions(contract);
+                      return (
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            className={rowGhost}
+                            disabled={!canWrite || contract.status !== "draft"}
+                            onClick={() => openEditor(contract.id)}
+                          >
+                            编辑
+                          </button>
+                          <button type="button" className={rowGhost} onClick={() => openPrint(contract)}>
+                            预览
+                          </button>
+                          <button
+                            type="button"
+                            data-row-menu
+                            className={rowMenuBtn}
+                            onClick={(event) => toggleRowMenu(contract, items, event)}
+                            aria-haspopup="menu"
+                            aria-expanded={rowMenu?.contractId === contract.id}
+                          >
+                            更多
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    },
+                  }}
+                />
 
             <Pagination
               page={page}
