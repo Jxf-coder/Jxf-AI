@@ -16,7 +16,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const UI_DIR = "src/components/ui";
-const DESIGN_PAGE = "src/app/(app)/design/page.tsx";
+const DESIGN_DIR = "src/app/(app)/design";
 const BASELINE = "scripts/ui-design-baseline.json";
 
 const NAME_RE = /export (?:function|const) ([A-Z][A-Za-z0-9_]*)/g;
@@ -39,13 +39,16 @@ for (const file of readdirSync(UI_DIR)) {
 
 const design = (() => {
   try {
-    return readFileSync(DESIGN_PAGE, "utf8");
+    return readdirSync(DESIGN_DIR)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => readFileSync(join(DESIGN_DIR, file), "utf8"))
+      .join("\n");
   } catch {
     return null;
   }
 })();
 if (design === null) {
-  console.log(`[ui-catalog] 未找到 ${DESIGN_PAGE}，跳过（design 页尚未入库）`);
+  console.log(`[ui-catalog] 未找到 ${DESIGN_DIR}，跳过（design 页尚未入库）`);
   process.exit(0);
 }
 const covered = new Set([...names].filter((name) => design.includes(name)));

@@ -1,19 +1,7 @@
 {
-  "note": "历史缺口：这些 L1 组件尚未在 /design 出现。修复后请从本文件移除；新增组件不得直接登记。",
-  "components": [
-    "CollapsibleSection",
-    "ColumnResizeTable",
-    "ConfirmDialog",
-    "Drawer",
-    "Modal",
-    "NoticeBar",
-    "Pagination",
-    "Skeleton",
-    "SkeletonGroup",
-    "Switch",
-    "Table",
-    "TableBody",
-    "TableHeader",
-    "TableSkeleton"
-  ]
+  "note": "明确豁免（非“待补”）：仅收录不适合做无业务样张的组件，逐项写明理由。新增组件不得直接登记，必须先在 /design 出现或同步更新本说明。",
+  "components": ["ColumnResizeTable"],
+  "exemptions": {
+    "ColumnResizeTable": "L2.5 领域表格：必须传入页面自有的 columns 配置与列宽存储键才能渲染，放 /design 会复制一套业务列定义；其基础表头/行样式已由 Table 与 TableSkeleton 样张覆盖。相关迁移范围见计划 6.9。"
+  }
 }
