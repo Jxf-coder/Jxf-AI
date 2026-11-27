@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { Download, Eye, Search, SlidersHorizontal } from "lucide-react";
 
+import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
@@ -72,13 +73,9 @@ const STATUS_OPTIONS = [
 ];
 
 const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
-const TH =
-  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
-const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔 */
-const STICKY_HEAD = `${TH} ${tableStickyTh} text-right`;
-const STICKY_CELL =
-  `${tableStickyTd} px-3 py-2`;
+const ACTION_HEAD = `${tableStickyTh} text-right`;
+const ACTION_CELL = `${tableStickyTd} px-3 py-2`;
 const ACTION_COL_WIDTH = 76;
 
 /** 报价明细列最低宽度：列设置确认与首屏铺满时使用 */
@@ -328,66 +325,32 @@ export function QuoteQueryClient({
         {!columnState.ready ? (
           <TableSkeleton rows={8} columns={6} barWidths="full" rowClassName="py-3.5" />
         ) : (
-          <div ref={tableViewport.ref} className="min-w-0 overflow-x-auto">
-            <table className="w-full table-fixed border-collapse" style={{ minWidth: tableMinWidth }}>
-              <colgroup>
-                {shownColumns.map((column) => (
-                  <col key={column.key} style={{ width: column.width }} />
-                ))}
-                <col style={{ width: ACTION_COL_WIDTH }} />
-              </colgroup>
-              <thead>
-                <tr className="border-b border-black/[0.06]">
-                  {shownColumns.map((column) => (
-                    <th key={column.key} className={`${TH} relative`}>
-                      <span className="block truncate">{column.label}</span>
-                      <span
-                        role="separator"
-                        aria-label={`调整${column.label}列宽`}
-                        onMouseDown={(event) => startResize(column.key, event)}
-                        className="group absolute right-0 top-1/2 z-10 flex h-5 w-2 -translate-y-1/2 translate-x-1/2 cursor-col-resize items-center justify-center"
-                      >
-                        <span className="h-2.5 w-px bg-black/10 transition-colors group-hover:bg-apple-blue" />
-                      </span>
-                    </th>
-                  ))}
-                  <th className={STICKY_HEAD}>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={shownColumns.length + 1} className="px-3 py-10">
-                      <div className={emptyState}>没有匹配的报价明细，调整条件后再试。</div>
-                    </td>
-                  </tr>
-                ) : null}
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="group border-b border-black/[0.04] last:border-0 transition-colors hover:bg-apple-hover-tint"
-                  >
-                    {shownColumns.map((column) => (
-                      <td key={column.key} className={TD}>
-                        {renderCell(row, column.key)}
-                      </td>
-                    ))}
-                    <td className={STICKY_CELL}>
-                      <Link
-                        href={`/crm/quotes/${row.quoteId}/print`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
-                      >
-                        <Eye className="h-3 w-3" />
-                        查看
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ColumnResizeTable
+            columns={shownColumns}
+            rows={rows}
+            rowKey={(row) => row.id}
+            renderCell={(row, column) => renderCell(row, column.key)}
+            onResize={startResize}
+            viewportRef={tableViewport.ref}
+            minWidth={tableMinWidth}
+            empty={<div className={emptyState}>没有匹配的报价明细，调整条件后再试。</div>}
+            action={{
+              width: ACTION_COL_WIDTH,
+              headClassName: ACTION_HEAD,
+              cellClassName: ACTION_CELL,
+              render: (row) => (
+                <Link
+                  href={`/crm/quotes/${row.quoteId}/print`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-apple-canvas px-2 text-[11px] text-zinc-700 transition-colors hover:bg-apple-hover-tint"
+                >
+                  <Eye className="h-3 w-3" />
+                  查看
+                </Link>
+              ),
+            }}
+          />
         )}
         {totalPages > 1 ? (
           <div className="mt-3 flex items-center justify-end gap-2 text-[12px] text-zinc-500">
