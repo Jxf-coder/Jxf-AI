@@ -5,6 +5,7 @@ import type { DragEvent, ReactNode } from "react";
 import Link from "next/link";
 
 import { usePermission } from "@/components/permissions/usePermission";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { Select } from "@/components/ui/select";
@@ -562,9 +563,8 @@ export function OrgTree({
               <span>
                 还有 {children.length} 个下级部门已折叠（最多渲染 {MAX_TREE_DEPTH} 层）
               </span>
-              <button
-                type="button"
-                className="button button-ghost"
+              <Button
+                variant="ghost"
                 onClick={() =>
                   setExpandedDeepIds((current) => {
                     const next = new Set(current);
@@ -574,7 +574,7 @@ export function OrgTree({
                 }
               >
                 展开本级
-              </button>
+              </Button>
             </div>
           ) : (
             <ul className={`role-tree role-tree-depth-${Math.min(depth + 1, 3)}`}>

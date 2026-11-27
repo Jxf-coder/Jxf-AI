@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import type {
@@ -508,17 +509,15 @@ export function PermissionAdminClient({
             </span>
           </div>
           <div className="perm-savebar-actions">
-            <button type="button" className="button button-ghost" onClick={discardChanges}>
+            <Button variant="ghost" onClick={discardChanges}>
               放弃
-            </button>
-            <button
-              type="button"
-              className="button"
+            </Button>
+            <Button
               onClick={saveActiveTab}
               disabled={pending !== null || (mode === "roles" && templateLevel === "L1")}
             >
               {pending === "template" || pending === "member" ? "保存中…" : "保存更改"}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

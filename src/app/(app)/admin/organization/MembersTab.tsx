@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
@@ -360,14 +361,13 @@ export function MembersTab({
           aria-label="搜索员工"
         />
 
-        <button
-          type="button"
-          className="button members-add"
+        <Button
+          className="members-add"
           onClick={() => setAdding(true)}
           disabled={!canManageMembers}
         >
           + 添加员工
-        </button>
+        </Button>
       </div>
 
       <div className="card">
@@ -428,41 +428,37 @@ export function MembersTab({
                   </td>
                   <td data-label="操作">
                     <div className="member-row-actions">
-                      <button
-                        type="button"
-                        className="button button-ghost"
+                      <Button
+                        variant="ghost"
                         onClick={() => setDetailTarget(row)}
                       >
                         详情
-                      </button>
+                      </Button>
                       {row.status === "active" ? (
                         <>
-                          <button
-                            type="button"
-                            className="button button-ghost"
+                          <Button
+                            variant="ghost"
                             onClick={() => setEditing(row)}
                             disabled={!canManageMembers || busy !== null}
                           >
                             编辑
-                          </button>
-                          <button
-                            type="button"
-                            className="button button-ghost"
+                          </Button>
+                          <Button
+                            variant="ghost"
                             onClick={() => void handleRemoveRequest(row)}
                             disabled={!canManageMembers || busy !== null}
                           >
                             移出
-                          </button>
+                          </Button>
                         </>
                       ) : (
-                        <button
-                          type="button"
-                          className="button button-secondary"
+                        <Button
+                          variant="secondary"
                           onClick={() => void handleRestore(row)}
                           disabled={!canManageMembers || busy !== null}
                         >
                           恢复账号
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </td>
@@ -534,17 +530,14 @@ export function MembersTab({
           onClose={() => setDetailTarget(null)}
           footer={
             <>
-              <button
-                type="button"
-                className="button button-ghost"
+              <Button
+                variant="ghost"
                 onClick={() => setDetailTarget(null)}
               >
                 关闭
-              </button>
+              </Button>
               {detailTarget.status === "active" ? (
-                <button
-                  type="button"
-                  className="button"
+                <Button
                   onClick={() => {
                     setEditing(detailTarget);
                     setDetailTarget(null);
@@ -552,7 +545,7 @@ export function MembersTab({
                   disabled={!canManageMembers}
                 >
                   编辑资料
-                </button>
+                </Button>
               ) : null}
             </>
           }
@@ -620,17 +613,16 @@ export function MembersTab({
           onClose={() => setAdding(false)}
           footer={
             <>
-              <button
-                type="button"
-                className="button button-ghost"
+              <Button
+                variant="ghost"
                 onClick={() => setAdding(false)}
                 disabled={busy !== null}
               >
                 取消
-              </button>
-              <button type="submit" form="add-member-form" className="button" disabled={busy !== null}>
+              </Button>
+              <Button type="submit" form="add-member-form" disabled={busy !== null}>
                 {busy === "add" ? "添加中…" : "添加员工"}
-              </button>
+              </Button>
             </>
           }
         >
@@ -713,17 +705,16 @@ export function MembersTab({
           onClose={() => setEditing(null)}
           footer={
             <>
-              <button
-                type="button"
-                className="button button-ghost"
+              <Button
+                variant="ghost"
                 onClick={() => setEditing(null)}
                 disabled={busy !== null}
               >
                 取消
-              </button>
-              <button type="submit" form="edit-member-form" className="button" disabled={busy !== null}>
+              </Button>
+              <Button type="submit" form="edit-member-form" disabled={busy !== null}>
                 {busy === "edit" ? "保存中…" : "保存"}
-              </button>
+              </Button>
             </>
           }
         >

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { CollapsibleSection } from "@/components/ui/collapsible";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { PERMISSION_SCOPE_LABEL } from "@/lib/permissions/scope";
@@ -162,14 +163,13 @@ export function MemberPanel({
                     />
                   </label>
                 ) : null}
-                <button
-                  type="button"
-                  className="button button-secondary"
+                <Button
+                  variant="secondary"
                   onClick={onReset}
                   disabled={resetting || overrideCount === 0 || selected.level === "L1"}
                 >
                   {resetting ? "恢复中…" : "恢复默认"}
-                </button>
+                </Button>
               </div>
             </div>
 
