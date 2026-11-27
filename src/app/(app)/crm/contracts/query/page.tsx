@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 
 import { badge, btnBlue, btnGhost, card, emptyState, meta, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
+import { Select } from "@/components/ui/select";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -272,15 +273,22 @@ export default async function ContractQueryPage({
         </label>
         <label className="text-[11px] text-zinc-500">
           合同状态
-          <select name="status" defaultValue={filters.status} className={`${field} mt-1`}>
-            <option value="">全部</option>
-            <option value="draft">草稿</option>
-            <option value="revising">修改中</option>
-            <option value="pending_approval">待审批</option>
-            <option value="approved_group">已审批或无需审核</option>
-            <option value="rejected">审批退回</option>
-            <option value="cancelled">作废</option>
-          </select>
+          <span className="mt-1 block">
+            <Select
+              field
+              name="status"
+              defaultValue={filters.status}
+              options={[
+                { value: "", label: "全部" },
+                { value: "draft", label: "草稿" },
+                { value: "revising", label: "修改中" },
+                { value: "pending_approval", label: "待审批" },
+                { value: "approved_group", label: "已审批或无需审核" },
+                { value: "rejected", label: "审批退回" },
+                { value: "cancelled", label: "作废" },
+              ]}
+            />
+          </span>
         </label>
         <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-4">
           <button type="submit" className={btnBlue}>

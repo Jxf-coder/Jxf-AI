@@ -2954,7 +2954,7 @@ export function AccountDetailClient({
       />
 
       {detailLog ? (
-        <div className="fixed inset-0 z-[85]" role="dialog" aria-modal="true" aria-label="联系记录详情">
+        <div className="fixed inset-0 z-drawer" role="dialog" aria-modal="true" aria-label="联系记录详情">
           <button
             type="button"
             aria-label="关闭"

@@ -215,7 +215,7 @@ export const MailComposeDrawer = forwardRef<MailComposeDrawerHandle, MailCompose
     }
 
     return (
-      <div className="fixed inset-0 z-[95]" role="dialog" aria-modal="true" aria-label="写邮件">
+      <div className="fixed inset-0 z-editor" role="dialog" aria-modal="true" aria-label="写邮件">
         <button
           type="button"
           aria-label="关闭写邮件"

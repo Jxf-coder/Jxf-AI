@@ -6,6 +6,7 @@ import { useState, useTransition } from "react";
 import { BadgeDollarSign } from "lucide-react";
 
 import { Pagination } from "@/components/ui/pagination";
+import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
 import {
@@ -169,13 +170,20 @@ export function ReceivablesClient({
         </label>
         <label className="text-[11px] text-zinc-500">
           收汇状态
-          <select name="status" defaultValue={filters.status} className={`${field} mt-1`}>
-            <option value="">全部</option>
-            <option value="open">未收款</option>
-            <option value="partial">部分收款</option>
-            <option value="paid">已收清</option>
-            <option value="overdue">已逾期</option>
-          </select>
+          <span className="mt-1 block">
+            <Select
+              field
+              name="status"
+              defaultValue={filters.status}
+              options={[
+                { value: "", label: "全部" },
+                { value: "open", label: "未收款" },
+                { value: "partial", label: "部分收款" },
+                { value: "paid", label: "已收清" },
+                { value: "overdue", label: "已逾期" },
+              ]}
+            />
+          </span>
         </label>
         <div className="flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-5">
           <button type="submit" className={btnBlue}>

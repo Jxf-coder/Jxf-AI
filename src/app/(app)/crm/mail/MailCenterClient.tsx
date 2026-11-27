@@ -1614,7 +1614,7 @@ export function MailCenterClient({
       </div>
 
       {detailLoading || detail ? (
-        <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label="邮件详情">
+        <div className="fixed inset-0 z-dialog" role="dialog" aria-modal="true" aria-label="邮件详情">
           <button
             type="button"
             aria-label="关闭邮件详情"
