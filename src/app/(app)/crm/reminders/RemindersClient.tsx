@@ -8,11 +8,11 @@ import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
   btnBlue,
   btnGhost,
-  emptyState,
   fieldLabel,
   headerRow,
   meta,
@@ -184,7 +184,7 @@ export function RemindersClient({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-3 py-10">
-                      <div className={emptyState}>当前没有符合条件的提醒。</div>
+                      <EmptyState>当前没有符合条件的提醒。</EmptyState>
                     </td>
                   </tr>
                 ) : null}

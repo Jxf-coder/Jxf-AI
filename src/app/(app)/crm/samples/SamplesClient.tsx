@@ -9,12 +9,12 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
   btnBlue,
   btnGhost,
   card,
-  emptyState,
   fieldLabel,
   headerRow,
   input,
@@ -443,7 +443,7 @@ export function SamplesClient({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="px-3 py-10">
-                      <div className={emptyState}>暂无寄样记录</div>
+                      <EmptyState>暂无寄样记录</EmptyState>
                     </td>
                   </tr>
                 ) : null}
