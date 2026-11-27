@@ -29,11 +29,11 @@ import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { createContact } from "@/app/(app)/crm/accounts/actions";
 import {
   btnBlue,
   btnGhost,
-  emptyState,
   fieldLabel,
   formGrid,
   headerRow,
@@ -1450,7 +1450,7 @@ export function MailCenterClient({
                 </div>
 
                 {messages.length === 0 ? (
-                  <div className={`${emptyState} m-3`}>
+                  <EmptyState className="m-3">
                     {query || unreadOnly || attachmentsOnly || range ? (
                       <span className="inline-flex flex-col items-center gap-2">
                         <span>没有匹配的邮件，换个关键词或调整筛选条件试试。</span>
@@ -1474,7 +1474,7 @@ export function MailCenterClient({
                     ) : (
                       "这个文件夹暂时是空的。"
                     )}
-                  </div>
+                  </EmptyState>
                 ) : (
                   messages.map((message) => (
                     <div
