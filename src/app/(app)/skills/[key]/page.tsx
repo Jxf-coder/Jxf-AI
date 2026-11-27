@@ -18,6 +18,7 @@ import {
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { DistributePanel } from "./DistributePanel";
 import { MetaPanel } from "./MetaPanel";
@@ -200,7 +201,7 @@ function LearningSources({
             </pre>
           </>
         ) : (
-          <div className={emptyState}>从左侧选一份来源，查看脱敏全文。</div>
+          <EmptyState>从左侧选一份来源，查看脱敏全文。</EmptyState>
         )}
       </div>
     </div>
