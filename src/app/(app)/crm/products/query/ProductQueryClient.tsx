@@ -408,7 +408,7 @@ export function ProductQueryClient({
           description={`${preview.code} · ${preview.categoryName || "未分类"}`}
           onClose={() => setPreview(null)}
           size="sm"
-          zClassName="z-[80]"
+          zClassName="z-drawer"
           animated
           footer={
             <button type="button" className={btnGhost} onClick={() => setPreview(null)}>

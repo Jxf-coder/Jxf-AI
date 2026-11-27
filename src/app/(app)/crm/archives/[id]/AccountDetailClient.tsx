@@ -1467,7 +1467,7 @@ export function AccountDetailClient({
               }
               onClose={() => setEditing(false)}
               pending={pending}
-              zClassName="z-[80]"
+              zClassName="z-drawer"
               shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
               animated
               footer={

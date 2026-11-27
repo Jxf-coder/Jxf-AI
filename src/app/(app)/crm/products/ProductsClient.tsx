@@ -1070,7 +1070,7 @@ export function ProductsClient({
           onClose={closeDrawer}
           pending={pending}
           size="lg"
-          zClassName="z-[80]"
+          zClassName="z-drawer"
           animated
           footer={
             <>
