@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type FormEvent } from "react";
 
-import { ChevronDown, Copy, History, Mail, Search, Share2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Copy, History, Mail, Search, Share2, SlidersHorizontal, X } from "lucide-react";
 
 import { ColumnSettingsModal, type ColumnSettingItem } from "../../accounts/ColumnSettingsModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
