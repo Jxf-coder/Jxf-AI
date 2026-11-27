@@ -26,13 +26,13 @@ import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   actions,
   badge,
   badgeActive,
   btnBlue,
   card,
-  emptyState,
   headerRow,
   pageSubtitle,
   pageTitle,
@@ -810,11 +810,11 @@ export function QuotesClient({
             ) : (
               <div className="animate-[fade-in_0.2s_ease] motion-reduce:animate-none">
                 {quotes.length === 0 ? (
-                  <div className={emptyState}>
+                  <EmptyState>
                     {filters.q || filters.status
                       ? "没有符合当前筛选条件的报价单，换个条件再试。"
                       : "还没有报价单。点右上角「新建报价」开始。"}
-                  </div>
+                  </EmptyState>
                 ) : (
                 <ColumnResizeTable
                   columns={shownColumns}

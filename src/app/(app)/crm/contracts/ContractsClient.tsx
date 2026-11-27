@@ -25,6 +25,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   actions,
   badge,
@@ -32,7 +33,6 @@ import {
   btnBlue,
   btnGhost,
   card,
-  emptyState,
   headerRow,
   input,
   pageSubtitle,
@@ -871,12 +871,12 @@ export function ContractsClient({
                     }`
                   }
                   empty={
-                    <div className={emptyState}>
+                    <EmptyState>
                       {filters.q || filters.status || filters.execution || filters.dateFrom || filters.dateTo
                       || filters.account || filters.contractCode || filters.exporter || filters.product || filters.hsCode
                         ? "没有符合当前筛选条件的合同。"
                         : "还没有合同。可从客户已确认的报价转合同，或点右上角新建。"}
-                    </div>
+                    </EmptyState>
                   }
                   leading={
                     canWrite
