@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 
 import { BadgeDollarSign } from "lucide-react";
 
+import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
 import {
@@ -254,31 +255,15 @@ export function ReceivablesClient({
               </tbody>
             </table>
           </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-          <span className={`${meta} tabular-nums`}>
-            共 {total} 笔 · 第 {page} / {pageCount} 页
-          </span>
-          <div className="flex items-center gap-2">
-            {page > 1 ? (
-              <a className={btnGhost} href={pageHref(page - 1)}>
-                上一页
-              </a>
-            ) : (
-              <span className={`${btnGhost} cursor-not-allowed opacity-40`} aria-disabled>
-                上一页
-              </span>
-            )}
-            {page < pageCount ? (
-              <a className={btnGhost} href={pageHref(page + 1)}>
-                下一页
-              </a>
-            ) : (
-              <span className={`${btnGhost} cursor-not-allowed opacity-40`} aria-disabled>
-                下一页
-              </span>
-            )}
-          </div>
-        </div>
+        <Pagination
+          page={page}
+          pageCount={pageCount}
+          summary={`共 ${total} 笔`}
+          bordered
+          className="mt-3"
+          prevHref={pageHref(page - 1)}
+          nextHref={pageHref(page + 1)}
+        />
       </section>
 
       <Modal

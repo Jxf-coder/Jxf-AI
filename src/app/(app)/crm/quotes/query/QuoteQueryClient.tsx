@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { Download, Eye, Search, SlidersHorizontal } from "lucide-react";
 
+import { Pagination } from "@/components/ui/pagination";
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
@@ -353,23 +354,14 @@ export function QuoteQueryClient({
           />
         )}
         {totalPages > 1 ? (
-          <div className="mt-3 flex items-center justify-end gap-2 text-[12px] text-zinc-500">
-            <Link
-              href={buildHref(filters, Math.max(1, page - 1))}
-              className={`${btnGhost} ${page <= 1 ? "pointer-events-none opacity-40" : ""}`}
-            >
-              上一页
-            </Link>
-            <span className="tabular-nums">
-              {page} / {totalPages}
-            </span>
-            <Link
-              href={buildHref(filters, Math.min(totalPages, page + 1))}
-              className={`${btnGhost} ${page >= totalPages ? "pointer-events-none opacity-40" : ""}`}
-            >
-              下一页
-            </Link>
-          </div>
+          <Pagination
+            variant="compact"
+            page={page}
+            pageCount={totalPages}
+            prevHref={buildHref(filters, Math.max(1, page - 1))}
+            nextHref={buildHref(filters, Math.min(totalPages, page + 1))}
+            className="mt-3"
+          />
         ) : null}
       </div>
 

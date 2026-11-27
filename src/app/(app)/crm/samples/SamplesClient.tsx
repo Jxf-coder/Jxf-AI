@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Plus, Search, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import {
@@ -579,29 +580,15 @@ export function SamplesClient({
             </table>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-          <span className="text-[11px] tabular-nums text-zinc-500">
-            共 {total} 条 · 第 {page} / {totalPages} 页
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className={btnGhost}
-              disabled={page <= 1}
-              onClick={() => pushQuery(filters, page - 1)}
-            >
-              上一页
-            </button>
-            <button
-              type="button"
-              className={btnGhost}
-              disabled={page >= totalPages}
-              onClick={() => pushQuery(filters, page + 1)}
-            >
-              下一页
-            </button>
-          </div>
-        </div>
+        <Pagination
+          page={page}
+          pageCount={totalPages}
+          summary={`共 ${total} 条`}
+          bordered
+          className="mt-3"
+          onPrev={() => pushQuery(filters, page - 1)}
+          onNext={() => pushQuery(filters, page + 1)}
+        />
       </div>
 
       <Modal

@@ -6,6 +6,7 @@ import { useEffect, useState, useTransition, type ChangeEvent } from "react";
 
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
+import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
@@ -860,29 +861,16 @@ export function ArchivesClient({
               </Table>
             )}
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.04] pt-3">
-              <span className={`${meta} tabular-nums`}>
-                共 {total} 条 · 第 {page} / {pageCount} 页
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page <= 1 || pending}
-                  onClick={() => router.push(buildHref({}, page - 1))}
-                >
-                  上一页
-                </button>
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={page >= pageCount || pending}
-                  onClick={() => router.push(buildHref({}, page + 1))}
-                >
-                  下一页
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={page}
+              pageCount={pageCount}
+              summary={`共 ${total} 条`}
+              bordered
+              pending={pending}
+              className="mt-4"
+              onPrev={() => router.push(buildHref({}, page - 1))}
+              onNext={() => router.push(buildHref({}, page + 1))}
+            />
           </div>
         </section>
       </div>
