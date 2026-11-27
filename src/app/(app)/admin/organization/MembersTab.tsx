@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 
@@ -526,16 +527,37 @@ export function MembersTab({
       </ConfirmDialog>
 
       {detailTarget ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="员工资料">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="关闭"
-            onClick={() => setDetailTarget(null)}
-          />
-          <div className="confirm-card hr-detail-card">
-            <h3 className="confirm-title">员工资料</h3>
-            <dl className="meta-grid hr-detail-grid">
+        <Modal
+          open
+          title="员工资料"
+          wide={false}
+          onClose={() => setDetailTarget(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => setDetailTarget(null)}
+              >
+                关闭
+              </button>
+              {detailTarget.status === "active" ? (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    setEditing(detailTarget);
+                    setDetailTarget(null);
+                  }}
+                  disabled={!canManageMembers}
+                >
+                  编辑资料
+                </button>
+              ) : null}
+            </>
+          }
+        >
+          <dl className="meta-grid hr-detail-grid">
               <div>
                 <div className="meta-label">工号</div>
                 <div className="meta-value">{detailTarget.employeeNo || "—"}</div>
@@ -587,53 +609,39 @@ export function MembersTab({
                 </div>
               </div>
             </dl>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => setDetailTarget(null)}
-              >
-                关闭
-              </button>
-              {detailTarget.status === "active" ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setEditing(detailTarget);
-                    setDetailTarget(null);
-                  }}
-                  disabled={!canManageMembers}
-                >
-                  编辑资料
-                </button>
-              ) : null}
-            </div>
-          </div>
-        </div>
+        </Modal>
       ) : null}
 
       {adding ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="添加员工">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!busy) {
-                setAdding(false);
-              }
+        <Modal
+          open
+          title="添加员工"
+          pending={busy !== null}
+          onClose={() => setAdding(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => setAdding(false)}
+                disabled={busy !== null}
+              >
+                取消
+              </button>
+              <button type="submit" form="add-member-form" className="button" disabled={busy !== null}>
+                {busy === "add" ? "添加中…" : "添加员工"}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="add-member-form"
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleAdd(new FormData(event.currentTarget));
             }}
-          />
-          <div className="confirm-card handover-card">
-            <h3 className="confirm-title">添加员工</h3>
-            <form
-              className="form-grid"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void handleAdd(new FormData(event.currentTarget));
-              }}
-            >
+          >
               <label>
                 姓名
                 <input name="name" required maxLength={40} placeholder="真实姓名" />
@@ -692,48 +700,41 @@ export function MembersTab({
                 生日（选填）
                 <input name="birthday" type="date" />
               </label>
-              <div className="confirm-actions">
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  onClick={() => setAdding(false)}
-                  disabled={busy !== null}
-                >
-                  取消
-                </button>
-                <button type="submit" className="button" disabled={busy !== null}>
-                  {busy === "add" ? "添加中…" : "添加员工"}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       ) : null}
 
       {editing ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="编辑员工">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!busy) {
-                setEditing(null);
-              }
+        <Modal
+          open
+          title="编辑员工资料"
+          description="仅修改基础行政资料；权限由「权限管理 → 成员授权」单独配置。"
+          pending={busy !== null}
+          onClose={() => setEditing(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => setEditing(null)}
+                disabled={busy !== null}
+              >
+                取消
+              </button>
+              <button type="submit" form="edit-member-form" className="button" disabled={busy !== null}>
+                {busy === "edit" ? "保存中…" : "保存"}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="edit-member-form"
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleEdit(new FormData(event.currentTarget));
             }}
-          />
-          <div className="confirm-card handover-card">
-            <h3 className="confirm-title">编辑员工资料</h3>
-            <p className="confirm-desc">
-              仅修改基础行政资料；权限由「权限管理 → 成员授权」单独配置。
-            </p>
-            <form
-              className="form-grid"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void handleEdit(new FormData(event.currentTarget));
-              }}
-            >
+          >
               <label>
                 姓名
                 <input name="name" required maxLength={40} defaultValue={editing.name} />
@@ -787,22 +788,8 @@ export function MembersTab({
                 生日（选填）
                 <input name="birthday" type="date" defaultValue={editing.birthday ?? ""} />
               </label>
-              <div className="confirm-actions">
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  onClick={() => setEditing(null)}
-                  disabled={busy !== null}
-                >
-                  取消
-                </button>
-                <button type="submit" className="button" disabled={busy !== null}>
-                  {busy === "edit" ? "保存中…" : "保存"}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       ) : null}
     </div>
   );
