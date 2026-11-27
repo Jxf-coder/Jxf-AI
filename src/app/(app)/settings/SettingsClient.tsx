@@ -8,6 +8,7 @@ import { Field } from "@/components/knowledge/Field";
 import { InlineMessage } from "@/components/knowledge/InlineMessage";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import {
   actions,
   badge,
@@ -934,7 +935,7 @@ export function SettingsClient({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="table">
+            <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>
                   <th>备份</th>
@@ -1036,7 +1037,7 @@ export function SettingsClient({
           </div>
         ) : (
           <div className="mt-3 overflow-x-auto">
-            <table className="table">
+            <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>
                   <th>类型</th>

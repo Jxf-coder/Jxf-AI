@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 
 import {
   addMember,
@@ -372,7 +373,7 @@ export function MembersTab({
         {filtered.length === 0 ? (
           <p className="hint">没有匹配的员工。</p>
         ) : (
-          <table className="table members-table">
+          <table className={`${TABLE_PRESET_CLASS} members-table`}>
             <thead>
               <tr>
                 <th>工号</th>

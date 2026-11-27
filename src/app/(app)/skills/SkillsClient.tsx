@@ -24,6 +24,7 @@ import {
   headerRow,
 } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { SkillRunView, SkillView } from "@/lib/skills";
 
 import {
@@ -397,7 +398,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
             <div className={emptyState}>还没有执行记录。打开一个技能开始第一次运行。</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="table">
+              <table className={TABLE_PRESET_CLASS}>
                 <thead>
                   <tr>
                     <th>技能</th>

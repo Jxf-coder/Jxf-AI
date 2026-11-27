@@ -1,0 +1,90 @@
+/*
+ * 旧全局 `.table` 的模块化等价样式。
+ * 仅保留原生 <table> 语义与既有视觉（宽屏常规表 + <768px 卡片式堆叠），
+ * 不再作为全局类影响任意表格；待相关页面迁移到共用表格结构后可整体移除。
+ */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.table th,
+.table td {
+  padding: 0.5625rem 0.625rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--separator);
+}
+
+.table th {
+  color: var(--text-tertiary);
+  font-size: 0.65625rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.table tbody tr:hover {
+  background: rgba(120, 120, 128, 0.045);
+}
+
+.table tr:last-child td {
+  border-bottom: none;
+}
+
+@media (max-width: 767px) {
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tbody tr {
+    padding: 0.75rem 0.25rem;
+    border-bottom: 1px solid var(--separator);
+  }
+
+  .table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.1875rem 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    color: var(--text-tertiary);
+    font-size: 0.75rem;
+  }
+
+  .table td[data-label="操作"] {
+    justify-content: flex-end;
+    padding-top: 0.4375rem;
+  }
+
+  .table td[data-label="操作"]::before {
+    content: none;
+  }
+}

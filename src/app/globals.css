@@ -1035,37 +1035,6 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.8125rem;
 }
 
-/* 表格：去掉竖线与粗描边 */
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8125rem;
-}
-
-.table th,
-.table td {
-  padding: 0.5625rem 0.625rem;
-  text-align: left;
-  vertical-align: top;
-  border-bottom: 1px solid var(--separator);
-}
-
-.table th {
-  color: var(--text-tertiary);
-  font-size: 0.65625rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.table tbody tr:hover {
-  background: rgba(120, 120, 128, 0.045);
-}
-
-.table tr:last-child td {
-  border-bottom: none;
-}
-
 /* 表单与按钮 */
 .button {
   display: inline-flex;
@@ -2982,53 +2951,8 @@ a.perm-tab {
   min-width: 0;
 }
 
-/* 手机端：表格从横向滚动改为卡片式堆叠，避免列被挤压 / 表内横滚 */
+/* 手机端：员工表标签样式与触控尺寸 */
 @media (max-width: 767px) {
-  .table,
-  .table tbody,
-  .table tr,
-  .table td {
-    display: block;
-    width: 100%;
-  }
-
-  .table {
-    overflow: visible;
-    white-space: normal;
-  }
-
-  .table thead {
-    display: none;
-  }
-
-  .table tbody tr {
-    padding: 0.75rem 0.25rem;
-    border-bottom: 1px solid var(--separator);
-  }
-
-  .table tbody tr:last-child {
-    border-bottom: none;
-  }
-
-  .table td {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.1875rem 0;
-    border: 0;
-    text-align: right;
-    white-space: normal;
-    word-break: break-word;
-  }
-
-  .table td::before {
-    content: attr(data-label);
-    flex: 0 0 auto;
-    color: var(--text-tertiary);
-    font-size: 0.75rem;
-  }
-
   .members-table td[data-label="姓名"] {
     font-weight: 600;
   }
@@ -3090,111 +3014,6 @@ a.perm-tab {
 
 .audit-type-select {
   width: 11.5rem;
-}
-
-/* ========================================================================== */
-/* 数据表：宽屏为常规表格，<768px 堆叠为卡片（依赖单元格 data-label）           */
-/* ========================================================================== */
-
-.kb-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8125rem;
-}
-
-.kb-table thead th {
-  padding: 0 0.625rem 0.625rem;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  color: #86868b;
-  font-size: 0.6875rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.kb-table tbody td {
-  padding: 0.75rem 0.625rem;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.04);
-  color: #3a3a3c;
-  vertical-align: top;
-  word-break: break-word;
-}
-
-.kb-table tbody tr {
-  transition: background 0.16s ease;
-}
-
-.kb-table tbody tr:hover {
-  background: rgba(0, 0, 0, 0.02);
-}
-
-.kb-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.kb-table tbody td.kb-strong {
-  color: #1d1d1f;
-  font-weight: 500;
-}
-
-.kb-table tbody td.kb-num {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-@media (max-width: 767px) {
-  .kb-table,
-  .kb-table tbody,
-  .kb-table tr,
-  .kb-table td {
-    display: block;
-    width: 100%;
-  }
-
-  .kb-table thead {
-    display: none;
-  }
-
-  .kb-table tbody tr {
-    margin-bottom: 0.625rem;
-    padding: 0.75rem 0.875rem;
-    border: 1px solid rgba(0, 0, 0, 0.04);
-    border-radius: 1rem;
-    background: #ffffff;
-  }
-
-  .kb-table tbody tr:last-child {
-    margin-bottom: 0;
-  }
-
-  .kb-table tbody td {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.1875rem 0;
-    border: 0;
-    text-align: right;
-  }
-
-  .kb-table tbody td::before {
-    content: attr(data-label);
-    flex: 0 0 auto;
-    color: #86868b;
-    font-size: 0.6875rem;
-    font-weight: 500;
-  }
-
-  .kb-table tbody td[data-label="操作"] {
-    justify-content: flex-end;
-    padding-top: 0.5rem;
-  }
-
-  .kb-table tbody td[data-label="操作"]::before {
-    content: none;
-  }
 }
 
 /* Agent：流式文本光标与思考指示 */

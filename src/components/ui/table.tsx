@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
 
+import tablePreset from "./table-preset.module.css";
+
+/**
+ * 旧全局 `.table` 的模块化等价样式：保留原生 <table> 语义与既有视觉，
+ * 不再作为全局类影响其他表格。待相关页面迁移到共用表格结构后移除。
+ */
+export const TABLE_PRESET_CLASS = tablePreset.table;
+
 /**
  * 表格基础层：只统一横向溢出边界、表头与表体的基础样式，
  * 不接收数据、列定义或业务动作；行结构、列宽、固定操作列仍由页面自己决定。

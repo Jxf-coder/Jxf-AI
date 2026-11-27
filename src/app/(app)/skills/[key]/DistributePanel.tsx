@@ -17,6 +17,7 @@ import {
   meta,
 } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { DistributeView } from "@/lib/skills/distribute";
 
 import {
@@ -210,7 +211,7 @@ export function DistributePanel({ view, canManage }: DistributePanelProps) {
           </button>
         </div>
         <div className="mt-4 overflow-x-auto">
-          <table className="table">
+          <table className={TABLE_PRESET_CLASS}>
             <thead>
               <tr>
                 <th>平台</th>

@@ -19,6 +19,7 @@ import {
   type Tone,
 } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { PipelineRunStatus, PipelineRunView, PipelineView } from "@/lib/pipelines";
 import { ARCHIVE_FOLDERS, folderLabel } from "@/lib/knowledge/folders";
 
@@ -579,7 +580,7 @@ export function PipelinesClient({
           <p className={`${meta}`}>还没有运行记录。点击产线的「运行」开始。</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="table">
+            <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>
                   <th>产线</th>

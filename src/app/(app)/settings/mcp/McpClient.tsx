@@ -6,6 +6,7 @@ import { useState, useTransition } from "react";
 
 import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 
 import {
   actions,
@@ -652,7 +653,7 @@ export function McpClient({
             <p className={emptyState}>还没有事件。</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="table">
+              <table className={TABLE_PRESET_CLASS}>
                 <thead>
                   <tr>
                     <th>事件类型</th>

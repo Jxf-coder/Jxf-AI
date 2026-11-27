@@ -1,5 +1,6 @@
 import { errorMessage } from "@/lib/logger";
 import { runReadinessChecks, type ReadinessReport } from "@/lib/health";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ export default async function HealthPage() {
 
           <section className="card">
             <h2 className="card-title">依赖检查</h2>
-            <table className="table">
+            <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>
                   <th>组件</th>

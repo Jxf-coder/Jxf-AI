@@ -16,6 +16,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { Drawer } from "@/components/ui/drawer";
 import { Pagination } from "@/components/ui/pagination";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { MCP_CLIENT_LABELS } from "@/lib/mcp/clients";
 import type { McpTokenView } from "@/lib/mcp/tokens";
@@ -202,7 +203,7 @@ export function TokenManager({ tokens, query }: TokenManagerProps) {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="table">
+            <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>
                   <th>状态</th>

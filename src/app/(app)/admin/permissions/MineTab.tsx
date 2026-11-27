@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions/catalog";
 import { PERMISSION_SCOPE_LABEL } from "@/lib/permissions/scope";
 import { resolveContextPermissions } from "@/lib/permissions/server";
+import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { ResolvedPermissions } from "@/types/permission";
 
 interface DepartmentRow {
@@ -140,7 +141,7 @@ export async function MineTab() {
         {context.activeMemberships.length === 0 ? (
           <p className="hint">没有任何有效任用。</p>
         ) : (
-          <table className="table">
+          <table className={TABLE_PRESET_CLASS}>
             <thead>
               <tr>
                 <th>部门</th>
@@ -168,7 +169,7 @@ export async function MineTab() {
         {data.departments.length === 0 ? (
           <p className="hint">0 行。</p>
         ) : (
-          <table className="table">
+          <table className={TABLE_PRESET_CLASS}>
             <thead>
               <tr>
                 <th>名称</th>
