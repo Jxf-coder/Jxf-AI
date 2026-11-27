@@ -640,7 +640,7 @@ export function QuoteEditorDrawer({
     "whitespace-nowrap border-b border-black/[0.06] bg-white px-2 py-2 text-left text-[11px] font-semibold text-zinc-500";
 
   return (
-    <div className="fixed inset-0 z-[95]" role="dialog" aria-modal="true" aria-label="报价单编辑">
+    <div className="fixed inset-0 z-editor" role="dialog" aria-modal="true" aria-label="报价单编辑">
       <button
         type="button"
         aria-label="关闭报价编辑"

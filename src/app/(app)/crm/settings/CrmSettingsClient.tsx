@@ -717,7 +717,7 @@ export function CrmSettingsClient({
 
       {dictSheetType ? (
         <div
-          className="fixed inset-0 z-[80]"
+          className="fixed inset-0 z-drawer"
           role="dialog"
           aria-modal="true"
           aria-label={`${sheetLabel} 自定义选项`}
