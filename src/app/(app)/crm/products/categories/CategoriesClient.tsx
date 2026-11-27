@@ -9,12 +9,12 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
   btnBlue,
   btnGhost,
   cardTitle,
-  emptyState,
   fieldLabel,
   input,
   pageSubtitle,
@@ -248,7 +248,7 @@ export function CategoriesClient({
           </div>
 
           {children.length === 0 ? (
-            <div className={emptyState}>该类别下还没有子类别。</div>
+            <EmptyState>该类别下还没有子类别。</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] border-collapse">

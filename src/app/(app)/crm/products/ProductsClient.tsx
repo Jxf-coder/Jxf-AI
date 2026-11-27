@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
@@ -37,7 +38,6 @@ import {
   btnGhost,
   cardHover,
   cardTitle,
-  emptyState,
   fieldLabel,
   input,
   pageSubtitle,
@@ -893,7 +893,7 @@ export function ProductsClient({
           </div>
 
           {products.length === 0 && view === "grid" ? (
-            <div className={emptyState}>当前条件下没有产品，换个类别或关键字试试。</div>
+            <EmptyState>当前条件下没有产品，换个类别或关键字试试。</EmptyState>
           ) : view === "grid" ? (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {products.map((row) => (
@@ -993,7 +993,7 @@ export function ProductsClient({
               viewportRef={tableViewport.ref}
               minWidth={tableMinWidth}
               cellClassName={TD}
-              empty={<div className={emptyState}>当前条件下没有产品，换个类别或关键字试试。</div>}
+              empty={<EmptyState>当前条件下没有产品，换个类别或关键字试试。</EmptyState>}
               leading={{
                 width: canWrite ? CHECKBOX_COL_WIDTH : undefined,
                 headClassName: "w-10",
