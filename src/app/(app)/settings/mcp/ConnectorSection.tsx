@@ -16,12 +16,12 @@ import {
   cardHover,
   cardTitle,
   divider,
-  emptyState,
   fieldLabel,
   input,
   linkBtn,
   meta,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { toast } from "@/components/ui/toast";
 import type {
   McpDirection,
@@ -332,11 +332,11 @@ export function ConnectorSection({
         <div className={divider} />
 
         {servers.length === 0 ? (
-          <p className={emptyState}>
+          <EmptyState>
             {direction === "inbound"
               ? "还没有接入节点。点底部「+ 新增接入」创建。"
               : "还没有接出节点。点底部「+ 新增接出」创建。"}
-          </p>
+          </EmptyState>
         ) : (
           <ul className="grid list-none gap-2 p-0">
             {servers.map((server) => {

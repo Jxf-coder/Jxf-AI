@@ -23,6 +23,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import type {
   MailDistributionKeywordItem,
   MailDistributionMessageItem,
@@ -475,11 +476,11 @@ export function MailDistributionClient({
         </div>
 
         {filtered.length === 0 ? (
-          <p className={`${emptyState} m-4 min-h-[10rem]`}>
+          <EmptyState className="m-4 min-h-[10rem]">
             {messages.length === 0
               ? "收件箱还没有来信；同步邮箱后会出现在这里。"
               : "没有符合筛选条件的邮件。"}
-          </p>
+          </EmptyState>
         ) : (
           <ul className="max-h-[520px] divide-y divide-black/[0.05] overflow-y-auto">
             {filtered.map((message) => {

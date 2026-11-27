@@ -8,12 +8,12 @@ import {
   btnBlue,
   btnGhost,
   divider,
-  emptyState,
   fieldLabel,
   input,
   linkBtn,
   meta,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Drawer } from "@/components/ui/drawer";
 import { Pagination } from "@/components/ui/pagination";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
@@ -198,9 +198,9 @@ export function TokenManager({ tokens, query }: TokenManagerProps) {
         <div className={divider} />
 
         {filtered.length === 0 ? (
-          <p className={emptyState}>
+          <EmptyState>
             {tokens.length === 0 ? "还没有令牌。点右上角「签发令牌」创建。" : "没有匹配的令牌。"}
-          </p>
+          </EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <table className={TABLE_PRESET_CLASS}>

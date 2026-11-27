@@ -30,7 +30,6 @@ import {
   cardHead,
   cardTitle,
   divider,
-  emptyState,
   fieldLabel,
   formGrid,
   gradeBadge,
@@ -49,6 +48,7 @@ import {
   subNavScroll,
   subNavTrack,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   DEFAULT_RELEASE_REASON_CODE,
   DEFAULT_RELEASE_REASONS,
@@ -1632,7 +1632,7 @@ export function AccountDetailClient({
                   </div>
 
                   {contacts.length === 0 ? (
-                    <p className={emptyState}>还没有联系人{canWrite ? "，点击「新增联系人」补录。" : "。"}</p>
+                    <EmptyState>还没有联系人{canWrite ? "，点击「新增联系人」补录。" : "。"}</EmptyState>
                   ) : (
                     <ul className="min-w-0">
                       {contacts.map((contact) => (
@@ -2150,11 +2150,11 @@ export function AccountDetailClient({
                 ))}
               </SkeletonGroup>
             ) : filteredLogs.length === 0 ? (
-              <p className={`${emptyState} m-4`}>
+              <EmptyState className="m-4">
                 {interactions.length === 0
                   ? "还没有联系记录。点击「写联系记录」登记第一次沟通。"
                   : "没有符合筛选条件的联系记录。"}
-              </p>
+              </EmptyState>
             ) : (
               <div className="overflow-x-auto border-t border-black/[0.05]">
                 <div style={{ minWidth: logGridMinWidth }}>
@@ -2282,7 +2282,7 @@ export function AccountDetailClient({
             <p className={cardDesc}>只读：需要客户写权限才能上传或删除附件。</p>
           )}
           {documents.length === 0 ? (
-            <p className={emptyState}>还没有上传文档。</p>
+            <EmptyState>还没有上传文档。</EmptyState>
           ) : (
             <ul className="divide-y divide-black/[0.04]">
               {documents.map((item) => (
@@ -2576,7 +2576,7 @@ export function AccountDetailClient({
             <span className={meta}>按审计权限显示，最多 50 条</span>
           </div>
           {history.length === 0 ? (
-            <p className={emptyState}>暂无可见的修改记录。</p>
+            <EmptyState>暂无可见的修改记录。</EmptyState>
           ) : (
             <ul className="divide-y divide-black/[0.04]">
               {history.map((entry, index) => {

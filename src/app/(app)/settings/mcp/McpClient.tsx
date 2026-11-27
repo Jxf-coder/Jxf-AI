@@ -13,7 +13,6 @@ import {
   badge,
   btnBlue,
   btnGhost,
-  emptyState,
   fieldLabel,
   formGrid,
   input,
@@ -23,6 +22,7 @@ import {
   tabBar,
   tabIdle,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { toast } from "@/components/ui/toast";
 import type { McpToolApprovalView } from "@/lib/mcp/approvals";
 import type {
@@ -458,7 +458,7 @@ export function McpClient({
           </div>
 
           {candidates.length === 0 ? (
-            <p className={`${emptyState} mt-4`}>当前没有可用的在岗任用，无法签发令牌。</p>
+            <EmptyState className="mt-4">当前没有可用的在岗任用，无法签发令牌。</EmptyState>
           ) : (
             <form
               className="mt-4 grid gap-3"
@@ -562,7 +562,7 @@ export function McpClient({
               </button>
             </div>
             {tokens.length === 0 ? (
-              <p className={emptyState}>还没有令牌。</p>
+              <EmptyState>还没有令牌。</EmptyState>
             ) : (
               <ul className="grid list-none gap-1.5 p-0">
                 {tokens.slice(0, 6).map((token) => (
@@ -595,7 +595,7 @@ export function McpClient({
             带审批要求的写类工具不会直接执行；批准后按令牌绑定的任用身份执行，结果留档。
           </p>
           {visibleApprovals.length === 0 ? (
-            <p className={emptyState}>还没有审批单。</p>
+            <EmptyState>还没有审批单。</EmptyState>
           ) : (
             <ul className="grid list-none gap-2 p-0">
               {visibleApprovals.map((approval) => (
@@ -650,7 +650,7 @@ export function McpClient({
       {drawer === "events" ? (
         <Drawer title="最近事件" onClose={() => setDrawer(null)} size="xl">
           {visibleBridge.events.length === 0 ? (
-            <p className={emptyState}>还没有事件。</p>
+            <EmptyState>还没有事件。</EmptyState>
           ) : (
             <div className="overflow-x-auto">
               <table className={TABLE_PRESET_CLASS}>
@@ -694,7 +694,7 @@ export function McpClient({
             外部系统向产线 Webhook 地址 POST 后，以产线发起人身份运行；令牌只存哈希与末 4 位。
           </p>
           {visibleBridge.webhooks.length === 0 ? (
-            <p className={emptyState}>还没有启用 Webhook 的产线。</p>
+            <EmptyState>还没有启用 Webhook 的产线。</EmptyState>
           ) : (
             <ul className="grid list-none gap-2 p-0">
               {visibleBridge.webhooks.map((item) => (
@@ -717,7 +717,7 @@ export function McpClient({
         <Drawer title="订阅关系" onClose={() => setDrawer(null)}>
           <p className={`${meta} mb-3`}>每条产线按事件类型订阅；未订阅的事件不会触发产线。</p>
           {visibleBridge.subscriptions.length === 0 ? (
-            <p className={emptyState}>还没有事件订阅。</p>
+            <EmptyState>还没有事件订阅。</EmptyState>
           ) : (
             <ul className="grid list-none gap-2 p-0">
               {visibleBridge.subscriptions.map((item) => (

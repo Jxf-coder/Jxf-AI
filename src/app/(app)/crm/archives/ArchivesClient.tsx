@@ -20,7 +20,6 @@ import {
   btnGhost,
   cardDesc,
   cardHead,
-  emptyState,
   fieldLabel,
   fileInput,
   formGrid,
@@ -34,6 +33,7 @@ import {
   tableRow,
   tableStickyCell,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
 
 import {
@@ -763,11 +763,11 @@ export function ArchivesClient({
                 </TableHeader>
 
                   {accounts.length === 0 ? (
-                    <p className={`${emptyState} mt-3`}>
+                    <EmptyState className="mt-3">
                       {hasFilter
                         ? "没有符合当前条件的客户，换个条件或点「重置」再试。"
                         : "还没有客户档案，可以新增建档或批量导入。"}
-                    </p>
+                    </EmptyState>
                   ) : (
                     <TableBody>
                       {accounts.map((account) => {

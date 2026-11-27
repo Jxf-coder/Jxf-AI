@@ -18,7 +18,6 @@ import {
   badge,
   btnGhost,
   card,
-  emptyState,
   fieldLabel,
   gradeBadge,
   headerRow,
@@ -30,6 +29,7 @@ import {
   tableRow,
   tableStickyCell,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   DEFAULT_RELEASE_REASON_CODE,
   DEFAULT_RELEASE_REASONS,
@@ -884,7 +884,7 @@ export function AccountsClient({
             </TableHeader>
 
               {accounts.length === 0 ? (
-                <p className={`${emptyState} mt-3`}>
+                <EmptyState className="mt-3">
                   {hasFilter
                     ? "没有符合当前筛选条件的客户，换个条件或点「重置」再试。"
                     : view === "pool"
@@ -892,7 +892,7 @@ export function AccountsClient({
                       : view === "key"
                         ? "暂无重点池客户或候选。"
                         : "还没有客户。可以新增建档，或去公共池领用。"}
-                </p>
+                </EmptyState>
               ) : (
                 <TableBody>
                   {accounts.map((account) => {
@@ -1148,7 +1148,7 @@ export function AccountsClient({
         }
       >
         {claimDialogRequests.length === 0 ? (
-          <p className={emptyState}>暂无可审批的领用申请。</p>
+          <EmptyState>暂无可审批的领用申请。</EmptyState>
         ) : (
           <ul className="divide-y divide-black/[0.04]">
             {claimDialogRequests.map((request) => (

@@ -14,12 +14,12 @@ import {
   cardDesc,
   cardHead,
   cardTitle,
-  emptyState,
   fieldLabel,
   formGrid,
   input,
   meta,
 } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { deleteScopeGrant, saveScopeGrant, shareResource, unshareResource } from "./scope-actions";
 
@@ -255,7 +255,7 @@ export function ScopeGrantsPanel({
         </div>
 
         {scopes.length === 0 ? (
-          <p className={emptyState}>还没有数据范围例外。</p>
+          <EmptyState>还没有数据范围例外。</EmptyState>
         ) : (
           <ul className="divide-y divide-black/[0.04]">
             {scopes.map((row) => (
@@ -299,7 +299,7 @@ export function ScopeGrantsPanel({
         </div>
 
         {shares.length === 0 ? (
-          <p className={emptyState}>还没有资源共享记录。</p>
+          <EmptyState>还没有资源共享记录。</EmptyState>
         ) : (
           <ul className="divide-y divide-black/[0.04]">
             {shares.map((row) => (
