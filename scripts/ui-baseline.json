@@ -63,14 +63,11 @@
     },
     "A5": {
       "ruleVersion": 1,
-      "total": 15,
+      "total": 12,
       "files": {
         "src/app/(app)/crm/accounts/AccountQueryControls.tsx": 2,
-        "src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx": 1,
         "src/app/(app)/crm/contracts/ContractEditorDrawer.tsx": 2,
         "src/app/(app)/crm/contracts/ContractsClient.tsx": 1,
-        "src/app/(app)/crm/products/ProductsClient.tsx": 1,
-        "src/app/(app)/crm/products/query/ProductQueryClient.tsx": 1,
         "src/app/(app)/crm/quotes/QuoteEditorDrawer.tsx": 2,
         "src/app/(app)/crm/quotes/QuotesClient.tsx": 1,
         "src/app/(app)/settings/mcp/TokenRevealModal.tsx": 1,
