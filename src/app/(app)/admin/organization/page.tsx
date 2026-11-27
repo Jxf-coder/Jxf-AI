@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -266,9 +267,9 @@ export default async function OrganizationPage({
                         部门名称
                         <input name="name" required maxLength={80} placeholder="例如：华东交付组" />
                       </label>
-                      <button type="submit" className="button">
+                      <Button type="submit">
                         新建部门
-                      </button>
+                      </Button>
                     </form>
 
                     <div className="card-divider" />
@@ -291,9 +292,9 @@ export default async function OrganizationPage({
                         新名称
                         <input name="name" required maxLength={80} placeholder="新的部门名称" />
                       </label>
-                      <button type="submit" className="button button-secondary">
+                      <Button type="submit" variant="secondary">
                         保存修改
-                      </button>
+                      </Button>
                     </form>
                     <p className="hint">
                       仅具备「管理组织架构」权限者可新建、改名与删除；根节点「老板」是系统控制权入口，不可改名、不可删除。越权写入会被数据库策略直接拒绝。
