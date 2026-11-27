@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CollapsibleSection } from "@/components/ui/collapsible";
@@ -139,6 +140,21 @@ export function DesignDemos() {
           重新显示 NoticeBar
         </Button>
       )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="text-[11px] font-semibold text-zinc-600">Alert · banner</p>
+          <Alert tone="info" className="mt-2">
+            页面级持久提示：需要用户阅读时使用，不代替 Toast 的动作回执。
+          </Alert>
+        </div>
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="text-[11px] font-semibold text-zinc-600">Alert · inline</p>
+          <Alert tone="error" variant="inline" className="mt-2 mb-0">
+            表单级错误说明：与 Toast（瞬时）生命周期不同。
+          </Alert>
+        </div>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-hairline p-3">

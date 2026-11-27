@@ -13,14 +13,14 @@ import { CloseIcon } from "./icons";
 export type AlertTone = "info" | "success" | "warning" | "error";
 
 const BANNER_TONE: Record<AlertTone, string> = {
-  info: "bg-[rgba(0,113,227,0.1)] text-[#0a63c4]",
-  success: "bg-[rgba(52,199,89,0.12)] text-[#1a7f37]",
-  warning: "bg-[rgba(255,149,0,0.12)] text-[#9a5b00]",
+  info: "bg-[rgba(0,113,227,0.1)] text-[var(--alert-info-fg)]",
+  success: "bg-[rgba(52,199,89,0.12)] text-[var(--alert-success-fg)]",
+  warning: "bg-[rgba(255,149,0,0.12)] text-[var(--alert-warning-fg)]",
   error: "bg-[rgba(255,59,48,0.1)] text-[var(--error)]",
 };
 
 const INLINE_TONE: Record<AlertTone, string> = {
-  info: "border-apple-blue/10 bg-apple-blue-soft text-[#0a63c4]",
+  info: "border-apple-blue/10 bg-apple-blue-soft text-[var(--alert-info-fg)]",
   success: "border-emerald-100 bg-emerald-50 text-emerald-700",
   warning: "border-amber-100 bg-amber-50 text-amber-700",
   error: "border-rose-100 bg-rose-50 text-rose-600",

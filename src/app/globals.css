@@ -16,6 +16,10 @@
   --on-ink: #ffffff;
   --btn-hover: #f0f1f4;
   --accent: var(--brand-500);
+  /* Alert 语义前景色：与既有提示条/内联提示的实际取值一致 */
+  --alert-info-fg: #0a63c4;
+  --alert-success-fg: #1a7f37;
+  --alert-warning-fg: #9a5b00;
 }
 
 /* ------------------------------------------------------------------------- */
