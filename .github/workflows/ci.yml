@@ -39,6 +39,9 @@ jobs:
       - name: 组件目录守卫（/design 覆盖，仅新增阻断）
         run: npm run verify:ui:catalog
 
+      - name: 重复实现守卫（B 级，仅新增阻断）
+        run: npm run verify:ui:duplication
+
       - name: 权限守卫扫描
         run: npm run verify:guards
 

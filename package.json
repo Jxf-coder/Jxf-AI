@@ -54,6 +54,8 @@
     "verify:guards": "node scripts/verify-permission-guards.mjs",
     "verify:ui": "node scripts/verify-ui-controls.mjs",
     "verify:ui:catalog": "node scripts/verify-ui-catalog.mjs",
+    "verify:ui:duplication": "node scripts/verify-ui-duplication.mjs",
+    "report:ui:duplication": "node scripts/verify-ui-duplication.mjs --write-report",
     "verify:ui:audit": "node scripts/ui-audit.mjs",
     "verify:ui:baseline": "node scripts/ui-audit.mjs --write-baseline"
   },

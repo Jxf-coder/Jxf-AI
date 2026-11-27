@@ -1,0 +1,9 @@
+{
+  "note": "基线：这些重复实现已存在。只允许减少；新增同类写法会在 CI 失败。修复后请同步下调计数。",
+  "rules": {
+    "handwritten-dialog": 4,
+    "handwritten-confirm-layer": 0,
+    "handwritten-pager": 4,
+    "inline-pulse": 3
+  }
+}
