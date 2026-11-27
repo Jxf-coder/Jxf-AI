@@ -5,8 +5,6 @@ import { useRouter } from "next/navigation";
 
 import {
   AlertCircle,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
   FileText,
@@ -27,6 +25,7 @@ import {
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Pagination } from "@/components/ui/pagination";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";
@@ -1580,35 +1579,15 @@ export function MailCenterClient({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-black/[0.05] px-3 py-2.5">
-              <span className="text-[11px] tabular-nums text-zinc-500">
-                第 {page} / {totalPages} 页 · 共 {total} 封
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => navigate({ page: page - 1 })}
-                  disabled={pending || page <= 1}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    上一页
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => navigate({ page: page + 1 })}
-                  disabled={pending || page >= totalPages}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    下一页
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </span>
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={page}
+              pageCount={totalPages}
+              summary={`共 ${total} 封`}
+              onPrev={() => navigate({ page: page - 1 })}
+              onNext={() => navigate({ page: page + 1 })}
+              pending={pending}
+              className="border-t border-black/[0.05] px-3 py-2.5"
+            />
           </div>
         </section>
       </div>
