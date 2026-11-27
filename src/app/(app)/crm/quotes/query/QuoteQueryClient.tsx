@@ -15,7 +15,6 @@ import {
   btnBlue,
   btnGhost,
   cardTitle,
-  emptyState,
   fieldLabel,
   input,
   pageSubtitle,
@@ -23,6 +22,7 @@ import {
   pageWrap,
 } from "@/components/knowledge/tokens";
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { ColumnSettingsModal } from "../../accounts/ColumnSettingsModal";
 import {
@@ -334,7 +334,7 @@ export function QuoteQueryClient({
             onResize={startResize}
             viewportRef={tableViewport.ref}
             minWidth={tableMinWidth}
-            empty={<div className={emptyState}>没有匹配的报价明细，调整条件后再试。</div>}
+            empty={<EmptyState>没有匹配的报价明细，调整条件后再试。</EmptyState>}
             action={{
               width: ACTION_COL_WIDTH,
               headClassName: ACTION_HEAD,

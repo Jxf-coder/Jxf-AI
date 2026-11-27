@@ -26,7 +26,8 @@ import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { badge, btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { formatMailSize } from "@/lib/mail/format";
 import type { MailComposeLibrary } from "@/lib/mail/types";
 
@@ -357,9 +358,9 @@ export function BulkMailClient({
 
   if (accounts.length === 0) {
     return (
-      <div className={`${emptyState} mt-4`}>
+      <EmptyState className="mt-4">
         当前没有可发信的邮箱。请先在「邮件设置」中绑定账号并确认你拥有该邮箱的发信权限。
-      </div>
+      </EmptyState>
     );
   }
 
