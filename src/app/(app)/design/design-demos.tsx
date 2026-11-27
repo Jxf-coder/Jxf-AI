@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Button } from "@/components/ui/button";
 import { CollapsibleSection } from "@/components/ui/collapsible";
+import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
@@ -14,8 +15,94 @@ import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 
 const cell = "px-3 py-2 text-[12px] text-zinc-700";
+
+/** /design 专用列宽存储键：只用于演示拖拽持久化，不写任何业务列配置 */
+const DEMO_COLUMN_STORAGE_KEY = "design_column_resize_demo";
+
+const DEMO_COLUMN_DEFS = [
+  { key: "code", label: "编号", width: 160 },
+  { key: "name", label: "客户名称", width: 240 },
+  { key: "amount", label: "金额", width: 140 },
+] as const;
+
+type DemoColumnKey = (typeof DEMO_COLUMN_DEFS)[number]["key"];
+type DemoSettings = { key: DemoColumnKey; label: string; width: number; visible: boolean };
+
+const DEMO_ROWS: { code: string; name: string; amount: string }[] = [
+  { code: "C-1001", name: "华强进出口", amount: "128,400.00" },
+  { code: "C-1002", name: "明远涂料", amount: "86,200.00" },
+  { code: "C-1003", name: "海岸油墨", amount: "42,000.00" },
+];
+
+function defaultSettings(): DemoSettings[] {
+  return DEMO_COLUMN_DEFS.map((item) => ({ key: item.key, label: item.label, width: item.width, visible: true }));
+}
+
+function loadSettings(): DemoSettings[] {
+  const base = defaultSettings();
+  if (typeof window === "undefined") {
+    return base;
+  }
+  try {
+    const raw = window.localStorage.getItem(DEMO_COLUMN_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<Record<DemoColumnKey, number>>;
+    return base.map((item) => ({
+      ...item,
+      width: typeof parsed[item.key] === "number" ? Math.min(Math.max(parsed[item.key] as number, 80), 520) : item.width,
+    }));
+  } catch {
+    return base;
+  }
+}
+
+/** ColumnResizeTable 演示：样例列 + 演示存储键，验证拖拽与持久化真实可用 */
+function ColumnResizeDemo() {
+  const [settings, setSettings] = useState<DemoSettings[]>(defaultSettings);
+  const viewport = useColumnViewport<HTMLDivElement>();
+  const onResize = useColumnResize<DemoColumnKey, DemoSettings>(
+    settings,
+    setSettings,
+    (_key, width) => Math.min(Math.max(width, 80), 520),
+    { cascade: true },
+  );
+
+  useEffect(() => {
+    setSettings(loadSettings());
+  }, []);
+
+  useEffect(() => {
+    const widths = Object.fromEntries(settings.map((item) => [item.key, item.width]));
+    window.localStorage.setItem(DEMO_COLUMN_STORAGE_KEY, JSON.stringify(widths));
+  }, [settings]);
+
+  return (
+    <div className="rounded-xl border border-hairline p-3">
+      <p className="mb-1 text-[11px] font-semibold text-zinc-600">ColumnResizeTable（样例列）</p>
+      <p className="mb-2 text-[11px] text-zinc-400">
+        拖动表头分隔线调宽；列宽仅写入演示键 <code>{DEMO_COLUMN_STORAGE_KEY}</code>，不触碰业务列配置。
+      </p>
+      <ColumnResizeTable<DemoColumnKey, { code: string; name: string; amount: string }>
+        columns={settings}
+        rows={DEMO_ROWS}
+        rowKey={(row) => row.code}
+        renderCell={(row, column) => (
+          <span className={column.key === "amount" ? `${cell} tabular-nums` : cell}>{row[column.key]}</span>
+        )}
+        onResize={onResize}
+        viewportRef={viewport.ref}
+        action={{
+          width: 96,
+          label: "操作",
+          render: () => <span className="text-[12px] text-apple-blue">查看</span>,
+        }}
+      />
+    </div>
+  );
+}
 
 /** /design 的交互组件样张：只展示真实组件的默认态，不承载业务数据 */
 export function DesignDemos() {
@@ -85,6 +172,8 @@ export function DesignDemos() {
           </div>
         </Table>
       </div>
+
+      <ColumnResizeDemo />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-hairline p-3">
