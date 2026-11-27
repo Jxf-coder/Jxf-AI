@@ -10,6 +10,8 @@ export interface ConfirmDialogProps {
   description?: ReactNode;
   /** 需要额外输入（如驳回原因）时传入表单内容 */
   children?: ReactNode;
+  /** 追加到确认卡片的类名（如内容较多需要加宽时传 handover-card） */
+  cardClassName?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
@@ -30,6 +32,7 @@ export function ConfirmDialog({
   title,
   description,
   children,
+  cardClassName,
   confirmLabel = "确认",
   cancelLabel = "取消",
   danger = false,
@@ -85,7 +88,7 @@ export function ConfirmDialog({
           }
         }}
       />
-      <div className="confirm-card">
+      <div className={cardClassName ? `confirm-card ${cardClassName}` : "confirm-card"}>
         <h3 className="confirm-title">{title}</h3>
         {description ? <p className="confirm-desc">{description}</p> : null}
         {children}

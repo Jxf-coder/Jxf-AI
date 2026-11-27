@@ -5,6 +5,7 @@ import type { DragEvent, ReactNode } from "react";
 import Link from "next/link";
 
 import { usePermission } from "@/components/permissions/usePermission";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { Select } from "@/components/ui/select";
 
@@ -613,187 +614,99 @@ export function OrgTree({
       ) : null}
 
       {pendingMove ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="确认调整成员部门">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!isPending) {
-                setPendingMove(null);
-              }
-            }}
-          />
-          <div className="confirm-card">
-            <h3 className="confirm-title">确认调整成员部门？</h3>
-            <p className="confirm-desc">
+        <ConfirmDialog
+          open
+          title="确认调整成员部门？"
+          description={
+            <>
               将「{pendingMove.memberName}」从「{pendingMove.fromName}」移动到「{pendingMove.toName}」。
               调整后该成员的数据权限与知识库可见范围会随之变化。
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="button button-secondary"
-                onClick={() => setPendingMove(null)}
-                disabled={isPending}
-              >
-                取消
-              </button>
-              <button type="button" className="button" onClick={confirmMove} disabled={isPending}>
-                {isPending ? "处理中…" : "确定移动"}
-              </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          confirmLabel="确定移动"
+          pending={isPending}
+          onConfirm={confirmMove}
+          onCancel={() => setPendingMove(null)}
+        />
       ) : null}
 
       {pendingRemoval ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="确认移出成员">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!isPending) {
-                setPendingRemoval(null);
-              }
-            }}
-          />
-          <div className="confirm-card">
-            <h3 className="confirm-title">确认移出成员？</h3>
-            <p className="confirm-desc">
+        <ConfirmDialog
+          open
+          title="确认移出成员？"
+          description={
+            <>
               移出后，「{pendingRemoval.memberName}」将无法再登录 Jxf-AI 工作台。
               其历史审计日志和创建的部门资产将被保留。
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => setPendingRemoval(null)}
-                disabled={isPending}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="button button-danger"
-                onClick={confirmRemoval}
-                disabled={isPending}
-              >
-                {isPending ? "处理中…" : "确认移出"}
-              </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          confirmLabel="确认移出"
+          danger
+          pending={isPending}
+          onConfirm={confirmRemoval}
+          onCancel={() => setPendingRemoval(null)}
+        />
       ) : null}
 
       {pendingHandover ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="离职交接">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!isPending) {
-                setPendingHandover(null);
-                setHandoverTargets({});
-              }
-            }}
-          />
-          <div className="confirm-card handover-card">
-            <h3 className="confirm-title">离职交接 · {pendingHandover.memberName}</h3>
-            <p className="confirm-desc">
-              提交后该成员立即冻结、无法登录；由 L1 在「审批中心」通过后资产完成转移并正式停用。
-            </p>
-            <div className="handover-groups">
-              {pendingHandover.groups.map((group) => (
-                <section className="handover-group" key={group.assetType}>
-                  <h4 className="handover-group-title">
-                    {group.label} · {group.items.length} 项
-                  </h4>
-                  {group.items.map((item) => {
-                    const itemKey = `${item.assetType}:${item.assetId}`;
-                    return (
-                      <div className="handover-item" key={itemKey}>
-                        <span className="handover-item-label">{item.label}</span>
-                        <Select
-                          className="handover-recipient"
-                          value={handoverTargets[itemKey] ?? ""}
-                          aria-label={`${item.label}接收人`}
-                          options={[{ value: "", label: "选择接收人" }, ...handoverRecipients]}
-                          onValueChange={(value) =>
-                            setHandoverTargets((current) => ({ ...current, [itemKey]: value }))
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
-            </div>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => {
-                  setPendingHandover(null);
-                  setHandoverTargets({});
-                }}
-                disabled={isPending}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="button"
-                onClick={confirmHandover}
-                disabled={isPending}
-              >
-                {isPending ? "处理中…" : "提交交接审批"}
-              </button>
-            </div>
+        <ConfirmDialog
+          open
+          title={`离职交接 · ${pendingHandover.memberName}`}
+          description="提交后该成员立即冻结、无法登录；由 L1 在「审批中心」通过后资产完成转移并正式停用。"
+          cardClassName="handover-card"
+          confirmLabel="提交交接审批"
+          pending={isPending}
+          onConfirm={confirmHandover}
+          onCancel={() => {
+            setPendingHandover(null);
+            setHandoverTargets({});
+          }}
+        >
+          <div className="handover-groups">
+            {pendingHandover.groups.map((group) => (
+              <section className="handover-group" key={group.assetType}>
+                <h4 className="handover-group-title">
+                  {group.label} · {group.items.length} 项
+                </h4>
+                {group.items.map((item) => {
+                  const itemKey = `${item.assetType}:${item.assetId}`;
+                  return (
+                    <div className="handover-item" key={itemKey}>
+                      <span className="handover-item-label">{item.label}</span>
+                      <Select
+                        className="handover-recipient"
+                        value={handoverTargets[itemKey] ?? ""}
+                        aria-label={`${item.label}接收人`}
+                        options={[{ value: "", label: "选择接收人" }, ...handoverRecipients]}
+                        onValueChange={(value) =>
+                          setHandoverTargets((current) => ({ ...current, [itemKey]: value }))
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </section>
+            ))}
           </div>
-        </div>
+        </ConfirmDialog>
       ) : null}
 
       {pendingDepartmentDelete ? (
-        <div className="confirm-layer" role="dialog" aria-modal="true" aria-label="确认删除部门">
-          <button
-            type="button"
-            className="confirm-backdrop"
-            aria-label="取消"
-            onClick={() => {
-              if (!isPending) {
-                setPendingDepartmentDelete(null);
-              }
-            }}
-          />
-          <div className="confirm-card">
-            <h3 className="confirm-title">确认删除部门？</h3>
-            <p className="confirm-desc">
+        <ConfirmDialog
+          open
+          title="确认删除部门？"
+          description={
+            <>
               删除后，「{pendingDepartmentDelete.departmentName}」将从组织架构中移除，此操作不可撤销。
               当前部门下已无成员与子部门。
-            </p>
-            <div className="confirm-actions">
-              <button
-                type="button"
-                className="button button-ghost"
-                onClick={() => setPendingDepartmentDelete(null)}
-                disabled={isPending}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="button button-danger"
-                onClick={confirmDepartmentDeletion}
-                disabled={isPending}
-              >
-                {isPending ? "处理中…" : "删除部门"}
-              </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          confirmLabel="删除部门"
+          danger
+          pending={isPending}
+          onConfirm={confirmDepartmentDeletion}
+          onCancel={() => setPendingDepartmentDelete(null)}
+        />
       ) : null}
     </>
   );
