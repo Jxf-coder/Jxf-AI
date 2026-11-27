@@ -983,14 +983,6 @@ a.nav-item-primary.is-active .nav-icon {
   color: var(--brand-500);
 }
 
-/* 徽章横向排列（状态条） */
-.badge-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
 /* 键值信息 */
 .meta-grid {
   display: grid;

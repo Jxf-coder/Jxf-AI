@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -410,9 +411,9 @@ export function MembersTab({
                   </td>
                   <td data-label="等级">
                     <span className="members-cell-value">
-                      <span className={`badge level-${(row.level ?? "L3").toLowerCase()}`}>
+                      <Badge className={`level-${(row.level ?? "L3").toLowerCase()}`}>
                         {row.level === "L1" ? "老板" : row.level || "—"}
-                      </span>
+                      </Badge>
                     </span>
                   </td>
                   <td data-label="状态">
