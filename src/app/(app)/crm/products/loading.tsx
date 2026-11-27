@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 产品档案加载骨架：与真实页面保持类别树 + 列表两栏结构，避免切换时布局跳动 */
 export default function ProductsLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载产品档案">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载产品档案">
         <div className="h-7 w-44 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
         <div className="mt-5 grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
@@ -32,7 +34,7 @@ export default function ProductsLoading() {
             </div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

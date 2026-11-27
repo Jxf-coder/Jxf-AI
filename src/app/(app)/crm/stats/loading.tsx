@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 统计页通用加载骨架：页头 + 切换胶囊 + 筛选 + 摘要 + 表格 */
 export default function StatsLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载统计">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载统计">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-32 rounded-full bg-black/[0.06]" />
@@ -47,7 +49,7 @@ export default function StatsLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

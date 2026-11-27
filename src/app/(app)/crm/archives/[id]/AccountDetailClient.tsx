@@ -10,6 +10,7 @@ import { ColumnSettingsModal, type ColumnSettingItem } from "../../accounts/Colu
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
+import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Select } from "@/components/ui/select";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 
@@ -2140,11 +2141,14 @@ export function AccountDetailClient({
             </div>
 
             {!logColumnsReady ? (
-              <div className="space-y-2 border-t border-black/[0.05] px-4 py-4">
+              <SkeletonGroup
+                label="正在加载联系记录"
+                className="space-y-2 border-t border-black/[0.05] px-4 py-4"
+              >
                 {[0, 1, 2, 3].map((row) => (
-                  <div key={row} className="h-8 animate-pulse rounded-lg bg-apple-canvas" />
+                  <Skeleton key={row} className="h-8 rounded-lg bg-apple-canvas" />
                 ))}
-              </div>
+              </SkeletonGroup>
             ) : filteredLogs.length === 0 ? (
               <p className={`${emptyState} m-4`}>
                 {interactions.length === 0

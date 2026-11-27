@@ -6,6 +6,7 @@ import { PackageCheck, Ship, Trash2 } from "lucide-react";
 
 import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import { Modal } from "@/components/ui/modal";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 
 import { createContractShipment, deleteContractShipment } from "./actions";
@@ -199,11 +200,11 @@ export function ContractShipmentModal({
       }
     >
       {loading ? (
-        <div className="animate-pulse space-y-2" role="status" aria-label="正在加载合同">
+        <SkeletonGroup label="正在加载合同" className="space-y-2">
           {Array.from({ length: 5 }).map((_, index) => (
             <span key={index} className="block h-10 rounded-xl bg-black/[0.05]" />
           ))}
-        </div>
+        </SkeletonGroup>
       ) : !detail ? (
         <p className="text-[12px] text-zinc-500">合同不存在或你无权查看。</p>
       ) : (

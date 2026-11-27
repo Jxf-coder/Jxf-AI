@@ -1,4 +1,4 @@
-import { Skeleton } from "./skeleton";
+import { Skeleton, SkeletonGroup } from "./skeleton";
 
 export interface TableSkeletonProps {
   /** 真实数据行数；实际渲染会夹取到 [minRows, maxRows] */
@@ -50,7 +50,7 @@ export function TableSkeleton({
   };
 
   return (
-    <div role="status" aria-label={label} className={`animate-pulse ${className}`}>
+    <SkeletonGroup label={label} className={className}>
       <div
         aria-hidden="true"
         className={`grid items-center ${gapClassName} border-b border-black/[0.05] ${headerPaddingClassName}`}
@@ -77,6 +77,6 @@ export function TableSkeleton({
         ))}
       </ul>
       <span className="sr-only">{label}</span>
-    </div>
+    </SkeletonGroup>
   );
 }

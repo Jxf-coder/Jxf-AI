@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 邮件中心加载骨架：页头 + 账号栏 + 邮件列表 */
 export default function MailCenterLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载邮件中心">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载邮件中心">
         <div className="h-7 w-28 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-[28rem] max-w-full rounded-full bg-black/[0.04]" />
 
@@ -44,7 +46,7 @@ export default function MailCenterLoading() {
             </div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

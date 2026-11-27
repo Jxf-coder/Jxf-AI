@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 样品寄样加载骨架：状态胶囊 + 筛选 + 列表 */
 export default function SamplesLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载样品寄样">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载样品寄样">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-32 rounded-full bg-black/[0.06]" />
@@ -43,7 +45,7 @@ export default function SamplesLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

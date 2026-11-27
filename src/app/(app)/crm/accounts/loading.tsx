@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 客户查询加载骨架：页头 + 筛选行 + 列表 */
 export default function AccountsLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载客户查询">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载客户查询">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-24 rounded-full bg-black/[0.06]" />
@@ -39,7 +41,7 @@ export default function AccountsLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

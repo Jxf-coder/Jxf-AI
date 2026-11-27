@@ -19,6 +19,7 @@ import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 
@@ -754,8 +755,9 @@ export function ContractEditorDrawer({
     return null;
   }
 
+  /** 表格单元格：紧凑尺寸 + 行内编辑外观，配色与状态取自统一控件变量 */
   const cellInput =
-    "w-full rounded-lg border-0 bg-transparent px-1.5 py-1 text-[12px] text-zinc-900 outline-none transition-colors hover:bg-apple-canvas focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+    "ui-control ui-control-sm ui-control-inline h-auto w-full py-1";
   const th =
     "whitespace-nowrap border-b border-black/[0.06] bg-white px-2 py-2 text-left text-[11px] font-semibold text-zinc-500";
   const readonly = Boolean(
@@ -947,14 +949,14 @@ export function ContractEditorDrawer({
       }
     >
           {loading ? (
-            <div className="animate-pulse space-y-3" role="status" aria-label="正在加载合同">
+            <SkeletonGroup label="正在加载合同" className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-4">
                 {Array.from({ length: 8 }).map((_, index) => (
                   <span key={index} className="h-9 rounded-xl bg-black/[0.05]" />
                 ))}
               </div>
               <span className="block h-40 rounded-xl bg-black/[0.04]" />
-            </div>
+            </SkeletonGroup>
           ) : loadingError ? (
             <p className="rounded-2xl bg-rose-50 px-4 py-3 text-[13px] text-rose-600">{loadingError}</p>
           ) : (

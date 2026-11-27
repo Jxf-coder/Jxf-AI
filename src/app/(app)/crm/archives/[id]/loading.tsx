@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 客户档案详情加载骨架：返回、页头、页签与资料卡 */
 export default function ArchiveDetailLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载客户档案详情">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载客户档案详情">
         <div className="h-3 w-24 rounded-full bg-black/[0.04]" />
 
         <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
@@ -57,7 +59,7 @@ export default function ArchiveDetailLoading() {
             </div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

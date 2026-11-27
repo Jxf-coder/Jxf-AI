@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 邮件归并撤销加载骨架：两栏（操作区 + 最近记录） */
 export default function MailUnmergeLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载邮件归并撤销">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载邮件归并撤销">
         <div className="h-7 w-40 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-[26rem] max-w-full rounded-full bg-black/[0.04]" />
 
@@ -31,7 +33,7 @@ export default function MailUnmergeLoading() {
             </div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

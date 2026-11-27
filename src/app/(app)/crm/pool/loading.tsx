@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 公共客户领用加载骨架：页头 + 筛选 + 列表 */
 export default function PoolLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载公共客户领用">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载公共客户领用">
         <div className="h-7 w-32 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
 
@@ -31,7 +33,7 @@ export default function PoolLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

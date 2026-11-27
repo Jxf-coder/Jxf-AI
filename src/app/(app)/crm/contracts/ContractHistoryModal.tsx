@@ -6,6 +6,7 @@ import { History } from "lucide-react";
 
 import { btnGhost } from "@/components/knowledge/tokens";
 import { Modal } from "@/components/ui/modal";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 
 import { loadContractAudit, loadContractRevisions } from "./form-actions";
@@ -109,11 +110,11 @@ export function ContractHistoryModal({
       </div>
 
       {loading ? (
-        <div className="animate-pulse space-y-2" role="status" aria-label="正在加载修改历史">
+        <SkeletonGroup label="正在加载修改历史" className="space-y-2">
           {Array.from({ length: 5 }).map((_, index) => (
             <span key={index} className="block h-12 rounded-xl bg-black/[0.05]" />
           ))}
-        </div>
+        </SkeletonGroup>
       ) : tab === "audit" ? (
         events.length === 0 ? (
           <p className="rounded-2xl bg-apple-canvas px-4 py-6 text-center text-[12px] text-zinc-500">

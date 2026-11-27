@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 提醒中心加载骨架：页头 + 统计徽标 + 筛选 + 列表 */
 export default function RemindersLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载提醒中心">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载提醒中心">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-28 rounded-full bg-black/[0.06]" />
@@ -39,7 +41,7 @@ export default function RemindersLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 应收款查询加载骨架：页头 + 6 列筛选 + 统计与明细 */
 export default function ReceivablesLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载应收款">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载应收款">
         <div className="h-7 w-28 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
 
@@ -40,7 +42,7 @@ export default function ReceivablesLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

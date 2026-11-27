@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 报价查询加载骨架：筛选卡片 + 明细表格 */
 export default function QuoteQueryLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载报价查询">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载报价查询">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-36 rounded-full bg-black/[0.06]" />
@@ -44,7 +46,7 @@ export default function QuoteQueryLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

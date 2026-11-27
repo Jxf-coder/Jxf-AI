@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 产品查询加载骨架：筛选卡片 + 结果表格 */
 export default function ProductQueryLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载产品查询">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载产品查询">
         <div className="h-7 w-36 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
         <div className="mt-5 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
@@ -36,7 +38,7 @@ export default function ProductQueryLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

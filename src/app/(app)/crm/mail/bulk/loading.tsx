@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 邮件群发加载骨架：页头 + 配置面板 + 正文编辑 */
 export default function BulkMailLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载邮件群发">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载邮件群发">
         <div className="h-7 w-28 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
 
@@ -31,7 +33,7 @@ export default function BulkMailLoading() {
             <div className="mt-3 h-16 w-full rounded-xl bg-apple-canvas" />
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 合同审批加载骨架：页头 + 列表 */
 export default function ContractApprovalsLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载合同审批">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载合同审批">
         <div className="h-7 w-28 rounded-full bg-black/[0.06]" />
         <div className="mt-3 h-3 w-80 max-w-full rounded-full bg-black/[0.04]" />
 
@@ -19,7 +21,7 @@ export default function ContractApprovalsLoading() {
             ))}
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

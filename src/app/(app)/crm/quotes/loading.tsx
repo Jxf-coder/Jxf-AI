@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 报价单加载骨架：左侧状态筛选 + 右侧工具条与列表，避免切换时布局跳动 */
 export default function QuotesLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载报价单">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载报价单">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-40 rounded-full bg-black/[0.06]" />
@@ -44,7 +46,7 @@ export default function QuotesLoading() {
             </div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 工作台加载骨架：页头 + Bento 卡片 + 趋势图占位 */
 export default function WorkbenchLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载工作台">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载工作台">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="h-7 w-24 rounded-full bg-black/[0.06]" />
@@ -91,7 +93,7 @@ export default function WorkbenchLoading() {
             <div className="mt-4 h-[240px] w-full rounded-xl bg-apple-canvas/70" />
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

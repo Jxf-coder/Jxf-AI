@@ -8,3 +8,21 @@ import type { HTMLAttributes } from "react";
 export function Skeleton({ className = "", ...rest }: HTMLAttributes<HTMLSpanElement>) {
   return <span aria-hidden="true" className={`block ${className}`} {...rest} />;
 }
+
+export interface SkeletonGroupProps extends HTMLAttributes<HTMLDivElement> {
+  /** 读屏状态文案；同时作为 role="status" 区域的可访问名称 */
+  label: string;
+}
+
+/**
+ * L1 骨架容器：统一“呼吸动画 + role=status + 读屏文案”这三件事。
+ * 内部结构（页头/筛选/表格/卡片）仍由各业务骨架自行编排，
+ * 共享的是加载语义与动效，不是布局；弱动效由全局 prefers-reduced-motion 规则降级。
+ */
+export function SkeletonGroup({ label, className = "", children, ...rest }: SkeletonGroupProps) {
+  return (
+    <div role="status" aria-label={label} className={`animate-pulse ${className}`} {...rest}>
+      {children}
+    </div>
+  );
+}

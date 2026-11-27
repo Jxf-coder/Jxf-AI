@@ -20,6 +20,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, fieldLabel, formGrid, input, meta } from "@/components/knowledge/tokens";
 import { Modal } from "@/components/ui/modal";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 
 import { deleteQuoteDocument, saveQuote, type QuoteItemInput } from "./actions";
 import {
@@ -674,14 +675,14 @@ export function QuoteEditorDrawer({
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {loading ? (
-            <div className="animate-pulse space-y-3" role="status" aria-label="正在加载报价">
+            <SkeletonGroup label="正在加载报价" className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-4">
                 {Array.from({ length: 8 }).map((_, index) => (
                   <span key={index} className="h-9 rounded-xl bg-black/[0.05]" />
                 ))}
               </div>
               <span className="block h-40 rounded-xl bg-black/[0.04]" />
-            </div>
+            </SkeletonGroup>
           ) : loadingError ? (
             <p className="rounded-2xl bg-rose-50 px-4 py-3 text-[13px] text-rose-600">
               {loadingError}

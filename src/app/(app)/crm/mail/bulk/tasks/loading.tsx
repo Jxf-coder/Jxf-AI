@@ -1,8 +1,10 @@
+import { SkeletonGroup } from "@/components/ui/skeleton";
+
 /** 群发任务记录加载骨架：汇总卡 + 任务卡列表 */
 export default function CampaignTasksLoading() {
   return (
-    <section className="w-full py-2" role="status" aria-label="正在加载群发任务记录">
-      <div className="animate-pulse">
+    <section className="w-full py-2">
+      <SkeletonGroup label="正在加载群发任务记录">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="h-7 w-32 rounded-full bg-black/[0.06]" />
@@ -37,7 +39,7 @@ export default function CampaignTasksLoading() {
             </div>
           ))}
         </div>
-      </div>
+      </SkeletonGroup>
     </section>
   );
 }

@@ -6,6 +6,7 @@ import { History } from "lucide-react";
 
 import { btnGhost, meta } from "@/components/knowledge/tokens";
 import { Modal } from "@/components/ui/modal";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 
 import { loadQuoteRevisions } from "./form-actions";
@@ -75,11 +76,11 @@ export function QuoteHistoryModal({
       }
     >
       {loading ? (
-        <div className="animate-pulse space-y-2" role="status" aria-label="正在加载版本历史">
+        <SkeletonGroup label="正在加载版本历史" className="space-y-2">
           {Array.from({ length: 4 }).map((_, index) => (
             <span key={index} className="block h-12 rounded-xl bg-black/[0.05]" />
           ))}
-        </div>
+        </SkeletonGroup>
       ) : revisions.length === 0 ? (
         <p className="rounded-2xl bg-apple-canvas px-4 py-6 text-center text-[12px] text-zinc-500">
           还没有历史版本。报价发出后再次修改并保存时，会自动生成旧版本快照。
