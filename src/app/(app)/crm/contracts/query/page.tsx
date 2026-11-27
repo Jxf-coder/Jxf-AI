@@ -6,6 +6,7 @@ import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import { dateParam } from "@/lib/crm/params";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -314,7 +315,7 @@ export default async function ContractQueryPage({
               {data.rows.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="px-3 py-10">
-                    <div className={emptyState}>没有符合条件的合同。</div>
+                    <EmptyState>没有符合条件的合同。</EmptyState>
                   </td>
                 </tr>
               ) : null}

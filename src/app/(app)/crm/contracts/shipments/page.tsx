@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 
 import { badge, btnBlue, btnGhost, card, emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -330,7 +331,7 @@ export default async function ContractShipmentsReportPage({
               {data.rows.length === 0 ? (
                 <tr>
                   <td colSpan={19} className="px-3 py-10">
-                    <div className={emptyState}>没有符合条件的出货明细。</div>
+                    <EmptyState>没有符合条件的出货明细。</EmptyState>
                   </td>
                 </tr>
               ) : null}

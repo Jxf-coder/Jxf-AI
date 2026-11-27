@@ -13,7 +13,6 @@ import {
   btnBlue,
   btnGhost,
   card,
-  emptyState,
   meta,
   pageSubtitle,
   pageTitle,
@@ -21,6 +20,7 @@ import {
   type Tone,
 } from "@/components/knowledge/tokens";
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { registerReceivablePayment } from "../actions";
 
@@ -212,7 +212,7 @@ export function ReceivablesClient({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={14} className="px-3 py-10">
-                      <div className={emptyState}>没有符合条件的应收记录。</div>
+                      <EmptyState>没有符合条件的应收记录。</EmptyState>
                     </td>
                   </tr>
                 ) : null}
