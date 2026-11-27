@@ -10,6 +10,7 @@ import type { AdminMember, AdminTemplate } from "@/types/permission-admin";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { buildModules, loadRoleTemplatesAndMembers } from "./admin-data";
+import { Alert } from "@/components/ui/alert";
 
 /** 角色管理：L1/L2/L3 等级模板配置（仅 L1） */
 export async function RolesTab() {
@@ -35,7 +36,7 @@ export async function RolesTab() {
   });
 
   if (!data.canManage) {
-    return <div className="alert-error">仅 L1 老板可以管理权限。</div>;
+    return <Alert tone="error">仅 L1 老板可以管理权限。</Alert>;
   }
 
   return (

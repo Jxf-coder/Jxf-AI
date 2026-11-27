@@ -10,6 +10,7 @@ import type { AdminMember, AdminTemplate } from "@/types/permission-admin";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { buildModules, loadRoleTemplatesAndMembers } from "./admin-data";
+import { Alert } from "@/components/ui/alert";
 
 /** 成员授权：个人特例权限覆盖（仅 L1） */
 export async function GrantsTab() {
@@ -35,15 +36,15 @@ export async function GrantsTab() {
   });
 
   if (!data.canManage) {
-    return <div className="alert-error">仅 L1 老板可以管理权限。</div>;
+    return <Alert tone="error">仅 L1 老板可以管理权限。</Alert>;
   }
 
   return (
     <div>
-      <div className="alert-info">
+      <Alert tone="info">
         提示：此处仅用于为特定成员单独配置/覆盖权限；修改员工部门与基础资料请前往【组织架构 →
         员工管理】。
-      </div>
+      </Alert>
       <PermissionAdminClient
         mode="grants"
         modules={buildModules()}

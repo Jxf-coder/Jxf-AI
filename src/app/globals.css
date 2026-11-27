@@ -1018,15 +1018,6 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.75rem;
 }
 
-.alert-error {
-  margin-bottom: 1.125rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  background: rgba(255, 59, 48, 0.1);
-  color: var(--error);
-  font-size: 0.8125rem;
-}
-
 /* 表单与按钮 */
 .button {
   display: inline-flex;
@@ -1257,56 +1248,6 @@ a.nav-item-primary.is-active .nav-icon {
 
 .drag-hint {
   margin: -0.25rem 0 0.75rem;
-}
-
-.alert-info {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  background: rgba(0, 113, 227, 0.1);
-  color: #0a63c4;
-  font-size: 0.8125rem;
-}
-
-.notice-bar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.notice-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.notice-close {
-  display: inline-flex;
-  flex: 0 0 1.25rem;
-  align-items: center;
-  justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: inherit;
-  font-family: var(--font-sans);
-  font-size: 1.0625rem;
-  line-height: 1;
-  opacity: 0.65;
-  cursor: pointer;
-  transition: opacity 0.16s ease, background-color 0.16s ease;
-}
-
-.notice-close:hover {
-  background: rgba(120, 120, 128, 0.12);
-  opacity: 1;
 }
 
 /* ------------------------------------------------------------------------- */

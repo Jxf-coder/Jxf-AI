@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
 
 export default function ErrorPage({
   error,
@@ -35,10 +36,10 @@ export default function ErrorPage({
         <Badge tone="error">ERROR</Badge>
       </header>
 
-      <div className="alert-error">
+      <Alert tone="error">
         {error.message || "未知错误"}
         {error.digest ? ` (digest: ${error.digest})` : ""}
-      </div>
+      </Alert>
 
       <Button onClick={reset}>重试</Button>
     </main>

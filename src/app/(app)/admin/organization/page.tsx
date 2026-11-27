@@ -12,6 +12,7 @@ import type { ResolvedPermissions } from "@/types/permission";
 import { MembersTab, type MemberTableRow } from "./MembersTab";
 import { OrgTree, type OrgDepartment, type OrgMember } from "./OrgTree";
 import { createDepartment, updateDepartment } from "./actions";
+import { Alert } from "@/components/ui/alert";
 
 export const dynamic = "force-dynamic";
 
@@ -203,15 +204,15 @@ export default async function OrganizationPage({
 
       <div className="perm-tab-body">
         {!context.accessLevel ? (
-          <div className="alert-error">
+          <Alert tone="error">
             当前账号没有任何有效任用。按 fail-closed 规则，以下查询结果全部为 0 行。
-          </div>
+          </Alert>
         ) : null}
 
         {!data.canViewOrg ? (
-          <div className="alert-error">
+          <Alert tone="error">
             无权查看组织架构：当前账号缺少「查看组织架构」权限。
-          </div>
+          </Alert>
         ) : null}
 
         {tab === "members" ? (
@@ -229,7 +230,7 @@ export default async function OrganizationPage({
               initialSearch={initialSearch}
             />
           ) : (
-            <div className="alert-error">仅具备「管理成员」权限者可进入员工管理。</div>
+            <Alert tone="error">仅具备「管理成员」权限者可进入员工管理。</Alert>
           )
         ) : (
           <>

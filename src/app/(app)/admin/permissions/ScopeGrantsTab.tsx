@@ -7,6 +7,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { ScopeGrantsPanel, type ResourceShareRow, type ScopeGrantRow } from "./ScopeGrantsPanel";
+import { Alert } from "@/components/ui/alert";
 
 interface ScopeQueryRow {
   id: string;
@@ -138,7 +139,7 @@ export async function ScopeGrantsTab() {
   });
 
   if (!data) {
-    return <div className="alert-error">仅 L1 老板可以维护数据范围例外。</div>;
+    return <Alert tone="error">仅 L1 老板可以维护数据范围例外。</Alert>;
   }
 
   const scopes: ScopeGrantRow[] = data.scopes;

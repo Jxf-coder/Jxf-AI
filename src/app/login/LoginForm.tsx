@@ -4,6 +4,7 @@ import { signIn } from "next-auth/react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
 
 export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +34,7 @@ export function LoginForm() {
 
   return (
     <>
-      {error ? <div className="alert-error">{error}</div> : null}
+      {error ? <Alert tone="error">{error}</Alert> : null}
 
       <form onSubmit={onSubmit} className="form-grid">
         <label>
