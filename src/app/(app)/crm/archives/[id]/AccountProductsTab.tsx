@@ -9,11 +9,11 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
   btnBlue,
   btnGhost,
-  emptyState,
   fieldLabel,
   input,
 } from "@/components/knowledge/tokens";
@@ -247,9 +247,9 @@ export function AccountProductsTab({
               {items.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="px-3 py-10">
-                    <div className={emptyState}>
+                    <EmptyState>
                       还没有商品信息，{canWrite ? "点击「新增商品」开始维护。" : "联系有权限的同事补充。"}
-                    </div>
+                    </EmptyState>
                   </td>
                 </tr>
               ) : null}
