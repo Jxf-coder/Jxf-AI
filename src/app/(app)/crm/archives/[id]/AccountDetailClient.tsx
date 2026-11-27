@@ -2342,7 +2342,7 @@ export function AccountDetailClient({
                   {quoteHistory.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-3 py-10">
-                        <div className={emptyState}>暂无可见的报价记录。</div>
+                        <EmptyState>暂无可见的报价记录。</EmptyState>
                       </td>
                     </tr>
                   ) : null}
@@ -2396,7 +2396,7 @@ export function AccountDetailClient({
                   {dealHistory.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-3 py-10">
-                        <div className={emptyState}>暂无可见的成交记录。</div>
+                        <EmptyState>暂无可见的成交记录。</EmptyState>
                       </td>
                     </tr>
                   ) : null}
@@ -2451,7 +2451,7 @@ export function AccountDetailClient({
                   {shipmentHistory.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-3 py-10">
-                        <div className={emptyState}>暂无可见的出运记录。</div>
+                        <EmptyState>暂无可见的出运记录。</EmptyState>
                       </td>
                     </tr>
                   ) : null}
@@ -2506,7 +2506,7 @@ export function AccountDetailClient({
                   {sampleHistory.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-3 py-10">
-                        <div className={emptyState}>暂无可见的寄样记录。</div>
+                        <EmptyState>暂无可见的寄样记录。</EmptyState>
                       </td>
                     </tr>
                   ) : null}
