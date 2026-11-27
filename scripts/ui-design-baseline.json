@@ -1,0 +1,19 @@
+{
+  "note": "历史缺口：这些 L1 组件尚未在 /design 出现。修复后请从本文件移除；新增组件不得直接登记。",
+  "components": [
+    "CollapsibleSection",
+    "ColumnResizeTable",
+    "ConfirmDialog",
+    "Drawer",
+    "Modal",
+    "NoticeBar",
+    "Pagination",
+    "Skeleton",
+    "SkeletonGroup",
+    "Switch",
+    "Table",
+    "TableBody",
+    "TableHeader",
+    "TableSkeleton"
+  ]
+}

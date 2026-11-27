@@ -33,6 +33,12 @@ jobs:
       - name: 类型检查
         run: npm run typecheck
 
+      - name: 控件规范扫描（A 级规则）
+        run: npm run verify:ui
+
+      - name: 组件目录守卫（/design 覆盖，仅新增阻断）
+        run: npm run verify:ui:catalog
+
       - name: 权限守卫扫描
         run: npm run verify:guards
 
