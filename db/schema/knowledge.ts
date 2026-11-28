@@ -44,6 +44,8 @@ export const knowledgeCards = pgTable(
     category: text("category"),
     /** 冻结生成时的岗位（memberships.position）；用于目录树第二层 */
     roleKey: text("role_key"),
+    /** 冻结归属的产品类别（CRM「产品类别设置」的 id）；目录树按它分组 */
+    productCategoryId: uuid("product_category_id"),
     /** 10 个标准目录的 key，默认落在「02-知识卡片」 */
     folderKey: text("folder_key").notNull().default("02-cards"),
     /** department | shared；此前该列未被 RLS 使用，0010 起真正生效 */
@@ -93,6 +95,11 @@ export const knowledgeCards = pgTable(
     index("knowledge_cards_department_status_idx").on(table.departmentId, table.status),
     index("knowledge_cards_ingest_run_idx").on(table.ingestRunId),
     index("knowledge_cards_folder_idx").on(table.departmentId, table.roleKey, table.folderKey),
+    index("knowledge_cards_product_category_idx").on(
+      table.departmentId,
+      table.productCategoryId,
+      table.folderKey,
+    ),
     index("knowledge_cards_extra_gin_idx").using("gin", table.extra),
     uniqueIndex("knowledge_cards_source_document_unique")
       .on(table.tenantId, table.sourceDocumentId)

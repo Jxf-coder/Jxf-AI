@@ -1,16 +1,35 @@
 -- 047 客户合并：合并函数与 crm_merges 的只读策略
 --
 -- 合并规则：
---   - 仅 L1/L2（应用层校验 crm:merge），源客户必须可写、目标客户必须可读
+--   - 执行入口只对 L1/L2 开放（应用层校验 crm:merge）：L1 直接执行，L2 由合并申请审批触发
+--     （L3 只能提交申请，见 080_crm_merge_requests.sql）；源客户必须可写、目标客户必须可读
 --   - 源客户不物理删除：打 archived_at 并指向 target，旧编码在 crm_merges 留档
---   - 联系人迁到目标并跟随目标部门；目标已有主联系人时，迁入的主联系人降级为普通联系人
---   - 记录合并前后编码与迁移统计，供审计与反查
+--   - 字段级合并：p_field_choices 传 { 列名: 'target' | 'source' | 'concat' }；
+--       target（默认）= 保留主档案原值；source = 采用被合并档案的值；
+--       concat = 主档案 + 空行 + 被合并档案（仅长文本字段）。
+--       只接受白名单列，未知键忽略；region 采用 source 时 country 同步，保持国家口径一致。
+--   - 社媒链接：两份 jsonb 数组合并后按 url 去重（保留先出现的）。
+--   - 联系人迁到目标并跟随目标部门；与目标联系人邮箱/手机/电话重复的不迁（留在源档案，不删数据）；
+--     目标已有主联系人时，迁入的主联系人降级为普通联系人。
+--   - 联系记录、客户商品信息跟随客户部门迁移；联系记录与归档邮件的联系人引用若仍指向
+--     留在源档案的重复联系人，按邮箱/手机/电话重绑到主档案的同一联系人，保证目标档案能看到联系人姓名；
+--     归档邮件、文档、报价、合同、寄样、投诉、银行、中信保
+--     只挂接 account_id，保留创建时的部门归属（财务与库存口径不因合并平移）。
+--   - 记录合并前后编码、字段选择与迁移统计，供审计与反查
 --   - 已合并的客户不能再次作为源或目标
+--
+-- 全函数只做串行语句，不并发查询、不等待外部服务；由调用方的事务包裹，失败整体回滚。
+
+-- 旧的三参数版本已由四参数版本取代；先清掉避免遗留旧逻辑（重放安全）。
+-- 四参数版本必须没有默认值，否则三参数调用会与新版本重载歧义。
+drop function if exists app.crm_merge_accounts(uuid, uuid, text);
+drop function if exists app.crm_merge_accounts(uuid, uuid, text, jsonb);
 
 create or replace function app.crm_merge_accounts(
   p_source_id uuid,
   p_target_id uuid,
-  p_reason text
+  p_reason text,
+  p_field_choices jsonb
 )
 returns jsonb
 language plpgsql
@@ -21,11 +40,40 @@ declare
   v_user uuid := app.current_user_id();
   v_tenant uuid := app.current_tenant_id();
   v_level text := app.current_access_level();
-  v_source record;
-  v_target record;
-  v_moved_contacts integer := 0;
+  v_source jsonb;
+  v_target jsonb;
+  v_target_dept uuid;
+  v_choices jsonb := coalesce(p_field_choices, '{}'::jsonb);
+  v_merge_fields text[] := array[
+    'company_name', 'region', 'address', 'email', 'website', 'fax', 'postal_code',
+    'sales_region', 'enterprise_type', 'brand', 'sales_channel', 'source', 'grade',
+    'customer_type', 'main_products', 'interested_products', 'competitors',
+    'annual_revenue', 'employee_count', 'founded_year', 'market_contact',
+    'purchase_frequency', 'required_quality', 'traffic_content', 'analysis', 'inquiry_content'
+  ];
+  v_concat_fields text[] := array['address', 'main_products', 'analysis', 'inquiry_content'];
+  v_field text;
+  v_choice text;
+  v_patch jsonb := '{}'::jsonb;
+  v_choice_log jsonb := '{}'::jsonb;
+  v_changes jsonb := '[]'::jsonb;
+  v_sets text[] := '{}'::text[];
+  v_links jsonb := '[]'::jsonb;
+  v_contacts int := 0;
+  v_dup_contacts int := 0;
+  v_interactions int := 0;
+  v_mails int := 0;
+  v_products int := 0;
+  v_documents int := 0;
+  v_quotes int := 0;
+  v_contracts int := 0;
+  v_samples int := 0;
+  v_shipments int := 0;
+  v_complaints int := 0;
+  v_banks int := 0;
+  v_insurances int := 0;
   v_merge_id uuid;
-  v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
+  v_counts jsonb;
 begin
   if v_user is null or v_tenant is null then
     raise exception 'missing identity' using errcode = '42501';
@@ -37,60 +85,310 @@ begin
     raise exception 'source and target must be different' using errcode = '22023';
   end if;
 
-  select a.id, a.code, a.department_id, a.merged_into_id, a.archived_at
-    into v_source
+  select to_jsonb(a) into v_source
     from crm_accounts a
    where a.id = p_source_id
      and a.tenant_id = v_tenant
    for update;
-  if not found then
+  if v_source is null then
     raise exception 'source account not found' using errcode = 'P0002';
   end if;
 
-  select a.id, a.code, a.department_id, a.merged_into_id, a.archived_at
-    into v_target
+  select to_jsonb(a) into v_target
     from crm_accounts a
    where a.id = p_target_id
      and a.tenant_id = v_tenant
    for update;
-  if not found then
+  if v_target is null then
     raise exception 'target account not found' using errcode = 'P0002';
   end if;
 
-  if v_source.archived_at is not null then
+  if v_source->>'archived_at' is not null then
     raise exception 'source account already archived' using errcode = '23514';
   end if;
-  if v_target.archived_at is not null then
+  if v_target->>'archived_at' is not null then
     raise exception 'target account already archived' using errcode = '23514';
   end if;
-  if v_source.merged_into_id is not null or v_target.merged_into_id is not null then
+  if v_source->>'merged_into_id' is not null or v_target->>'merged_into_id' is not null then
     raise exception 'account already merged' using errcode = '23514';
   end if;
-  if not app.can_write(v_source.department_id) then
+  if not app.can_write((v_source->>'department_id')::uuid) then
     raise exception 'permission denied on source' using errcode = '42501';
   end if;
-  if not app.can_read(v_target.department_id) then
+  if not app.can_read((v_target->>'department_id')::uuid) then
     raise exception 'target out of your scope' using errcode = '42501';
   end if;
 
+  v_target_dept := (v_target->>'department_id')::uuid;
+
+  -- ---------------------------------------------------------------------
+  -- 1. 字段级合并：默认保留主档案，source 采用被合并档案，concat 拼接长文本
+  -- ---------------------------------------------------------------------
+  foreach v_field in array v_merge_fields loop
+    v_choice := case
+      when v_choices->>v_field = 'source' then 'source'
+      when v_choices->>v_field = 'concat' and v_field = any (v_concat_fields) then 'concat'
+      else 'target'
+    end;
+
+    if v_choice = 'source' then
+      v_patch := v_patch || jsonb_build_object(v_field, v_source->v_field);
+      -- 国家口径：region 采用被合并档案时，country 一并对齐，避免两列不一致
+      if v_field = 'region' then
+        v_patch := v_patch || jsonb_build_object('country', v_source->'country');
+      end if;
+    elsif v_choice = 'concat' then
+      v_patch := v_patch || jsonb_build_object(
+        v_field,
+        nullif(
+          concat_ws(
+            E'\n\n',
+            nullif(btrim(coalesce(v_target->>v_field, '')), ''),
+            nullif(btrim(coalesce(v_source->>v_field, '')), '')
+          ),
+          ''
+        )
+      );
+    end if;
+
+    v_choice_log := v_choice_log || jsonb_build_object(v_field, v_choice);
+  end loop;
+
+  -- 字段选择明细：修改历史里逐行展示「原值 → 合并后值」
+  foreach v_field in array v_merge_fields loop
+    if (v_choice_log->>v_field) is distinct from 'target' then
+      v_changes := v_changes || jsonb_build_array(
+        jsonb_build_object(
+          'field', v_field,
+          'from', coalesce(v_target->>v_field, ''),
+          'to', coalesce(v_patch->>v_field, '')
+        )
+      );
+    end if;
+  end loop;
+
+  -- 社媒链接始终合并：主档案在前、被合并档案在后，按 url 去重
+  select coalesce(jsonb_agg(entry order by ord), '[]'::jsonb)
+    into v_links
+    from (
+      select distinct on (lower(coalesce(entry->>'url', ''))) entry, ord
+        from (
+          select t.value as entry, t.ordinality as ord
+            from jsonb_array_elements(coalesce(v_target->'social_links', '[]'::jsonb)) with ordinality as t
+          union all
+          select s.value as entry, s.ordinality + 1000 as ord
+            from jsonb_array_elements(coalesce(v_source->'social_links', '[]'::jsonb)) with ordinality as s
+        ) all_links
+       where coalesce(btrim(entry->>'url'), '') <> ''
+       order by lower(coalesce(entry->>'url', '')), ord
+    ) deduped;
+  v_patch := v_patch || jsonb_build_object('social_links', v_links);
+
+  -- 按白名单拼 SET：全部是 text 列，social_links 单独用 jsonb 取值
+  -- country 不参与选择，但 region 采用被合并档案时需要同步，因此一并纳入 SET 循环
+  foreach v_field in array (v_merge_fields || array['country', 'social_links']) loop
+    if v_patch ? v_field then
+      if v_field = 'social_links' then
+        v_sets := v_sets || array['social_links = ($1->''social_links'')']::text[];
+      else
+        v_sets := v_sets || format('%I = ($1->>%L)', v_field, v_field);
+      end if;
+    end if;
+  end loop;
+
+  if array_length(v_sets, 1) > 0 then
+    execute format(
+      'update crm_accounts set %s, updated_at = now() where id = $2',
+      array_to_string(v_sets, ', ')
+    ) using v_patch, p_target_id;
+  end if;
+
+  -- ---------------------------------------------------------------------
+  -- 2. 联系人：先去重再迁移，重复联系人留在源档案（不删除数据）
+  -- ---------------------------------------------------------------------
   update crm_contacts c
      set is_primary = false
    where c.account_id = p_source_id
      and c.is_primary
-     and exists (
-       select 1 from crm_contacts t
-        where t.account_id = p_target_id and t.is_primary
+     and exists (select 1 from crm_contacts t where t.account_id = p_target_id and t.is_primary)
+     and not exists (
+       select 1
+         from crm_contacts t
+        where t.account_id = p_target_id
+          and (
+            (coalesce(btrim(c.email), '') <> '' and lower(btrim(t.email)) = lower(btrim(c.email)))
+            or (coalesce(btrim(c.mobile), '') <> '' and btrim(t.mobile) = btrim(c.mobile))
+            or (coalesce(btrim(c.phone), '') <> '' and btrim(t.phone) = btrim(c.phone))
+          )
      );
 
   with moved as (
-    update crm_contacts
+    update crm_contacts c
        set account_id = p_target_id,
-           department_id = v_target.department_id,
+           department_id = v_target_dept,
+           updated_at = now()
+     where c.account_id = p_source_id
+       and not exists (
+         select 1
+           from crm_contacts t
+          where t.account_id = p_target_id
+            and (
+              (coalesce(btrim(c.email), '') <> '' and lower(btrim(t.email)) = lower(btrim(c.email)))
+              or (coalesce(btrim(c.mobile), '') <> '' and btrim(t.mobile) = btrim(c.mobile))
+              or (coalesce(btrim(c.phone), '') <> '' and btrim(t.phone) = btrim(c.phone))
+            )
+       )
+    returning 1
+  )
+  select count(*)::int into v_contacts from moved;
+
+  -- 迁移后仍挂在源档案上的就是被判定为重复的联系人
+  select count(*)::int into v_dup_contacts from crm_contacts where account_id = p_source_id;
+
+  -- ---------------------------------------------------------------------
+  -- 3. 客户属性型数据：随客户迁到目标部门
+  -- ---------------------------------------------------------------------
+  with moved as (
+    update crm_interactions
+       set account_id = p_target_id,
+           department_id = v_target_dept,
            updated_at = now()
      where account_id = p_source_id
     returning 1
   )
-  select count(*)::int into v_moved_contacts from moved;
+  select count(*)::int into v_interactions from moved;
+
+  -- 联系记录已随客户迁到主档案；若其 contact_id 仍指向留在源档案的重复联系人，
+  -- 按邮箱/手机/电话重绑到主档案的同一联系人（主联系人优先，其次创建时间最早、ID 最小），
+  -- 避免目标部门的人查看合并后的时间线时联系人为空。
+  update crm_interactions i
+     set contact_id = hit.id,
+         updated_at = now()
+    from crm_contacts c
+    cross join lateral (
+      select t.id
+        from crm_contacts t
+       where t.account_id = p_target_id
+         and (
+           (coalesce(btrim(c.email), '') <> '' and lower(btrim(t.email)) = lower(btrim(c.email)))
+           or (coalesce(btrim(c.mobile), '') <> '' and btrim(t.mobile) = btrim(c.mobile))
+           or (coalesce(btrim(c.phone), '') <> '' and btrim(t.phone) = btrim(c.phone))
+         )
+       order by t.is_primary desc, t.created_at asc, t.id asc
+       limit 1
+    ) as hit
+   where i.account_id = p_target_id
+     and i.contact_id = c.id
+     and c.account_id = p_source_id;
+
+  with moved as (
+    update crm_customer_products
+       set account_id = p_target_id,
+           department_id = v_target_dept,
+           updated_at = now()
+     where account_id = p_source_id
+    returning 1
+  )
+  select count(*)::int into v_products from moved;
+
+  -- ---------------------------------------------------------------------
+  -- 4. 归档邮件 / 文档：只挂接客户，保留原邮箱与文档归属
+  -- ---------------------------------------------------------------------
+  with moved as (
+    update mail_messages
+       set crm_account_id = p_target_id
+     where crm_account_id = p_source_id
+    returning 1
+  )
+  select count(*)::int into v_mails from moved;
+
+  -- 归档邮件的联系人引用同样重绑：邮件已随客户迁到主档案，
+  -- 若 crm_contact_id 仍指向留在源档案的重复联系人，按邮箱/手机/电话改挂主档案的同一联系人。
+  update mail_messages m
+     set crm_contact_id = hit.id
+    from crm_contacts c
+    cross join lateral (
+      select t.id
+        from crm_contacts t
+       where t.account_id = p_target_id
+         and (
+           (coalesce(btrim(c.email), '') <> '' and lower(btrim(t.email)) = lower(btrim(c.email)))
+           or (coalesce(btrim(c.mobile), '') <> '' and btrim(t.mobile) = btrim(c.mobile))
+           or (coalesce(btrim(c.phone), '') <> '' and btrim(t.phone) = btrim(c.phone))
+         )
+       order by t.is_primary desc, t.created_at asc, t.id asc
+       limit 1
+    ) as hit
+   where m.crm_account_id = p_target_id
+     and m.crm_contact_id = c.id
+     and c.account_id = p_source_id;
+
+  with moved as (
+    update crm_documents
+       set account_id = p_target_id
+     where account_id = p_source_id
+    returning 1
+  )
+  select count(*)::int into v_documents from moved;
+
+  -- ---------------------------------------------------------------------
+  -- 5. 报价 / 合同 / 寄样：只挂接客户，部门与销售归属保持原样（财务与库存口径不平移）
+  -- ---------------------------------------------------------------------
+  with moved as (
+    update quotes set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_quotes from moved;
+
+  with moved as (
+    update contracts set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_contracts from moved;
+
+  with moved as (
+    update samples set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_samples from moved;
+
+  with moved as (
+    update sample_shipments set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_shipments from moved;
+
+  -- ---------------------------------------------------------------------
+  -- 6. 投诉 / 银行账户 / 中信保：可见性跟随客户，只挂接 account_id
+  -- ---------------------------------------------------------------------
+  with moved as (
+    update crm_complaints set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_complaints from moved;
+
+  with moved as (
+    update crm_bank_accounts set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_banks from moved;
+
+  with moved as (
+    update crm_credit_insurances set account_id = p_target_id where account_id = p_source_id returning 1
+  )
+  select count(*)::int into v_insurances from moved;
+
+  -- ---------------------------------------------------------------------
+  -- 7. 收尾：取消源档案的待审批领用申请、关闭其未处理提醒
+  -- ---------------------------------------------------------------------
+  update crm_claim_requests
+     set status = 'cancelled',
+         decided_at = now(),
+         decision_note = '客户合并，领用申请自动取消'
+   where account_id = p_source_id
+     and status = 'pending';
+
+  -- 提醒是派生数据：源档案归档后不再续期，直接关闭避免继续打扰
+  update reminders
+     set status = 'done', updated_at = now()
+   where tenant_id = v_tenant
+     and target_type = 'customer'
+     and target_id = p_source_id
+     and status in ('open', 'snoozed');
 
   update crm_accounts
      set merged_into_id = p_target_id,
@@ -98,25 +396,69 @@ begin
          updated_at = now()
    where id = p_source_id;
 
+  -- 涉及该档案的待审批合并申请自动取消，避免审批到已归档/已合并的档案
+  -- （审批通过时本函数由 crm_merge_decide 调用，随后会把当前申请改为 approved）
+  update crm_merge_requests
+     set status = 'cancelled',
+         decided_at = now(),
+         decision_note = '客户已完成合并，申请自动取消'
+   where tenant_id = v_tenant
+     and status = 'pending'
+     and (source_account_id = p_source_id or target_account_id = p_source_id);
+
+  v_counts := jsonb_build_object(
+    'contacts', v_contacts,
+    'contact_duplicates', v_dup_contacts,
+    'interactions', v_interactions,
+    'mail_messages', v_mails,
+    'customer_products', v_products,
+    'documents', v_documents,
+    'quotes', v_quotes,
+    'contracts', v_contracts,
+    'samples', v_samples,
+    'sample_shipments', v_shipments,
+    'complaints', v_complaints,
+    'bank_accounts', v_banks,
+    'credit_insurances', v_insurances,
+    'social_links', jsonb_array_length(v_links),
+    'field_choices', v_choice_log,
+    'field_changes', v_changes
+  );
+
   insert into crm_merges
     (tenant_id, source_account_id, target_account_id, source_code, target_code,
      moved_contacts, moved_counts, reason, merged_by)
   values
-    (v_tenant, p_source_id, p_target_id, v_source.code, v_target.code,
-     v_moved_contacts, jsonb_build_object('contacts', v_moved_contacts), v_reason, v_user)
+    (v_tenant, p_source_id, p_target_id, v_source->>'code', v_target->>'code',
+     v_contacts, v_counts, nullif(btrim(coalesce(p_reason, '')), ''), v_user)
   returning id into v_merge_id;
 
-  return jsonb_build_object(
+  return v_counts || jsonb_build_object(
     'merge_id', v_merge_id,
-    'source_code', v_source.code,
-    'target_code', v_target.code,
-    'contacts', v_moved_contacts
+    'source_code', v_source->>'code',
+    'target_code', v_target->>'code'
   );
 end;
 $fn$;
 
+-- 兼容旧的三参数签名：等价于「全部字段保留主档案」
+create or replace function app.crm_merge_accounts(
+  p_source_id uuid,
+  p_target_id uuid,
+  p_reason text
+)
+returns jsonb
+language sql
+security definer
+set search_path = public, pg_temp
+as $fn$
+  select app.crm_merge_accounts(p_source_id, p_target_id, p_reason, '{}'::jsonb)
+$fn$;
+
 revoke all on function app.crm_merge_accounts(uuid, uuid, text) from public;
+revoke all on function app.crm_merge_accounts(uuid, uuid, text, jsonb) from public;
 grant execute on function app.crm_merge_accounts(uuid, uuid, text) to jxf_app;
+grant execute on function app.crm_merge_accounts(uuid, uuid, text, jsonb) to jxf_app;
 
 -- ---------------------------------------------------------------------------
 -- 合并记录：可见性跟随目标客户；只追加，写入只经函数

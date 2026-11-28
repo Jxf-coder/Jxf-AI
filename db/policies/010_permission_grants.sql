@@ -221,6 +221,7 @@ values
   ('l3', 'crm:read', 'DEPT', 'allow'),
   ('l3', 'crm:write', 'SELF', 'allow'),
   ('l3', 'crm:claim', 'SELF', 'allow'),
+  ('l3', 'crm:merge', 'SELF', 'allow'),
   ('l3', 'crm:reminder_read', 'SELF', 'allow'),
   ('l3', 'trade:product_read', 'DEPT', 'allow'),
   ('l3', 'trade:quote_read', 'SELF', 'allow'),

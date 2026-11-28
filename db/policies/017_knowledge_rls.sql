@@ -528,7 +528,7 @@ as $fn$
       join documents d0 on d0.id = c.document_id and d0.status <> 'revoked' and d0.deleted_at is null
       cross join patterns p
       cross join scope s
-     where c.department_id = any (s.ids)
+     where (c.department_id = any (s.ids) or d0.visibility = 'shared')
        and c.text like any (p.pats)
   ),
   keyword_ranked as (
@@ -546,7 +546,7 @@ as $fn$
       cross join scope s
      where p_embedding is not null
        and c.embedding is not null
-       and c.department_id = any (s.ids)
+       and (c.department_id = any (s.ids) or d0.visibility = 'shared')
        -- 相似度闸门：余弦距离 > 0.5 视为无关，避免「任何问题都能召回一批切片」
        and c.embedding <=> p_embedding <= 0.5
      order by c.embedding <=> p_embedding

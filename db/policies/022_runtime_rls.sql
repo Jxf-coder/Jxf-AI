@@ -4,7 +4,9 @@
 --   1. 业务角色 jxf_app：threads / runs 可读写本部门；事件与用量只读（只追加，业务侧不可删）。
 --   2. worker 进程使用专用受限角色 app_worker（由 docker/postgres/00-init.sh 创建）：
 --      只对运行时表授予 DML，且策略以 current_user = 'app_worker' 判定；
---      绝不授予 threads 之外的业务表权限。
+--      另加「业务知识只读」：仅 SELECT documents / doc_chunks / knowledge_cards / card_evidence，
+--      供任务型执行中的内置知识检索使用。读取范围由事务级 GUC（租户 + 部门子树 + 共享区）
+--      经既有 RLS 收窄，不授予任何写权限，也不授予其他业务表。
 --   3. 全部表都不提供 DELETE 策略：事件流只追加。
 --
 -- 幂等：drop policy if exists → create policy；授权用 do 块包裹，角色不存在时跳过。
@@ -141,5 +143,13 @@ begin
     execute 'grant usage on schema app to app_worker';
     execute 'grant execute on function app.my_department_ids() to app_worker';
     execute 'grant execute on function app.can_read(uuid), app.can_write(uuid) to app_worker';
+
+    -- 内置知识检索（只读）：知识相关表仅 SELECT，函数仅 EXECUTE。
+    -- 作用域仍由事务级 GUC 决定：未设置上下文时 current_tenant_id() 为空，策略不命中（fail-closed）。
+    execute 'grant select on documents, doc_chunks, knowledge_cards, card_evidence to app_worker';
+    execute 'grant execute on function app.current_tenant_id() to app_worker';
+    execute 'grant execute on function app.read_scope_ids() to app_worker';
+    execute 'grant execute on function app.keyword_patterns(text) to app_worker';
+    execute 'grant execute on function app.hybrid_search_cards(text, vector, integer, integer, text[]) to app_worker';
   end if;
 end $$;

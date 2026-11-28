@@ -33,6 +33,12 @@ export const documents = pgTable(
     mime: text("mime").notNull(),
     /** 冻结上传时的岗位（memberships.position）；用于目录树第二层 */
     roleKey: text("role_key"),
+    /**
+     * 冻结归属的产品类别（复用 CRM「产品类别设置」的 id）。
+     * 目录树的第二层按它分组；外键与索引在 0095 迁移中以原生 SQL 建立
+     * （product_categories 只存在于迁移中，没有 Drizzle 表定义）。
+     */
+    productCategoryId: uuid("product_category_id"),
     /** 10 个标准目录的 key，见 src/lib/knowledge/folders.ts */
     folderKey: text("folder_key").notNull().default("01-original"),
     /** department：仅本部门及下级可见；shared：全员共享区可读 */
@@ -57,6 +63,11 @@ export const documents = pgTable(
     index("documents_department_status_idx").on(table.departmentId, table.status),
     index("documents_ingest_run_idx").on(table.ingestRunId),
     index("documents_folder_idx").on(table.departmentId, table.roleKey, table.folderKey),
+    index("documents_product_category_idx").on(
+      table.departmentId,
+      table.productCategoryId,
+      table.folderKey,
+    ),
     index("documents_deleted_idx").on(table.departmentId, table.deletedAt),
   ],
 );

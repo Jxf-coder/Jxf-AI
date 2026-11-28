@@ -666,6 +666,76 @@
       "when": 1796068800000,
       "tag": "0094_reminder_escalation",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796155200000,
+      "tag": "0095_knowledge_product_category",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1796241600000,
+      "tag": "0096_crm_account_inquiry_social",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1796328000000,
+      "tag": "0097_crm_merge_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796414400000,
+      "tag": "0098_crm_customer_product_volume",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1796500800000,
+      "tag": "0099_mail_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796587200000,
+      "tag": "0100_crm_accounts_phone",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1796673600000,
+      "tag": "0101_company_letterheads",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1796760000000,
+      "tag": "0102_company_letterheads_website",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1796846400000,
+      "tag": "0103_quote_approval_and_snapshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796932800000,
+      "tag": "0104_quote_additional_charges",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,7 @@
 -- 报价域 RLS：按 trade:quote_read / trade:quote_write 与部门、业务员归属判定
--- 敏感列（内部锁汇、明细利润率）只经 SECURITY DEFINER 函数读写
+-- 敏感列读取按列白名单收口；写入方面，quotes.internal_fx_rate 的表级写权限由
+-- 085 收回后按列排除（只能经 app.save_quote_financials 写入）；
+-- quote_items.profit_rate 仍沿用表级写授权，同类收口待后续处理。
 
 alter table quotes enable row level security;
 
@@ -146,7 +148,10 @@ create policy quote_revisions_insert on quote_revisions
   );
 
 -- ---------------------------------------------------------------------------
--- 敏感列收口：内部锁汇与明细利润率不能直接 SELECT / INSERT / UPDATE
+-- 敏感列读取收口：内部锁汇与明细利润率不能直接 SELECT
+-- 注意：PostgreSQL 没有列级 deny，表级 INSERT/UPDATE 存在时，下面的列级
+-- REVOKE 是空操作。quotes.internal_fx_rate 的有效写收口见 085
+-- （先收回表级写权限，再按列授权且排除该列）。
 -- ---------------------------------------------------------------------------
 revoke select on quotes from jxf_app;
 grant select (
