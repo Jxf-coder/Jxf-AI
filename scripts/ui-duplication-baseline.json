@@ -1,7 +1,7 @@
 {
   "note": "基线：这些重复实现已存在。只允许减少；新增同类写法会在 CI 失败。修复后请同步下调计数。计数按“提交树与工作区取并集”登记：CI 扫描提交树、本地扫描工作区，取较大值，避免未提交的业务改版导致两侧误报。",
   "rules": {
-    "handwritten-dialog": 8,
+    "handwritten-dialog": 2,
     "handwritten-confirm-layer": 0,
     "handwritten-pager": 4,
     "inline-pulse": 3
