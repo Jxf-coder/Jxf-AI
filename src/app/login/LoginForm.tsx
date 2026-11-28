@@ -4,7 +4,6 @@ import { signIn } from "next-auth/react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Alert } from "@/components/ui/alert";
 
 export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
@@ -34,9 +33,10 @@ export function LoginForm() {
 
   return (
     <>
-      {error ? <Alert tone="error">{error}</Alert> : null}
+      {error ? <div className="alert-error">{error}</div> : null}
 
-      <form onSubmit={onSubmit} className="form-grid">
+      {/* method=post 仅用于水合前的兜底：避免原生表单把口令拼进 URL 与访问日志 */}
+      <form onSubmit={onSubmit} method="post" className="form-grid">
         <label>
           邮箱或手机号
           <input name="identifier" type="text" autoComplete="username" required />

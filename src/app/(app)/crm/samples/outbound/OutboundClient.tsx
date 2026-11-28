@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation";
 import { Plus, Search, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import {

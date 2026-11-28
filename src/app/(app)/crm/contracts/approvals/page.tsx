@@ -1,12 +1,11 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ContractApprovalsClient, type ContractApprovalRow } from "./ContractApprovalsClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +32,7 @@ export default async function ContractApprovalsPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看合同审批。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看合同审批。</div>
       </section>
     );
   }
@@ -64,7 +63,7 @@ export default async function ContractApprovalsPage() {
   if (!data.canApprove) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「合同审批」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「合同审批」权限。</div>
       </section>
     );
   }

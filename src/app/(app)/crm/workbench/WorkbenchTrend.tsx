@@ -161,8 +161,7 @@ const CHART_WIDTH = 720;
 const CHART_HEIGHT = 240;
 const PAD = { left: 56, right: 16, top: 18, bottom: 30 };
 
-const dateInputClass =
-  "h-8 rounded-lg bg-apple-canvas px-2 text-[11px] tabular-nums text-zinc-700 outline-none transition-colors focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const dateInputClass = "ui-control ui-control-sm tabular-nums";
 
 /**
  * 成交趋势：近一年按日数据由服务端一次读出，前端按预设/自定义时间即时聚合；

@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ChevronRightIcon,
@@ -11,28 +11,22 @@ import {
   LayersIcon,
 } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
-import { folderLabel, STANDARD_FOLDERS } from "@/lib/knowledge/folders";
-import type { TreeFolder, TreeItem, WorkspaceTree } from "@/lib/knowledge/workspace";
+import {
+  folderLabel,
+  isFolderKey,
+  isUploadableFolder,
+  STANDARD_FOLDERS,
+} from "@/lib/knowledge/folders";
+import type {
+  TreeFolder,
+  TreeItem,
+  WorkspaceTree as WorkspaceTreeData,
+} from "@/lib/knowledge/workspace";
 
-import { emptyTrashAction } from "../actions";
+import { emptyTrashAction, searchTreeAction } from "../actions";
 
 interface WorkspaceTreeProps {
-  tree: WorkspaceTree;
-  selected: { kind: "doc" | "card"; id: string } | null;
-  /** 目录标题搜索词（服务端检索，不受目录 500 条上限影响） */
-  query: string;
-  /** 搜索限定的目录；空表示全库 */
-  folder: string;
-  matches: TreeItem[];
-  /** 当前 Tab，保证搜索提交后不跳出当前视图 */
-  tab: string;
-  /** 当前预填的上传目标：用于高亮命中的目录 */
-  target: {
-    departmentId: string;
-    roleKey: string;
-    folderKey: string;
-    isShared: boolean;
-  } | null;
+  tree: WorkspaceTreeData;
 }
 
 const DOC_STATUS_LABEL: Record<string, string> = {
@@ -60,18 +54,74 @@ function itemStatusLabel(item: TreeItem): string {
   return table[item.status] ?? item.status;
 }
 
-/** 左侧常驻目录：公司资料（共享） + 部门 → 岗位 → 10 个标准目录 */
-export function WorkspaceTree({ tree, selected, query, folder, matches, tab, target }: WorkspaceTreeProps) {
+/** 左侧常驻目录：公司资料（共享） + 各一级产品类别 → 10 个标准目录 */
+export function WorkspaceTree({ tree }: WorkspaceTreeProps) {
   const router = useRouter();
-  const firstDepartment = tree.departments[0];
-  const firstRole = firstDepartment?.roles[0];
+  const searchParams = useSearchParams();
+
+  // 布局无法读取 searchParams：页签、选中项、搜索词与上传目标全部从 URL 派生，
+  // 这样切换页签只替换右侧内容，目录本身不会重新查询。
+  const tab = searchParams.get("tab") ?? "scout";
+  const query = (searchParams.get("treeQ") ?? "").trim().slice(0, 60);
+  const rawFolder = searchParams.get("treeFolder") ?? "";
+  const folder = isFolderKey(rawFolder) ? rawFolder : "";
+  const docId = searchParams.get("doc") ?? "";
+  const cardId = searchParams.get("card") ?? "";
+  const selected: { kind: "doc" | "card"; id: string } | null = docId
+    ? { kind: "doc", id: docId }
+    : cardId
+      ? { kind: "card", id: cardId }
+      : null;
+
+  // 与卡片筛选的 category（业务分类文本）区分：上传目标的产品类别用 productCategory
+  const categoryParam = searchParams.get("productCategory") ?? "";
+  const folderParam = searchParams.get("folder") ?? "";
+  // 与 resolveUploadTarget 的预填规则一致：回收站不能作为上传目标
+  const target = isUploadableFolder(folderParam)
+    ? { categoryId: categoryParam, folderKey: folderParam }
+    : null;
+
+  const [matches, setMatches] = useState<TreeItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchSeq = useRef(0);
+
+  // 标题搜索：URL 里带 treeQ 时按需回服务端检索，不受目录 500 条上限影响
+  useEffect(() => {
+    if (!query) {
+      searchSeq.current += 1;
+      setMatches([]);
+      setSearching(false);
+      return;
+    }
+    const seq = searchSeq.current + 1;
+    searchSeq.current = seq;
+    setSearching(true);
+    let cancelled = false;
+    searchTreeAction(query, folder)
+      .then((result) => {
+        if (!cancelled && searchSeq.current === seq) {
+          setMatches(result);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && searchSeq.current === seq) {
+          setMatches([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled && searchSeq.current === seq) {
+          setSearching(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [query, folder]);
 
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({
-    "shared": true,
-    ...(firstDepartment ? { [`dep:${firstDepartment.id}`]: true } : {}),
-    ...(firstDepartment && firstRole ? { [`role:${firstDepartment.id}:${firstRole.name}`]: true } : {}),
+    "section:shared": true,
   }));
-  /** 待二次确认清空的部门 */
+  /** 待二次确认清空的目录（按一级类别区分，公司资料用 shared） */
   const [emptyingFor, setEmptyingFor] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -83,14 +133,15 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
     setExpanded((current) => ({ ...current, [key]: !current[key] }));
   }
 
-  async function emptyTrash(departmentId: string) {
-    if (emptyingFor !== departmentId) {
-      setEmptyingFor(departmentId);
+  async function emptyTrash(categoryId: string | null) {
+    const scopeKey = categoryId ?? "shared";
+    if (emptyingFor !== scopeKey) {
+      setEmptyingFor(scopeKey);
       return;
     }
     setEmptyingFor(null);
     setClearing(true);
-    const result = await emptyTrashAction(departmentId);
+    const result = await emptyTrashAction(categoryId);
     setClearing(false);
     setNotice(result.message);
     if (result.ok) {
@@ -112,6 +163,8 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
         key={`${item.kind}:${item.id}`}
         href={href}
         scroll={false}
+        // 目录里可能有上百个条目，且都指向同一路由：关闭预取，避免远程链路下预取请求挤占带宽
+        prefetch={false}
         title={`${item.title} · ${itemStatusLabel(item)}`}
         aria-current={active ? "true" : undefined}
         className={`flex items-center gap-2 rounded-lg py-1.5 pr-2 text-[12px] transition-colors ${
@@ -137,31 +190,20 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
     );
   }
 
-  /** 目录点击 = 预填上传目标；共享区走 scope=shared */
-  function folderHref(folderKey: string, departmentId?: string, roleKey?: string): string {
+  /** 目录点击 = 预填上传目标：目录 + 归属（公司资料或一级产品类别） */
+  function folderHref(folderKey: string, categoryId: string | null): string {
     const params = new URLSearchParams({ tab: "scout", folder: folderKey });
-    if (!departmentId) {
-      params.set("scope", "shared");
-    } else {
-      params.set("dept", departmentId);
-      if (roleKey) {
-        params.set("role", roleKey);
-      }
+    if (categoryId) {
+      params.set("productCategory", categoryId);
     }
     return `/knowledge?${params.toString()}`;
   }
 
-  function isTargetFolder(folderKey: string, departmentId?: string, roleKey?: string): boolean {
-    if (!target || target.folderKey !== folderKey) {
-      return false;
-    }
-    if (!departmentId) {
-      return target.isShared;
-    }
+  function isTargetFolder(folderKey: string, categoryId: string | null): boolean {
     return (
-      !target.isShared &&
-      target.departmentId === departmentId &&
-      (target.roleKey ?? "") === (roleKey ?? "")
+      target !== null &&
+      target.folderKey === folderKey &&
+      (target.categoryId ?? "") === (categoryId ?? "")
     );
   }
 
@@ -169,13 +211,12 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
     folder: TreeFolder,
     depth: number,
     keyPrefix: string,
-    departmentId?: string,
-    roleKey?: string,
+    categoryId: string | null,
   ) {
     const key = `${keyPrefix}:${folder.key}`;
     const open = isOpen(key);
     const hasItems = folder.items.length > 0;
-    const active = isTargetFolder(folder.key, departmentId, roleKey);
+    const active = isTargetFolder(folder.key, categoryId);
     return (
       <div key={key}>
         <div
@@ -200,8 +241,10 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
             />
           </button>
           <Link
-            href={folderHref(folder.key, departmentId, roleKey)}
+            href={folderHref(folder.key, categoryId)}
             scroll={false}
+            // 目录节点只切换上传目标（同为 /knowledge），无需预取整页
+            prefetch={false}
             aria-current={active ? "true" : undefined}
             title={`上传到 ${folder.label}`}
             className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 text-[12px] transition-colors ${
@@ -220,7 +263,7 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
         {open && hasItems ? (
           <>
             {folder.items.map((item) => itemRow(item, depth + 1))}
-            {folder.key === "99-trash" && departmentId ? (
+            {folder.key === "99-trash" ? (
               <div
                 className="flex justify-end pr-1"
                 style={{ paddingLeft: `${(depth + 1) * 10 + 6}px` }}
@@ -228,12 +271,12 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
                 <button
                   type="button"
                   disabled={clearing}
-                  onClick={() => emptyTrash(departmentId)}
+                  onClick={() => void emptyTrash(categoryId)}
                   className="rounded-md px-1 py-0.5 text-[10px] text-zinc-400 transition-colors hover:text-zinc-700 disabled:opacity-50"
                 >
                   {clearing
                     ? "清空中…"
-                    : emptyingFor === departmentId
+                    : emptyingFor === (categoryId ?? "shared")
                       ? "确认清空"
                       : "清空回收站"}
                 </button>
@@ -242,26 +285,6 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
           </>
         ) : null}
       </div>
-    );
-  }
-
-  function groupHead(key: string, label: string, count: number, depth: number) {
-    const open = isOpen(key);
-    return (
-      <button
-        type="button"
-        onClick={() => toggle(key)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-1.5 rounded-lg py-1.5 pr-2 text-left text-[12px] text-zinc-600 transition-colors hover:bg-white/70 hover:text-zinc-900"
-        style={{ paddingLeft: `${depth * 10 + 6}px` }}
-      >
-        <ChevronRightIcon
-          size={13}
-          className={`shrink-0 text-zinc-400 transition-transform ${open ? "rotate-90" : ""}`}
-        />
-        <span className="truncate">{label}</span>
-        <span className="ml-auto shrink-0 text-[10px] tabular-nums text-zinc-400">{count}</span>
-      </button>
     );
   }
 
@@ -295,15 +318,19 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
 
       <form ref={searchFormRef} action="/knowledge" method="get" className="px-1 pb-2">
         <input type="hidden" name="tab" value={tab} />
+        {/* key 只用于 URL 变化后重置非受控值，必须加前缀：
+            搜索词与目录同时为空时若都用空串作 key，React 会判为重复 key */}
         <input
+          key={`tree-q:${query}`}
           name="treeQ"
           defaultValue={query}
           maxLength={60}
           placeholder="搜索标题…"
           aria-label="搜索知识库标题"
-          className="w-full rounded-lg border border-black/[0.06] bg-white px-2 py-1.5 text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400 focus:border-black/20"
+          className="ui-control ui-control-sm h-auto w-full py-1"
         />
         <Select
+          key={`tree-folder:${folder}`}
           className="mt-1.5 w-full"
           name="treeFolder"
           defaultValue={folder}
@@ -319,9 +346,10 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
       {query ? (
         <div className="mb-2 rounded-xl border border-black/[0.05] bg-white/80 p-1">
           <p className="px-1.5 py-1 text-[11px] text-zinc-500">
-            搜索「{query}」 · {folder ? folderLabel(folder) : "全部目录"} · {matches.length} 条
+            搜索「{query}」 · {folder ? folderLabel(folder) : "全部目录"} ·{" "}
+            {searching ? "搜索中…" : `${matches.length} 条`}
           </p>
-          {matches.length === 0 ? (
+          {!searching && matches.length === 0 ? (
             <p className="px-1.5 pb-1 text-[11px] text-zinc-400">没有匹配的知识卡或文档</p>
           ) : (
             matches.map((item) => itemRow(item, 1, true))
@@ -336,46 +364,17 @@ export function WorkspaceTree({ tree, selected, query, folder, matches, tab, tar
         </div>
       ) : null}
 
-      {sectionHead("shared", "公司资料（共享）", tree.shared.count)}
-      {isOpen("shared") ? (
-        <div className="mb-1">
-          {tree.shared.folders.map((folder) => folderBlock(folder, 2, "shared"))}
-        </div>
-      ) : null}
-
-      {tree.departments.length === 0 ? (
-        <p className="px-2 py-2 text-[11px] text-zinc-400">当前账号没有可见部门</p>
-      ) : null}
-
-      {tree.departments.map((department) => {
-        const deptKey = `dep:${department.id}`;
-        const deptCount =
-          department.folders.reduce((sum, folder) => sum + folder.items.length, 0) +
-          department.roles.reduce(
-            (sum, role) => sum + role.folders.reduce((n, folder) => n + folder.items.length, 0),
-            0,
-          );
+      {tree.sections.map((section) => {
+        const sectionKey = `section:${section.key}`;
+        const sectionCount = section.folders.reduce((sum, folder) => sum + folder.items.length, 0);
         return (
-          <div key={department.id}>
-            {sectionHead(deptKey, department.name, deptCount)}
-            {isOpen(deptKey) ? (
+          <div key={section.key}>
+            {sectionHead(sectionKey, section.name, sectionCount)}
+            {isOpen(sectionKey) ? (
               <div className="mb-1">
-                {department.roles.length === 0
-                  ? department.folders.map((folder) => folderBlock(folder, 2, deptKey, department.id))
-                  : department.roles.map((role) => {
-                      const roleKey = `role:${department.id}:${role.name}`;
-                      const roleCount = role.folders.reduce((sum, folder) => sum + folder.items.length, 0);
-                      return (
-                        <div key={roleKey}>
-                          {groupHead(roleKey, `角色·${role.name}`, roleCount, 2)}
-                          {isOpen(roleKey)
-                            ? role.folders.map((folder) =>
-                                folderBlock(folder, 3, roleKey, department.id, role.name),
-                              )
-                            : null}
-                        </div>
-                      );
-                    })}
+                {section.folders.map((folder) =>
+                  folderBlock(folder, 2, sectionKey, section.categoryId),
+                )}
               </div>
             ) : null}
           </div>

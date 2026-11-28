@@ -134,6 +134,9 @@ export function AccountBankTab({
           ) : null}
         </div>
       </div>
+      {!canReveal ? (
+        <EmptyState>当前账号没有查看银行账户的权限。</EmptyState>
+      ) : (
       <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[12px]">
             <thead>
@@ -224,6 +227,7 @@ export function AccountBankTab({
             </tbody>
           </table>
       </div>
+      )}
 
       <Modal
         open={editorOpen}

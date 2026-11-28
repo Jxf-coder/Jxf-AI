@@ -16,10 +16,6 @@
   --on-ink: #ffffff;
   --btn-hover: #f0f1f4;
   --accent: var(--brand-500);
-  /* Alert 语义前景色：与既有提示条/内联提示的实际取值一致 */
-  --alert-info-fg: #0a63c4;
-  --alert-success-fg: #1a7f37;
-  --alert-warning-fg: #9a5b00;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -70,6 +66,11 @@ a {
   outline-offset: 2px;
 }
 
+/* 统一控件自身已有描边 + 焦点软环，键盘聚焦时不再叠加第二层 outline */
+.ui-control:focus-visible {
+  outline: none;
+}
+
 /* ------------------------------------------------------------------------- */
 /* 应用外壳                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -80,7 +81,7 @@ a {
   display: flex;
   min-height: 100vh;
   /* 工作站背景底色：极浅冷灰，卡片仍是纯白，层次靠底色差拉开 */
-  background-color: #f8fafc;
+  background-color: var(--surface-page);
 }
 
 /*
@@ -100,9 +101,10 @@ a {
     radial-gradient(34rem 26rem at 46% 44%, rgba(96, 165, 250, 0.07), transparent 72%);
 }
 
-/* 内容层压在光晕之上；sidebar 保持自身的 sticky 定位，只补 z-index */
+/* 内容层压在光晕之上；sidebar 保持自身的 sticky 定位，只补 z-index。
+   折叠态个人菜单会向右溢出窄条，需盖住右侧主内容，故高于 .app-body。 */
 .sidebar {
-  z-index: 1;
+  z-index: 2;
 }
 
 .app-body {
@@ -120,8 +122,11 @@ a {
   flex: 0 0 var(--sidebar-w);
   height: 100vh;
   padding: 0 0.75rem 0.875rem;
-  background: #ffffff;
+  background: var(--surface-panel);
   border-right: 1px solid var(--separator);
+  /* 手动折叠：宽度与 flex 基准同步过渡，右侧主内容自适应占满 */
+  transition: width 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
+    flex-basis 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 /* 品牌区与右侧 Top-Bar 同构：3.5rem 内容高度，无分隔线，左右工作区连成一体 */
@@ -129,9 +134,49 @@ a {
   display: flex;
   flex: 0 0 3.5rem;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   height: 3.5rem;
   margin: 1rem -0.75rem;
   padding: 0 1.375rem;
+}
+
+/* 站点名过长时省略，避免把折叠按钮挤出品牌区 */
+.sidebar-header .brand-mark {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebar-header .brand-mark-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 折叠 / 展开开关：默认朝左（收起），收起态朝右（展开） */
+.sidebar-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.sidebar-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sidebar-toggle-icon {
+  transform: rotate(180deg);
+  transition: transform 0.24s ease;
 }
 
 /* 全站站点标识：品牌图形 + 文案（资源统一放 public/brand/） */
@@ -180,6 +225,7 @@ a {
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.625rem;
@@ -314,6 +360,93 @@ a.nav-item-primary.is-active .nav-icon {
   border-top: 1px solid var(--separator-strong);
 }
 
+/* ------------------------------------------------------------------------- */
+/* 侧栏折叠态：窄长条只保留图标（桌面端），文字与分组标题隐藏                    */
+/* ------------------------------------------------------------------------- */
+
+.sidebar.is-collapsed {
+  --sidebar-w: 4.25rem;
+}
+
+.sidebar.is-collapsed .sidebar-header {
+  flex: 0 0 auto;
+  height: auto;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.25rem;
+  margin: 0.75rem -0.75rem 0;
+  padding: 0.25rem 0 0;
+}
+
+.sidebar.is-collapsed .brand-mark {
+  flex: 0 0 auto;
+  justify-content: center;
+}
+
+.sidebar.is-collapsed .brand-mark-logo {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.sidebar.is-collapsed .brand-mark-text {
+  display: none;
+}
+
+/* 收起态箭头朝外（再次点击即展开） */
+.sidebar.is-collapsed .sidebar-toggle-icon {
+  transform: none;
+}
+
+.sidebar.is-collapsed .nav-item {
+  justify-content: center;
+  gap: 0;
+  padding: 0.5rem 0;
+}
+
+.sidebar.is-collapsed .nav-label,
+.sidebar.is-collapsed .nav-section-label {
+  display: none;
+}
+
+/* 分组标题隐藏后仍保留组间距，避免所有图标挤成一列 */
+.sidebar.is-collapsed .nav-section {
+  margin-top: 0.625rem;
+}
+
+/* 待验收数量在窄条内改为角标圆点，完整数字悬停 title 可见 */
+.sidebar.is-collapsed .nav-badge {
+  position: absolute;
+  top: 0.3125rem;
+  right: 0.3125rem;
+  width: 0.375rem;
+  height: 0.375rem;
+  min-width: 0;
+  padding: 0;
+  font-size: 0;
+  line-height: 0;
+  box-shadow: 0 0 0 2px #ffffff;
+}
+
+/* 底部用户区：仅保留头像，部门切换器等文字控件收起 */
+.sidebar.is-collapsed .sidebar-profile {
+  padding-left: 0.4rem;
+  padding-right: 0.4rem;
+}
+
+.sidebar.is-collapsed .dept-switcher {
+  display: none;
+}
+
+.sidebar.is-collapsed .profile-trigger {
+  justify-content: center;
+  padding: 0.5rem 0;
+}
+
+.sidebar.is-collapsed .profile-meta,
+.sidebar.is-collapsed .chevron {
+  display: none;
+}
+
 /* 多任用部门切换器：轻量、低对比，不抢 Profile 的视觉层级 */
 .dept-switcher {
   display: flex;
@@ -379,8 +512,8 @@ a.nav-item-primary.is-active .nav-icon {
   align-items: center;
   gap: 0.75rem;
   width: 100%;
-  /* 与 .app-main 保持同一视觉边界，顶栏搜索 / 审批图标与工作区左右齐平 */
-  max-width: 96rem;
+  /* 与 .app-main 共用 --workspace-max-w，顶栏搜索 / 审批图标与工作区左右齐平 */
+  max-width: var(--workspace-max-w);
   height: 3.5rem;
   margin: 0 auto;
   padding: 0 2rem;
@@ -888,8 +1021,8 @@ a.nav-item-primary.is-active .nav-icon {
 .app-main {
   flex: 1;
   width: 100%;
-  /* 全局主内容区：96rem 视觉边界，两侧留出舒适 padding，不再写死 72rem */
-  max-width: 96rem;
+  /* 全局主内容区：宽度统一走 --workspace-max-w，两侧留出舒适 padding */
+  max-width: var(--workspace-max-w);
   margin: 0 auto;
   padding: 1.5rem 2rem 3.5rem;
 }
@@ -899,7 +1032,8 @@ a.nav-item-primary.is-active .nav-icon {
 /* ------------------------------------------------------------------------- */
 
 .page {
-  max-width: 62.5rem;
+  /* 窄版页面（审批中心 / 错误页 / 健康检查）同样跟随全站工作区宽度 */
+  max-width: var(--workspace-max-w);
   margin: 0 auto;
   padding: 2.75rem 1.75rem 4.5rem;
 }
@@ -1022,6 +1156,15 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.75rem;
 }
 
+.alert-error {
+  margin-bottom: 1.125rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background: rgba(255, 59, 48, 0.1);
+  color: var(--error);
+  font-size: 0.8125rem;
+}
+
 /* 表单与按钮 */
 .button {
   display: inline-flex;
@@ -1035,6 +1178,8 @@ a.nav-item-primary.is-active .nav-icon {
   font-family: inherit;
   font-size: 0.8125rem;
   font-weight: 500;
+  /* 操作按钮不拆字：窄屏标题区只压缩正文，不让按钮文案换行 */
+  white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition: background-color 0.16s ease, transform 0.12s ease;
@@ -1102,24 +1247,34 @@ a.nav-item-primary.is-active .nav-icon {
   font-weight: 500;
 }
 
+/* 旧表单栅格：不再自绘一套灰底输入，直接引用控件变量，与 .ui-control 同规格 */
 .form-grid input,
 .form-grid select {
   width: 100%;
-  padding: 0.5rem 0.6875rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--sidebar-bg);
-  color: var(--text);
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--control-text);
   font-family: inherit;
-  font-size: 0.8125rem;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+  font-size: var(--control-font);
+  line-height: var(--control-leading);
+  outline: none;
+  transition: var(--control-transition);
+}
+
+.form-grid input:hover,
+.form-grid select:hover {
+  border-color: var(--control-border-hover);
 }
 
 .form-grid input:focus,
 .form-grid select:focus {
   outline: none;
-  background: #fff;
-  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.2);
+  border-color: var(--control-border-focus);
+  background: var(--control-bg);
+  box-shadow: var(--control-ring);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1252,6 +1407,56 @@ a.nav-item-primary.is-active .nav-icon {
 
 .drag-hint {
   margin: -0.25rem 0 0.75rem;
+}
+
+.alert-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background: rgba(0, 113, 227, 0.1);
+  color: #0a63c4;
+  font-size: 0.8125rem;
+}
+
+.notice-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.notice-close {
+  display: inline-flex;
+  flex: 0 0 1.25rem;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  line-height: 1;
+  opacity: 0.65;
+  cursor: pointer;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.notice-close:hover {
+  background: rgba(120, 120, 128, 0.12);
+  opacity: 1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1391,20 +1596,27 @@ a.nav-item-primary.is-active .nav-icon {
 .confirm-field textarea {
   width: 100%;
   min-height: 4.5rem;
-  padding: 0.5rem 0.625rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: rgba(120, 120, 128, 0.1);
-  color: var(--text);
+  padding: 0.5rem var(--control-px);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--control-text);
   font-family: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--control-font);
+  line-height: var(--control-leading);
+  outline: none;
   resize: vertical;
+  transition: var(--control-transition);
+}
+
+.confirm-field textarea:hover {
+  border-color: var(--control-border-hover);
 }
 
 .confirm-field textarea:focus {
   outline: none;
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18);
+  border-color: var(--control-border-focus);
+  box-shadow: var(--control-ring);
 }
 
 .dept-more {
@@ -1649,27 +1861,37 @@ a.nav-item-primary.is-active .nav-icon {
 .settings-select {
   width: 100%;
   max-width: 22rem;
-  padding: 0.5rem 0.6875rem;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: rgba(120, 120, 128, 0.1);
-  color: var(--text);
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--control-text);
   font-family: inherit;
-  font-size: 0.8125rem;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+  font-size: var(--control-font);
+  line-height: var(--control-leading);
+  outline: none;
+  transition: var(--control-transition);
+}
+
+.settings-input:hover:not(:disabled),
+.settings-select:hover:not(:disabled) {
+  border-color: var(--control-border-hover);
 }
 
 .settings-input:focus,
 .settings-select:focus {
   outline: none;
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18);
+  border-color: var(--control-border-focus);
+  background: var(--control-bg);
+  box-shadow: var(--control-ring);
 }
 
 .settings-input:disabled,
 .settings-select:disabled {
-  opacity: 0.72;
-  cursor: default;
+  background: var(--control-bg-disabled);
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
 }
 
 .settings-hint {
@@ -1828,6 +2050,11 @@ a.nav-item-primary.is-active .nav-icon {
 .perm-tabs {
   display: inline-flex;
   align-self: flex-start;
+  /* 窄屏：页签横向滚动，避免中文标签被挤成逐字换行 */
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   gap: 0.1875rem;
   padding: 0.1875rem;
   border-radius: 0.75rem;
@@ -1835,7 +2062,13 @@ a.nav-item-primary.is-active .nav-icon {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
 }
 
+.perm-tabs::-webkit-scrollbar {
+  display: none;
+}
+
 .perm-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
   padding: 0.4375rem 1rem;
   border: 0;
   border-radius: 0.625rem;
@@ -2152,18 +2385,103 @@ a.nav-item-primary.is-active .nav-icon {
   vertical-align: middle;
 }
 
-/* 使用 select.ui-select 提高优先级，覆盖 .form-grid select 等历史规则 */
+/* ------------------------------------------------------------------------- */
+/* 控件统一实现（v2）：输入 / 搜索 / 下拉共用一套变量                            */
+/* 业务层不再写控件的背景、描边、高度；需要紧凑只调容器                          */
+/* ------------------------------------------------------------------------- */
+
+@layer components {
+  .ui-control {
+    min-width: 0;
+    height: var(--control-h);
+    padding: 0 var(--control-px);
+    border: 1px solid var(--control-border);
+    border-radius: var(--control-radius);
+    background: var(--control-bg);
+    color: var(--control-text);
+    font-family: inherit;
+    font-size: var(--control-font);
+    line-height: var(--control-leading);
+    outline: none;
+    transition: var(--control-transition);
+  }
+
+  textarea.ui-control {
+    height: auto;
+    min-height: calc(var(--control-h) * 2);
+    padding: 0.5rem var(--control-px);
+    resize: vertical;
+  }
+
+  .ui-control::placeholder {
+    color: var(--control-placeholder);
+  }
+
+  .ui-control:hover:not(:disabled) {
+    border-color: var(--control-border-hover);
+  }
+
+  .ui-control:focus {
+    border-color: var(--control-border-focus);
+    box-shadow: var(--control-ring);
+    background: var(--control-bg);
+  }
+
+  .ui-control:disabled {
+    background: var(--control-bg-disabled);
+    opacity: var(--control-disabled-opacity);
+    cursor: not-allowed;
+  }
+
+  /* 搜索框：左侧放大镜留白 */
+  .ui-search {
+    padding-left: var(--control-px-icon);
+  }
+
+  /* 搜索框：左右都有图标（放大镜 + 清除 / 加载） */
+  .ui-search-both {
+    padding-left: var(--control-px-icon);
+    padding-right: var(--control-px-icon);
+  }
+
+  /* --------------------------------------------------------------------- */
+  /* 紧凑控件：只缩小尺寸，颜色 / 描边 / hover / focus 仍取 --control-* 变量    */
+  /* 用于表格单元格、编辑器工具条、浮层内搜索、数字小框，不另立一套色值         */
+  /* --------------------------------------------------------------------- */
+
+  .ui-control-sm {
+    --control-h: 2rem;
+    --control-font: 0.75rem;
+    --control-px: 0.5rem;
+  }
+
+  .ui-control-xs {
+    --control-h: 1.75rem;
+    --control-font: 0.6875rem;
+    --control-px: 0.375rem;
+  }
+
+  /* 行内编辑：静默态透明，悬停浮现浅灰底，聚焦时才显示描边与焦点环 */
+  .ui-control-inline {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .ui-control-inline:hover:not(:disabled) {
+    background: var(--surface-subtle);
+  }
+
+  .ui-control-inline:focus,
+  .ui-control-inline:focus:hover {
+    border-color: var(--control-border-focus);
+    background: var(--control-bg);
+  }
+}
+
+/* 下拉：隐藏原生箭头，右侧为自绘 chevron 留白 */
 select.ui-select {
   width: 100%;
-  min-width: 0;
-  padding: 0.5rem 2.25rem 0.5rem 0.6875rem;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: rgba(120, 120, 128, 0.1);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 0.8125rem;
-  line-height: 1.4;
+  padding-right: var(--control-px-select-right);
   text-overflow: ellipsis;
   appearance: none;
   -webkit-appearance: none;
@@ -2171,45 +2489,19 @@ select.ui-select {
   cursor: pointer;
 }
 
+/* 可搜索下拉的触发器（button）：与下拉同宽同高，右侧留箭头位 */
+.ui-select-trigger {
+  padding-right: var(--control-px-select-right);
+  cursor: pointer;
+}
+
 .ui-select-chevron {
   position: absolute;
-  right: 0.75rem;
+  right: 0.625rem;
   top: 50%;
   transform: translateY(-50%);
   color: var(--text-tertiary);
   pointer-events: none;
-}
-
-select.ui-select:focus {
-  outline: none;
-  background: #fff;
-  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18);
-}
-
-select.ui-select:disabled {
-  opacity: 0.72;
-  cursor: default;
-}
-
-/* 表单字段外观：与 input token（bg-apple-canvas / rounded-2xl / focus 白底蓝环）完全一致 */
-select.ui-select.ui-select-field {
-  padding: 0.625rem 2.5rem 0.625rem 0.875rem;
-  border-radius: 1rem;
-  background: #f7f8fa;
-  font-size: 13px;
-  line-height: 1.55;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease;
-}
-
-select.ui-select.ui-select-field:focus {
-  background: #fff;
-  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.2);
-}
-
-/* 列表页筛选行用的紧凑下拉：更小的字号与内边距，避免整行过宽 */
-.crm-filter-select > select.ui-select {
-  padding: 0.375rem 1.75rem 0.375rem 0.5rem;
-  font-size: 0.75rem;
 }
 
 .form-select-block {
@@ -2868,22 +3160,13 @@ a.perm-tab {
     font-weight: 600;
   }
 
-  .table td[data-label="操作"] {
-    justify-content: flex-end;
-    padding-top: 0.4375rem;
-  }
-
-  .table td[data-label="操作"]::before {
-    content: none;
-  }
-
   .members-table .member-row-actions {
     justify-content: flex-end;
   }
 
-  /* 触控尺寸：手机上下拉框不低于 36px，避免点不中 */
-  select.ui-select {
-    min-height: 2.75rem;
+  /* 触控尺寸：手机上的常规控件统一放大；紧凑变体（表格单元格 / 工具条）保持原尺寸 */
+  .ui-control:not(.ui-control-sm):not(.ui-control-xs) {
+    height: var(--control-h-touch);
   }
 }
 
@@ -2921,10 +3204,13 @@ a.perm-tab {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .audit-type-select {
   width: 11.5rem;
+  max-width: 100%;
 }
 
 /* Agent：流式文本光标与思考指示 */

@@ -1,8 +1,8 @@
 /**
  * 系统提示装配（纯函数，无数据库依赖）。
  *
- * 顺序固定：身份/显式 systemPrompt → 技能块 → 会话记忆。
- * 记忆放最后，沿用「记忆优先遵守」的既有语义。
+ * 顺序固定：身份/显式 systemPrompt → 技能块 → 知识库检索结果 → 会话记忆。
+ * 知识块是「本轮检索到的事实依据」，排在记忆之前；记忆放最后，沿用「记忆优先遵守」的既有语义。
  */
 
 export interface PromptEmployee {
@@ -17,14 +17,22 @@ export interface ComposeSystemPromptInput {
   kind: string;
   employee: PromptEmployee | null;
   memory: string;
+  /** 受理时检索到的知识块（chat 专用；无命中时为空） */
+  knowledge?: string | null;
 }
 
-export function composeSystemPrompt({ kind, employee, memory }: ComposeSystemPromptInput): string {
+export function composeSystemPrompt({
+  kind,
+  employee,
+  memory,
+  knowledge,
+}: ComposeSystemPromptInput): string {
   const memoryBlock = memory.trim();
   const skillBlock = typeof employee?.skillsPrompt === "string" ? employee.skillsPrompt.trim() : "";
+  const knowledgeBlock = typeof knowledge === "string" ? knowledge.trim() : "";
 
   if (employee?.systemPrompt && employee.systemPrompt.trim().length > 0) {
-    return [employee.systemPrompt.trim(), skillBlock, memoryBlock]
+    return [employee.systemPrompt.trim(), skillBlock, knowledgeBlock, memoryBlock]
       .filter((part) => part.length > 0)
       .join("\n\n");
   }
@@ -43,6 +51,9 @@ export function composeSystemPrompt({ kind, employee, memory }: ComposeSystemPro
   }
   if (skillBlock) {
     parts.push(skillBlock);
+  }
+  if (knowledgeBlock) {
+    parts.push(knowledgeBlock);
   }
   if (memoryBlock) {
     parts.push(memoryBlock);

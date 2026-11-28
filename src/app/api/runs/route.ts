@@ -162,7 +162,10 @@ export async function POST(request: Request) {
       error: errorMessage(error),
     });
     const message = errorMessage(error);
-    const status = message.includes("部门上下文") ? 400 : 500;
-    return Response.json({ ok: false, error: message }, { status });
+    if (message.includes("部门上下文")) {
+      return Response.json({ ok: false, error: message }, { status: 400 });
+    }
+    // 其余内部异常只落日志，避免把数据库/运行时细节回显给客户端
+    return Response.json({ ok: false, error: "运行启动失败，请稍后重试" }, { status: 500 });
   }
 }

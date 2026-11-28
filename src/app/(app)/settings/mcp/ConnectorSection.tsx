@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
-
 import {
   badge,
   btnBlue,
@@ -23,6 +23,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { toast } from "@/components/ui/toast";
+
 import type {
   McpDirection,
   McpServerCallView,

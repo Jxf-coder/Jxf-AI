@@ -22,6 +22,7 @@ import {
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
+import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
@@ -635,7 +636,7 @@ export function ContractsClient({
           >
             <div className="relative">
               <input
-                className="w-56 rounded-xl border-0 bg-apple-canvas py-1.5 pl-2.5 pr-7 text-[12px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                className="ui-control w-56 pr-7"
                 value={draft.q}
                 maxLength={60}
                 placeholder="合同号 / 客户 / 报价单号"
@@ -661,14 +662,14 @@ export function ContractsClient({
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-apple-blue px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
             >
               <Search className="h-3.5 w-3.5" />
               搜索
             </button>
             <button
               type="button"
-              className={advancedOpen ? rowGhostActive : rowGhost}
+              className={`${advancedOpen ? rowGhostActive : rowGhost} h-9 rounded-xl px-3`}
               onClick={() => setAdvancedOpen((current) => !current)}
             >
               高级搜索
@@ -680,7 +681,7 @@ export function ContractsClient({
                   签约日期从
                   <input
                     type="date"
-                    className="mt-1 w-full rounded-lg border-0 bg-white px-2 py-1.5 text-[12px] text-zinc-900 outline-none ring-1 ring-black/[0.06] focus:ring-2 focus:ring-apple-blue/20"
+                    className="ui-control mt-1 w-full"
                     value={draft.dateFrom}
                     onChange={(event) => setDraft((current) => ({ ...current, dateFrom: event.target.value }))}
                   />
@@ -689,7 +690,7 @@ export function ContractsClient({
                   签约日期至
                   <input
                     type="date"
-                    className="mt-1 w-full rounded-lg border-0 bg-white px-2 py-1.5 text-[12px] text-zinc-900 outline-none ring-1 ring-black/[0.06] focus:ring-2 focus:ring-apple-blue/20"
+                    className="ui-control mt-1 w-full"
                     value={draft.dateTo}
                     onChange={(event) => setDraft((current) => ({ ...current, dateTo: event.target.value }))}
                   />
@@ -704,7 +705,7 @@ export function ContractsClient({
                   <label key={field.key} className="text-[11px] text-zinc-500">
                     {field.label}
                     <input
-                      className="mt-1 w-full rounded-lg border-0 bg-white px-2 py-1.5 text-[12px] text-zinc-900 outline-none ring-1 ring-black/[0.06] focus:ring-2 focus:ring-apple-blue/20"
+                      className="ui-control mt-1 w-full"
                       maxLength={80}
                       value={draft[field.key as keyof ContractListFilters] as string}
                       onChange={(event) =>
@@ -960,29 +961,13 @@ export function ContractsClient({
       </div>
 
       {rowMenu ? (
-        <div
-          data-row-menu
-          role="menu"
-          className="fixed z-[80] animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
-          style={{ top: rowMenu.top, left: rowMenu.left, width: ROW_MENU_WIDTH }}
-        >
-          {rowMenu.items.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              className={`block w-full rounded-lg px-3 py-1.5 text-left text-[12px] transition-colors ${
-                item.tone === "danger" ? "text-rose-600 hover:bg-rose-50" : "text-zinc-700 hover:bg-apple-canvas"
-              }`}
-              onClick={() => {
-                setRowMenu(null);
-                item.onSelect();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <RowActionMenu
+          top={rowMenu.top}
+          left={rowMenu.left}
+          width={ROW_MENU_WIDTH}
+          items={rowMenu.items}
+          onClose={() => setRowMenu(null)}
+        />
       ) : null}
 
       <ContractEditorDrawer

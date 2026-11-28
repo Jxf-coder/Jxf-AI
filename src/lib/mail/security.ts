@@ -6,6 +6,11 @@
  * - 主机名只允许 DNS 标签字符，拒绝空值、IP 字面量与内网/回环/链路本地/保留地址；
  * - 域名必须解析出至少一个公网地址，所有解析结果都必须是公网地址；
  * - 校验在数据库事务之外进行，DNS 失败直接拒绝，不做回退。
+ *
+ * 测试环境白名单（JXF_MAIL_TEST_ALLOW，经所有者批准的受控例外）：
+ * - 只有 `JXF_ENV` 不是 production 时才生效，生产环境始终忽略该变量；
+ * - 格式为逗号分隔的 `host:port`，必须主机与端口同时精确命中；
+ * - 命中后只跳过「端口白名单」与「私网/回环地址」判定，TLS 与凭据校验照旧。
  */
 
 import { lookup } from "node:dns/promises";
@@ -32,6 +37,32 @@ export const GMAIL_SMTP_PORT = 465;
 /** 规范化主机名：去空白、转小写、去末尾根点 */
 export function normalizeMailHost(raw: string): string {
   return raw.trim().toLowerCase().replace(/\.$/, "");
+}
+
+const TEST_TARGET_PATTERN = /^[a-z0-9.\-[\]:]+:\d{1,5}$/;
+
+/**
+ * 读取测试环境白名单。生产环境恒返回空集合，保证该例外无法在生产生效。
+ * 非法条目直接丢弃，不做猜测性解析。
+ */
+export function mailTestAllowlist(): Set<string> {
+  if ((process.env.JXF_ENV ?? "").trim().toLowerCase() === "production") {
+    return new Set();
+  }
+  const raw = process.env.JXF_MAIL_TEST_ALLOW ?? "";
+  const items = raw
+    .split(",")
+    .map((item) => normalizeMailHost(item))
+    .filter((item) => TEST_TARGET_PATTERN.test(item));
+  return new Set(items);
+}
+
+/** 主机与端口是否精确命中测试白名单 */
+export function isMailTestTarget(host: string, port: number | undefined): boolean {
+  if (port === undefined || !Number.isInteger(port) || port <= 0) {
+    return false;
+  }
+  return mailTestAllowlist().has(`${normalizeMailHost(host)}:${port}`);
 }
 
 /**
@@ -113,8 +144,14 @@ export function assertMailHostSyntax(host: string): string {
   return normalized;
 }
 
-/** 解析并校验目标域名，任何一条解析结果命中内网/保留地址即拒绝 */
-export async function assertPublicMailHost(host: string): Promise<string> {
+/**
+ * 解析并校验目标域名，任何一条解析结果命中内网/保留地址即拒绝。
+ * 传入端口且精确命中测试白名单时，跳过私网判定（生产环境白名单为空）。
+ */
+export async function assertPublicMailHost(host: string, port?: number): Promise<string> {
+  if (isMailTestTarget(host, port)) {
+    return normalizeMailHost(host);
+  }
   const normalized = assertMailHostSyntax(host);
   if (isIP(normalized) !== 0) {
     return normalized;
@@ -167,8 +204,12 @@ export async function assertSecureMailEndpoint(input: {
   smtpHost: string;
   smtpPort: number;
 }): Promise<{ imapHost: string; smtpHost: string }> {
+  // 测试白名单要求收发两侧同时精确命中，否则退回完整校验（fail-closed）
+  if (isMailTestTarget(input.imapHost, input.imapPort) && isMailTestTarget(input.smtpHost, input.smtpPort)) {
+    return { imapHost: normalizeMailHost(input.imapHost), smtpHost: normalizeMailHost(input.smtpHost) };
+  }
   assertSecureMailPorts(input);
-  const imapHost = await assertPublicMailHost(input.imapHost);
-  const smtpHost = await assertPublicMailHost(input.smtpHost);
+  const imapHost = await assertPublicMailHost(input.imapHost, input.imapPort);
+  const smtpHost = await assertPublicMailHost(input.smtpHost, input.smtpPort);
   return { imapHost, smtpHost };
 }

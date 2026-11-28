@@ -6,5 +6,6 @@ export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const session = await auth();
-  redirect(session?.user?.id ? "/crm/workbench" : "/login");
+  // 登录后的默认落点是 Agent（/chat），不再进外贸 CRM 工作台
+  redirect(session?.user?.id ? "/chat" : "/login");
 }

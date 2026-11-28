@@ -19,7 +19,7 @@ import {
   restoreDocument,
   trashDocument,
 } from "@/lib/knowledge/trash";
-import { isUuid } from "@/lib/knowledge/workspace";
+import { isUuid, searchWorkspace, type TreeItem } from "@/lib/knowledge/workspace";
 import { reviewShare, setShareState } from "@/lib/knowledge/share";
 import {
   addRegressionQuestion,
@@ -38,6 +38,22 @@ export interface ActionResult {
 async function resolveCurrentContext() {
   const session = await requireSession();
   return resolveUserContext(session.userId);
+}
+
+/**
+ * 目录标题搜索：由左侧常驻目录按需调用。
+ *
+ * 布局无法读取 searchParams，因此搜索词随 URL 保存在 query 上，
+ * 客户端拿到查询条件后再回这里做服务端检索，既能绕开目录 500 条上限，
+ * 又不需要在页签切换时重新查询整棵树。
+ */
+export async function searchTreeAction(query: string, folder: string): Promise<TreeItem[]> {
+  const keyword = typeof query === "string" ? query.trim().slice(0, 60) : "";
+  if (keyword.length === 0) {
+    return [];
+  }
+  const context = await resolveCurrentContext();
+  return searchWorkspace(context, keyword, { folder });
 }
 
 export interface AskResult {
@@ -397,10 +413,10 @@ export async function purgeCardAction(cardId: string): Promise<ActionResult> {
   }
 }
 
-/** 清空某部门的回收站 */
-export async function emptyTrashAction(departmentId: string): Promise<ActionResult> {
+/** 清空回收站：按一级产品类别（不传则为公司资料共享区） */
+export async function emptyTrashAction(categoryId: string | null): Promise<ActionResult> {
   try {
-    const result = await emptyTrash(await resolveCurrentContext(), departmentId);
+    const result = await emptyTrash(await resolveCurrentContext(), { categoryId });
     revalidatePath("/knowledge");
     return {
       ok: true,

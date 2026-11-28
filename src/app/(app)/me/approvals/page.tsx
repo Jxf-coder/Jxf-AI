@@ -9,6 +9,7 @@ import type { ResolvedPermissions } from "@/types/permission";
 import { ApprovalsClient, type PendingApproval, type DecidedApproval } from "./ApprovalsClient";
 import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
 import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
+import { MergeApprovals, type MergeApprovalItem } from "./MergeApprovals";
 
 export const dynamic = "force-dynamic";
 
@@ -173,11 +174,56 @@ export default async function ApprovalsPage() {
       submittedAt: row.submitted_at ?? "—",
     }));
 
+    // 合并申请：L1 可审批全部，L2 只能审批本部门 L3 的申请（与 app.crm_merge_decide 一致）
+    const mergeRows = await client.query<{
+      id: string;
+      source_account_id: string;
+      target_account_id: string;
+      source_code: string;
+      source_name: string;
+      target_code: string;
+      target_name: string;
+      reason: string;
+      requester_level: string;
+      requester_name: string | null;
+      created_at: Date;
+    }>(
+      `select r.id, r.source_account_id, r.target_account_id,
+              r.source_code, r.source_name, r.target_code, r.target_name,
+              r.reason, r.requester_level, u.name as requester_name, r.created_at
+         from crm_merge_requests r
+         left join users u on u.id = r.requester_user_id
+        where r.tenant_id = $1
+          and r.status = 'pending'
+          and r.requester_user_id <> app.current_user_id()
+          and (
+            app.current_access_level() = 'L1'
+            or (app.current_access_level() = 'L2'
+                and r.requester_level = 'L3'
+                and app.can_write(r.department_id))
+          )
+        order by r.created_at`,
+      [context.tenantId],
+    );
+
+    const mergeApprovals: MergeApprovalItem[] = mergeRows.rows.map((row) => ({
+      id: row.id,
+      sourceId: row.source_account_id,
+      sourceLabel: `${row.source_name}（${row.source_code}）`,
+      targetId: row.target_account_id,
+      targetLabel: `${row.target_name}（${row.target_code}）`,
+      requesterName: row.requester_name?.trim() || "未命名成员",
+      requesterLevel: row.requester_level,
+      reason: row.reason,
+      submittedAt: formatTime(row.created_at),
+    }));
+
     if (!canApprove) {
       return {
         canApprove,
         claims,
         contracts: contractApprovals,
+        merges: mergeApprovals,
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
       };
@@ -242,6 +288,7 @@ export default async function ApprovalsPage() {
       canApprove,
       claims,
       contracts: contractApprovals,
+      merges: mergeApprovals,
       pending: pendingRows.rows.map(toPending),
       decided: decidedRows.rows.map(toDecided),
     };
@@ -253,13 +300,14 @@ export default async function ApprovalsPage() {
         <div>
           <h1 className="page-title">审批中心</h1>
           <p className="page-subtitle">
-            客户领用申请与离职交接审批统一在这里处理；处理结果立即生效，其他审批人的列表同步消失。
+            客户领用申请、客户合并申请与离职交接审批统一在这里处理；处理结果立即生效，其他审批人的列表同步消失。
           </p>
         </div>
       </header>
 
       {/* 常驻挂载：处理完最后一条后列表会清空，成功提示仍需展示 */}
       <ClaimApprovals requests={data.claims} />
+      <MergeApprovals requests={data.merges} />
       <ContractApprovals contracts={data.contracts} />
 
       {!data.canApprove ? (

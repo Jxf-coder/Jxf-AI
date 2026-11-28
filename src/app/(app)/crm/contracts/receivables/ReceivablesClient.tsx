@@ -5,15 +5,16 @@ import { useState, useTransition } from "react";
 
 import { BadgeDollarSign } from "lucide-react";
 
+import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
-import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
 import {
   badge,
   btnBlue,
   btnGhost,
   card,
+  input,
   meta,
   pageSubtitle,
   pageTitle,
@@ -54,8 +55,7 @@ const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 const STICKY_HEAD = `${TH} ${tableStickyTh} text-right`;
 const STICKY_CELL =
   `${tableStickyTd} px-2 py-2`;
-const field =
-  "w-full rounded-2xl border-0 bg-apple-canvas px-3.5 py-2.5 text-[13px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const field = input;
 
 function money(value: string): string {
   const parsed = Number(value);

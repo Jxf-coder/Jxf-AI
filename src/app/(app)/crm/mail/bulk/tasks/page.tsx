@@ -2,13 +2,12 @@ import { headers } from "next/headers";
 
 import Link from "next/link";
 
-import { pageSubtitle, pageTitle, pageWrap, segmented, segmentedActive, segmentedIdle } from "@/components/knowledge/tokens";
+import { emptyState, pageSubtitle, pageTitle, pageWrap, segmented, segmentedActive, segmentedIdle } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { CampaignTasksClient, type CampaignTaskItem, type CampaignTaskSummary } from "./CampaignTasksClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +59,7 @@ export default async function CrmMailCampaignTasksPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看群发任务。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看群发任务。</div>
       </section>
     );
   }
@@ -142,7 +141,7 @@ export default async function CrmMailCampaignTasksPage({
   if (!data) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有群发权限，无法查看群发任务。</EmptyState>
+        <div className={emptyState}>当前账号没有群发权限，无法查看群发任务。</div>
       </section>
     );
   }

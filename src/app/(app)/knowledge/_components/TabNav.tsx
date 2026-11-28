@@ -1,34 +1,27 @@
+"use client";
+
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 
 import { tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
 
-export const KNOWLEDGE_TABS = [
-  { key: "cards", label: "知识卡" },
-  { key: "scout", label: "巡读上传" },
-  { key: "meta", label: "条目四字段" },
-  { key: "gaps", label: "缺口" },
-  { key: "qa", label: "问答来源" },
-  { key: "regression", label: "回归题" },
-  { key: "routes", label: "路由纠偏" },
-  { key: "jobs", label: "沉淀任务" },
-] as const;
-
-export type KnowledgeTab = (typeof KNOWLEDGE_TABS)[number]["key"];
-
-export const DEFAULT_TAB: KnowledgeTab = "scout";
-
-export function isKnowledgeTab(value: string | undefined): value is KnowledgeTab {
-  return KNOWLEDGE_TABS.some((tab) => tab.key === value);
-}
+import { DEFAULT_TAB, KNOWLEDGE_TABS, isKnowledgeTab, type KnowledgeTab } from "./tab-defs";
 
 interface TabNavProps {
-  active: KnowledgeTab;
   /** 右上角角标：待处理数量，0 / undefined 不显示 */
   counts?: Partial<Record<KnowledgeTab, number>>;
 }
 
-/** Tab 导航：状态全部由 URL 承载，刷新与分享不丢；键盘用普通 Tab 焦点顺序即可遍历 */
-export function TabNav({ active, counts }: TabNavProps) {
+/**
+ * Tab 导航：状态全部由 URL 承载，刷新与分享不丢。
+ * 该组件挂在知识库持久布局里，自己从 URL 读取当前页签，
+ * 切换页签时只重渲染页签内容，不再触发左侧目录与统计条的重新查询。
+ */
+export function TabNav({ counts }: TabNavProps) {
+  const searchParams = useSearchParams();
+  const raw = searchParams.get("tab") ?? undefined;
+  const active: KnowledgeTab = isKnowledgeTab(raw) ? raw : DEFAULT_TAB;
+
   return (
     <nav className={`${tabBar} mb-4`} aria-label="知识库视图">
       {KNOWLEDGE_TABS.map((tab) => {

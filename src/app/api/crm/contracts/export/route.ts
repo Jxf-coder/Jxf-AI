@@ -1,5 +1,7 @@
 import { auth } from "@/auth";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { errorMessage, log } from "@/lib/logger";
+import { PermissionDeniedError } from "@/lib/permissions/guard";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 export const runtime = "nodejs";
@@ -59,6 +61,8 @@ export async function GET(request: Request) {
   const account = url.searchParams.get("account")?.trim().slice(0, 120) ?? "";
   const contractCode = url.searchParams.get("contractCode")?.trim().slice(0, 60) ?? "";
   const exporter = url.searchParams.get("exporter")?.trim().slice(0, 120) ?? "";
+  // 合同查询页支持按币种筛选（c.currency），导出必须同口径
+  const currency = url.searchParams.get("currency")?.trim().toUpperCase().slice(0, 3) ?? "";
   const product = url.searchParams.get("product")?.trim().slice(0, 80) ?? "";
   const hsCode = url.searchParams.get("hsCode")?.trim().slice(0, 40) ?? "";
   const dateFromRaw = url.searchParams.get("dateFrom")?.trim() ?? "";
@@ -81,7 +85,11 @@ export async function GET(request: Request) {
     const csv = await withUserContext(context, async (client) => {
       const permissions = await resolveContextPermissions(client, context);
       if (!permissions.grants.has("trade:contract_read") || !permissions.grants.has("trade:export")) {
-        throw new Error("当前账号没有导出合同的权限");
+        throw new PermissionDeniedError({
+          allowed: false,
+          reason: "当前账号没有导出合同的权限",
+          missingKey: "trade:export",
+        });
       }
 
       const values: unknown[] = [context.tenantId];
@@ -114,6 +122,10 @@ export async function GET(request: Request) {
       if (exporter) {
         values.push(likePattern(exporter));
         conditions.push(`coalesce(c.exporter, '') ilike $${values.length}`);
+      }
+      if (currency) {
+        values.push(currency);
+        conditions.push(`c.currency = $${values.length}`);
       }
       if (product || hsCode) {
         const sub: string[] = ["ci.contract_id = c.id", "ci.tenant_id = c.tenant_id"];
@@ -296,7 +308,11 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "导出失败";
-    return Response.json({ ok: false, error: message }, { status: 403 });
+    if (error instanceof PermissionDeniedError) {
+      return Response.json({ ok: false, error: error.message }, { status: 403 });
+    }
+    // 内部错误统一记日志并返回通用文案，避免把数据库/渲染细节回显给浏览器
+    log("error", "contract_export_failed", { error: errorMessage(error) });
+    return Response.json({ ok: false, error: "导出失败，请稍后重试" }, { status: 500 });
   }
 }

@@ -8,10 +8,13 @@ import { PermissionDeniedError } from "@/lib/permissions/guard";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * 逐文件入库：multipart/form-data（file, runId?, goal?, path?, folder?）。
+ * 逐文件入库：multipart/form-data（file, runId?, goal?, path?, folder?, category?）。
  * 带 runId 时追加到同一批次；不带则新建一个批次并返回 runId。
- * folder 为 10 个标准目录的 key，落盘路径与数据库 key 都由服务端拼装。
+ * folder 为 10 个标准目录的 key，category 为产品类别 id；落盘路径与数据库 key 都由服务端拼装。
+ * 归属部门固定为当前任用部门，不再由前端选择。
  * 单文件同步解析，前端按顺序调用即可拿到逐文件进度。
  */
 export async function POST(request: Request) {
@@ -45,12 +48,14 @@ export async function POST(request: Request) {
   }
 
   const runId = String(form.get("runId") ?? "").trim() || undefined;
+  // runId 直接进入 uuid 列比较：非法值先拒绝，避免把 PG 类型错误当成 500 回显
+  if (runId && !UUID_PATTERN.test(runId)) {
+    return Response.json({ ok: false, error: "入库批次标识格式不正确" }, { status: 400 });
+  }
   const goal = String(form.get("goal") ?? "");
   const relativePath = String(form.get("path") ?? "").trim() || file.name;
   const folder = String(form.get("folder") ?? "").trim();
-  const departmentId = String(form.get("dept") ?? "").trim() || undefined;
-  const roleKey = String(form.get("role") ?? "").trim();
-  const scope = String(form.get("scope") ?? "").trim() === "shared" ? "shared" : undefined;
+  const categoryId = String(form.get("category") ?? "").trim();
 
   try {
     const result = await ingestUpload(
@@ -66,9 +71,7 @@ export async function POST(request: Request) {
       {
         runId,
         folderKey: isUploadableFolder(folder) ? folder : undefined,
-        departmentId,
-        roleKey,
-        scope,
+        categoryId,
       },
     );
 
@@ -89,6 +92,9 @@ export async function POST(request: Request) {
       run_id: runId ?? null,
       error: errorMessage(error),
     });
-    return Response.json({ ok: false, error: errorMessage(error), runId: runId ?? null }, { status: 500 });
+    return Response.json(
+      { ok: false, error: "入库失败，请稍后重试", runId: runId ?? null },
+      { status: 500 },
+    );
   }
 }

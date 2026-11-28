@@ -187,7 +187,7 @@ export function ColumnSettingsModal<K extends string>({
                       );
                     }}
                     aria-label={`${definition.label}列宽`}
-                    className="w-16 rounded-lg border-0 bg-apple-canvas px-2 py-1 text-center text-[12px] text-zinc-900 outline-none focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                    className="ui-control ui-control-sm w-16 text-center"
                   />
                   <span className="text-[10px] text-zinc-400">px</span>
                 </span>

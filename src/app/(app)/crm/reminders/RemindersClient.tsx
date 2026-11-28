@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";

@@ -68,19 +68,20 @@ export const tableStickyTd =
 export const formGrid = "grid gap-3.5 sm:grid-cols-2";
 export const fieldLabel = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
 /**
- * input 统一带 w-full；需要按内容或固定宽度的场景改用 inputInline，
- * 否则 Tailwind 生成的 `.w-full` 排在 `w-auto` / `w-[120px]` 之后会把宽度覆盖回去。
+ * 全站控件统一规格（v2）：统一由 globals.css 的 `.ui-control` 提供，
+ * 36px 高、白底、极浅描边 #e8e8e8、12px 圆角、13px/1.4 文字。
+ * 业务层只追加宽度 / 外边距等布局类，不再复写背景、描边、高度。
+ * input 统一带 w-full；固定宽度场景改用 inputInline。
  */
-const inputBase =
-  "rounded-2xl border-0 bg-apple-canvas px-3.5 py-2.5 text-[13px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20 disabled:cursor-not-allowed disabled:opacity-60";
-export const input = `w-full ${inputBase}`;
-export const inputInline = inputBase;
+export const input = "ui-control w-full";
+export const inputInline = "ui-control";
 export const fileInput =
   "w-full rounded-2xl bg-apple-canvas px-3 py-2 text-[13px] text-zinc-600 file:mr-3 file:rounded-xl file:border-0 file:bg-apple-hover-strong file:px-3.5 file:py-1.5 file:text-[12px] file:font-medium file:text-zinc-900 hover:file:bg-apple-hover-deep";
 
 export const actions = "mt-4 flex flex-wrap items-center gap-2.5";
+/** 按钮与控件同高：h-9 = 2.25rem，和 .ui-control 的高度变量完全一致 */
 const btn =
-  "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
+  "inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-[13px] font-medium transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 export const btnDark = `${btn} bg-zinc-900 text-white hover:bg-black`;
 export const btnBlue = `${btn} bg-apple-blue text-white hover:bg-apple-blue-hover`;
 export const btnGhost = `${btn} bg-apple-canvas text-zinc-800 hover:bg-apple-hover-strong`;

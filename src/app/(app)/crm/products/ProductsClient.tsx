@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 
 import {
   Check,
@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -56,7 +57,6 @@ import {
   useProductColumnSettings,
   type ProductColumnKey,
 } from "./columns";
-import { MailComposeDrawer } from "../mail/MailComposeDrawer";
 import {
   deleteProduct,
   deleteProducts,
@@ -66,12 +66,123 @@ import {
   type ProductInput,
   type ProductPricing,
 } from "./actions";
-import type {
-  MailAccountOption,
-  MailComposeLibrary,
-  MailComposePrefill,
-  MailCrmOption,
-} from "@/lib/mail/types";
+import type { MailAccountOption } from "@/lib/mail/types";
+
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** 超过该体积才做前端压缩，避免小图反复转码损失画质 */
+const IMAGE_COMPRESS_THRESHOLD = 1.5 * 1024 * 1024;
+const IMAGE_COMPRESS_MAX_SIDE = 2000;
+const IMAGE_UPLOAD_TIMEOUT_MS = 60_000;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+interface StagedImage {
+  key: string;
+  mime: string;
+  name: string;
+  size: number;
+}
+
+interface ImageUploadState {
+  /** preparing = 本地压缩中，uploading = 真实上传中 */
+  status: "idle" | "preparing" | "uploading" | "done" | "error";
+  progress: number;
+  error: string;
+  staging: StagedImage | null;
+}
+
+const EMPTY_IMAGE_UPLOAD: ImageUploadState = {
+  status: "idle",
+  progress: 0,
+  error: "",
+  staging: null,
+};
+
+/**
+ * 大图前端压缩：最长边限制到 2000px，输出 WebP（保留透明通道）。
+ * 动图（GIF）不压缩，避免破坏动画；压缩失败直接回退原文件。
+ */
+async function compressImage(file: File): Promise<File> {
+  if (file.type === "image/gif" || file.size <= IMAGE_COMPRESS_THRESHOLD) {
+    return file;
+  }
+  try {
+    if (typeof createImageBitmap !== "function") {
+      return file;
+    }
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, IMAGE_COMPRESS_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.86),
+    );
+    if (!blob || blob.size >= file.size) {
+      return file;
+    }
+    const renamed = file.name.replace(/\.(png|jpe?g)$/i, ".webp");
+    return new File([blob], renamed, { type: "image/webp" });
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * 用 XHR 上传以获得真实进度与超时控制（fetch 无法监听上传进度）。
+ * 新增与编辑都先上传到个人暂存目录，返回 staging 信息，保存产品时统一绑定；
+ * 这样在点「保存」前上传/取消/替换都不会影响已上线的产品图片。
+ */
+function uploadProductImage(options: {
+  file: File;
+  onProgress: (percent: number) => void;
+}): {
+  promise: Promise<{ ok: true; staging?: StagedImage } | { ok: false; message: string }>;
+  abort: () => void;
+} {
+  const xhr = new XMLHttpRequest();
+  const body = new FormData();
+  body.append("file", options.file);
+
+  const promise = new Promise<{ ok: true; staging?: StagedImage } | { ok: false; message: string }>(
+    (resolve) => {
+      xhr.open("POST", "/api/crm/products/image");
+      xhr.timeout = IMAGE_UPLOAD_TIMEOUT_MS;
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          // 留 1% 给服务端落库，避免进度条卡在 99% 时被误认为成功
+          options.onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        let json: { ok?: boolean; error?: string; staging?: StagedImage } = {};
+        try {
+          json = JSON.parse(xhr.responseText) as typeof json;
+        } catch {
+          json = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && json.ok) {
+          resolve({ ok: true, staging: json.staging });
+        } else {
+          resolve({ ok: false, message: json.error || `上传失败（HTTP ${xhr.status}）` });
+        }
+      };
+      xhr.onerror = () => resolve({ ok: false, message: "网络异常，图片上传失败" });
+      xhr.ontimeout = () =>
+        resolve({ ok: false, message: "上传超时（60 秒），可压缩图片后重试" });
+      xhr.onabort = () => resolve({ ok: false, message: "已取消上传" });
+      xhr.send(body);
+    },
+  );
+
+  return { promise, abort: () => xhr.abort() };
+}
 
 export type ProductCategoryNode = CategoryNode;
 
@@ -291,8 +402,6 @@ export function ProductsClient({
   canPrice,
   canFloor,
   mailAccounts,
-  mailCrmOptions,
-  mailLibrary,
 }: {
   products: ProductRow[];
   categories: ProductCategoryNode[];
@@ -304,8 +413,6 @@ export function ProductsClient({
   canPrice: boolean;
   canFloor: boolean;
   mailAccounts: MailAccountOption[];
-  mailCrmOptions: MailCrmOption[];
-  mailLibrary: MailComposeLibrary;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -317,14 +424,18 @@ export function ProductsClient({
   const [pricesReady, setPricesReady] = useState(true);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageUpload, setImageUpload] = useState<ImageUploadState>(EMPTY_IMAGE_UPLOAD);
+  const imageAbortRef = useRef<{ abort: () => void } | null>(null);
+  const imageCancelRef = useRef(false);
+  /** 上传轮次：快速连选/替换时，只有最新一轮的压缩与上传结果可以写入状态 */
+  const imageRunRef = useRef(0);
+  const stagedRef = useRef<StagedImage | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProductRow | null>(null);
   const [keyword, setKeyword] = useState(filters.q);
   const [view, setView] = useState<"list" | "grid">("list");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [qrTarget, setQrTarget] = useState<{ name: string; payload: string } | null>(null);
-  const [mailOpen, setMailOpen] = useState(false);
-  const [mailPrefill, setMailPrefill] = useState<MailComposePrefill | null>(null);
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
   const canSendMail = mailAccounts.some((account) => account.canSend);
@@ -453,8 +564,7 @@ export function ProductsClient({
     setForm(EMPTY_FORM);
     setPrices([]);
     setPricesReady(true);
-    setImageFile(null);
-    setImagePreview(null);
+    resetImageState();
     setOpen(true);
   }
 
@@ -487,8 +597,7 @@ export function ProductsClient({
     });
     setPrices([]);
     setPricesReady(false);
-    setImageFile(null);
-    setImagePreview(null);
+    resetImageState();
     setOpen(true);
   }
 
@@ -496,8 +605,7 @@ export function ProductsClient({
     if (pending) return;
     setOpen(false);
     setPrices([]);
-    setImageFile(null);
-    setImagePreview(null);
+    resetImageState();
   }
 
   function patch(key: keyof FormState, value: string) {
@@ -528,43 +636,153 @@ export function ProductsClient({
     setPrices((current) => current.filter((_, rowIndex) => rowIndex !== index));
   }
 
+  /** 删除暂存图片文件（关闭/取消/替换时清理，避免留下孤儿文件） */
+  function discardStagedFile() {
+    const staged = stagedRef.current;
+    stagedRef.current = null;
+    if (!staged) {
+      return;
+    }
+    void fetch(`/api/crm/products/image?stagingKey=${encodeURIComponent(staged.key)}`, {
+      method: "DELETE",
+    }).catch(() => undefined);
+  }
+
+  function abortImageUpload() {
+    imageCancelRef.current = true;
+    imageAbortRef.current?.abort();
+    imageAbortRef.current = null;
+  }
+
+  /** 抽屉关闭/切换产品时彻底清空图片相关的本地状态与暂存文件 */
+  function resetImageState() {
+    imageRunRef.current += 1;
+    abortImageUpload();
+    discardStagedFile();
+    setImageFile(null);
+    setImagePreview(null);
+    setImageUpload(EMPTY_IMAGE_UPLOAD);
+  }
+
+  async function startImageUpload(file: File, runId: number) {
+    imageCancelRef.current = false;
+    setImageUpload({ status: "uploading", progress: 0, error: "", staging: null });
+    const upload = uploadProductImage({
+      file,
+      onProgress: (percent) => {
+        if (imageRunRef.current !== runId) {
+          return;
+        }
+        setImageUpload((current) =>
+          current.status === "uploading" ? { ...current, progress: percent } : current,
+        );
+      },
+    });
+    imageAbortRef.current = upload;
+    const result = await upload.promise;
+    if (imageAbortRef.current === upload) {
+      imageAbortRef.current = null;
+    }
+    // 已被新一轮选择/取消取代：丢弃过期结果，避免覆盖新图片的状态
+    if (imageRunRef.current !== runId || imageCancelRef.current) {
+      return;
+    }
+    if (!result.ok) {
+      setImageUpload({ status: "error", progress: 0, error: result.message, staging: null });
+      return;
+    }
+    stagedRef.current = result.staging ?? null;
+    setImageUpload({
+      status: "done",
+      progress: 100,
+      error: "",
+      staging: result.staging ?? null,
+    });
+  }
+
+  /** 选择文件：立即出预览 + 按真实进度上传（大图先压缩） */
+  async function handleImageSelect(file: File | null) {
+    if (!file) {
+      return;
+    }
+    if (!IMAGE_TYPES.has(file.type)) {
+      toast("仅支持 PNG / JPG / WEBP / GIF 图片", "error");
+      return;
+    }
+    abortImageUpload();
+    discardStagedFile();
+    // 新一轮选择：先清掉取消标记，否则下面的取消检查会把本次选择误判为已取消
+    imageCancelRef.current = false;
+    const runId = (imageRunRef.current += 1);
+    setImageUpload({ status: "preparing", progress: 0, error: "", staging: null });
+    setImagePreview(URL.createObjectURL(file));
+    setImageFile(file);
+
+    const prepared = await compressImage(file);
+    if (imageRunRef.current !== runId || imageCancelRef.current) {
+      // 压缩期间用户取消或换了文件：本次结果不再生效
+      return;
+    }
+    if (prepared.size > IMAGE_MAX_BYTES) {
+      setImageFile(null);
+      setImageUpload({
+        status: "error",
+        progress: 0,
+        error: `压缩后仍约 ${(prepared.size / 1024 / 1024).toFixed(1)} MB，超过 5 MB 上限`,
+        staging: null,
+      });
+      return;
+    }
+    setImageFile(prepared);
+    await startImageUpload(prepared, runId);
+  }
+
+  function cancelImageUpload() {
+    imageRunRef.current += 1;
+    imageCancelRef.current = true;
+    imageAbortRef.current?.abort();
+    imageAbortRef.current = null;
+    setImageUpload({ status: "error", progress: 0, error: "已取消上传", staging: null });
+  }
+
   function selectCategory(id: string) {
     router.push(buildHref(filters, id));
   }
 
   function submit() {
+    if (imageUpload.status === "preparing") {
+      toast("图片正在压缩处理中，请稍候再保存", "error");
+      return;
+    }
+    if (imageUpload.status === "uploading") {
+      toast("图片正在上传，请等待上传完成后再保存", "error");
+      return;
+    }
+    if (imageFile && imageUpload.status !== "done") {
+      toast("图片上传未完成，请重试或移除图片后再保存", "error");
+      return;
+    }
     startTransition(async () => {
       const payload: ProductInput = {
         ...form,
         id: editingId ?? undefined,
         ...(pricesReady ? { prices: prices.map(({ key, ...row }) => row) } : {}),
+        ...(imageUpload.staging ? { image: imageUpload.staging } : {}),
       };
       const result = await saveProduct(payload);
       if (!result.ok) {
         toast(result.message, "error");
         return;
       }
-      let message = result.message;
-      if (imageFile && result.productId) {
-        const body = new FormData();
-        body.append("productId", result.productId);
-        body.append("file", imageFile);
-        const response = await fetch("/api/crm/products/image", { method: "POST", body });
-        const json = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!json.ok) {
-          toast(`产品已保存，但图片上传失败：${json.error ?? "未知错误"}`, "error");
-          setOpen(false);
-          setPrices([]);
-          router.refresh();
-          return;
-        }
-        message = `${message}，图片已更新`;
-      }
-      toast(message);
+      toast(imageUpload.staging ? `${result.message}，图片已更新` : result.message);
       setOpen(false);
       setPrices([]);
+      // 暂存图片已绑定到产品，清掉本地引用但不再删除文件
+      stagedRef.current = null;
+      abortImageUpload();
       setImageFile(null);
       setImagePreview(null);
+      setImageUpload(EMPTY_IMAGE_UPLOAD);
       router.refresh();
     });
   }
@@ -653,15 +871,27 @@ export function ProductsClient({
   function sendSelectedMail() {
     const rows = products.filter((row) => selected.has(row.id));
     if (rows.length === 0) return;
-    setMailPrefill({
+    // 写邮件统一在新标签页打开，关联客户由写邮件页自动匹配
+    const params = new URLSearchParams({
       subject: `产品资料：${rows.length} 个产品`,
       body: buildProductMailBody(rows),
     });
-    setMailOpen(true);
+    window.open(`/crm/mail/compose?${params.toString()}`, "_blank", "noopener,noreferrer");
   }
 
-  function removeImage() {
-    if (!editingId) return;
+  function discardSelectedImage() {
+    abortImageUpload();
+    discardStagedFile();
+    setImageFile(null);
+    setImagePreview(null);
+    setImageUpload(EMPTY_IMAGE_UPLOAD);
+  }
+
+  function removeStoredImage() {
+    if (!editingId) {
+      discardSelectedImage();
+      return;
+    }
     startTransition(async () => {
       const response = await fetch(`/api/crm/products/image?productId=${editingId}`, {
         method: "DELETE",
@@ -672,6 +902,7 @@ export function ProductsClient({
         return;
       }
       toast("产品图片已删除");
+      discardSelectedImage();
       router.refresh();
     });
   }
@@ -805,7 +1036,7 @@ export function ProductsClient({
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="搜索产品代码、名称、中文简称、规格"
-                className="h-9 w-full rounded-xl border-0 bg-apple-canvas/80 pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                className="ui-control ui-search w-full pr-3"
               />
             </div>
             <Select
@@ -1468,18 +1699,49 @@ export function ProductsClient({
 
               <div className="mt-5">
                 <span className={fieldLabel}>产品图片</span>
-                <div className="flex items-center gap-3">
-                  {imagePreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={imagePreview} alt="待上传预览" className="h-16 w-16 rounded-xl object-cover ring-1 ring-black/[0.06]" />
-                  ) : imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={imageUrl} alt={form.name} className="h-16 w-16 rounded-xl object-cover ring-1 ring-black/[0.06]" />
-                  ) : (
-                    <span className="inline-flex h-16 w-16 items-center justify-center rounded-xl bg-apple-canvas text-zinc-400">
-                      <ImageIcon className="h-5 w-5" />
-                    </span>
-                  )}
+                <div className="flex items-start gap-3">
+                  <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-apple-canvas ring-1 ring-black/[0.06]">
+                    {imagePreview ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imagePreview} alt="待上传预览" className="h-full w-full object-cover" />
+                    ) : imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={imageUrl} alt={form.name} className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-zinc-400">
+                        <ImageIcon className="h-6 w-6" />
+                      </span>
+                    )}
+                    {imageUpload.status === "uploading" || imageUpload.status === "preparing" ? (
+                      <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-zinc-900/60 px-2 text-white">
+                        <span className="text-[12px] font-semibold tabular-nums">
+                          {imageUpload.status === "uploading" ? `${imageUpload.progress}%` : "压缩中"}
+                        </span>
+                        <span className="h-1 w-16 overflow-hidden rounded-full bg-white/30">
+                          <span
+                            className={`block h-full rounded-full bg-white transition-[width] duration-200 ${
+                              imageUpload.status === "preparing" ? "w-1/2 animate-pulse" : ""
+                            }`}
+                            style={
+                              imageUpload.status === "uploading"
+                                ? { width: `${Math.max(4, imageUpload.progress)}%` }
+                                : undefined
+                            }
+                          />
+                        </span>
+                      </span>
+                    ) : null}
+                    {imageUpload.status === "error" ? (
+                      <span className="absolute inset-0 flex items-center justify-center bg-rose-600/85 px-1 text-center text-[10.5px] font-medium leading-tight text-white">
+                        上传失败
+                      </span>
+                    ) : null}
+                    {imageUpload.status === "done" ? (
+                      <span className="absolute right-1 top-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[9px] font-medium text-white">
+                        已上传
+                      </span>
+                    ) : null}
+                  </div>
                   <div className="min-w-0 flex-1">
                     <input
                       type="file"
@@ -1488,15 +1750,77 @@ export function ProductsClient({
                       className="block w-full text-[12px] text-zinc-600 file:mr-2 file:rounded-lg file:border-0 file:bg-apple-canvas file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-zinc-700 hover:file:bg-apple-hover-tint"
                       onChange={(event) => {
                         const file = event.target.files?.[0] ?? null;
-                        setImageFile(file);
-                        setImagePreview(file ? URL.createObjectURL(file) : null);
+                        event.target.value = "";
+                        void handleImageSelect(file);
                       }}
                     />
-                    <p className="mt-1 text-[11px] text-zinc-500">PNG / JPG / WEBP / GIF，建议 1:1，单张不超过 5 MB。</p>
-                    {editingId && imageUrl && canWrite ? (
-                      <button type="button" onClick={removeImage} className="mt-1 text-[11px] text-rose-600 hover:underline">
-                        删除现有图片
-                      </button>
+                    {imageUpload.status === "preparing" ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-zinc-600">
+                        <span>正在压缩图片…</span>
+                        <button
+                          type="button"
+                          onClick={cancelImageUpload}
+                          className="text-rose-600 hover:underline"
+                        >
+                          取消上传
+                        </button>
+                      </div>
+                    ) : imageUpload.status === "uploading" ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-zinc-600">
+                        <span className="tabular-nums">上传中 {imageUpload.progress}%</span>
+                        <button
+                          type="button"
+                          onClick={cancelImageUpload}
+                          className="text-rose-600 hover:underline"
+                        >
+                          取消上传
+                        </button>
+                        <span className="text-zinc-400">或重新选择文件替换</span>
+                      </div>
+                    ) : imageUpload.status === "error" ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-rose-600">
+                        <span className="min-w-0 break-words">
+                          {imageUpload.error || "上传失败，请重试"}
+                        </span>
+                        {imageFile ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleImageSelect(imageFile)}
+                            className="inline-flex items-center gap-1 text-apple-blue hover:underline"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            重试
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : imageUpload.status === "done" ? (
+                      <p className="mt-1 text-[11px] text-emerald-600">图片已上传，保存后绑定到产品。</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-zinc-500">
+                        PNG / JPG / WEBP / GIF，单张不超过 5 MB；超过 1.5 MB 自动压缩后再上传。
+                      </p>
+                    )}
+                    {imageFile || (editingId && imageUrl) ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-3">
+                        {imageFile ? (
+                          <button
+                            type="button"
+                            onClick={discardSelectedImage}
+                            className="text-[11px] text-zinc-500 hover:text-rose-600 hover:underline"
+                          >
+                            移除所选图片
+                          </button>
+                        ) : null}
+                        {editingId && imageUrl && canWrite ? (
+                          <button
+                            type="button"
+                            onClick={removeStoredImage}
+                            className="text-[11px] text-rose-600 hover:underline"
+                          >
+                            删除现有图片
+                          </button>
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                 </div>
@@ -1512,20 +1836,6 @@ export function ProductsClient({
         onConfirm={(next) => {
           columnState.setSettings(fitColumnWidths(next, availableWidth, productMinWidth));
           setColumnsOpen(false);
-        }}
-      />
-
-      <MailComposeDrawer
-        open={mailOpen}
-        accounts={mailAccounts}
-        crmOptions={mailCrmOptions}
-        prefill={mailPrefill}
-        library={mailLibrary}
-        onClose={() => setMailOpen(false)}
-        onCompleted={() => {
-          setMailOpen(false);
-          setSelected(new Set());
-          router.refresh();
         }}
       />
 

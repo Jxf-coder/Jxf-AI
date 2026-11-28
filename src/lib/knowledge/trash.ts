@@ -10,6 +10,7 @@
 import { auditInTx } from "@/lib/audit";
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
+import { loadCategoryIndex } from "@/lib/knowledge/categories";
 import { errorMessage, log } from "@/lib/logger";
 import { requireContextPermission } from "@/lib/permissions/server";
 import { deleteObject } from "@/lib/storage/local";
@@ -57,7 +58,7 @@ export async function trashDocument(context: UserContext, documentId: string): P
   });
 }
 
-/** 从 99-回收站恢复：回到原岗位与目录（role_key / folder_key 从未改动） */
+/** 从 99-回收站恢复：回到原产品类别与目录（product_category_id / folder_key 从未改动） */
 export async function restoreDocument(context: UserContext, documentId: string): Promise<void> {
   await withUserContext(context, async (client) => {
     const { rows } = await client.query<DocumentRow>(
@@ -243,58 +244,102 @@ export interface EmptyTrashResult {
   cards: number;
 }
 
-/** 清空某部门的回收站：文档 + 作废卡一并物理删除，原件随后落盘清理 */
+export interface EmptyTrashOptions {
+  /** 限定一级产品类别（含其全部子类别）；null / 省略表示「公司资料（共享）」 */
+  categoryId?: string | null;
+}
+
+/**
+ * 清空回收站：文档 + 作废卡一并物理删除，原件随后落盘清理。
+ *
+ * 目录树已扁平为「公司资料（共享） + 一级产品类别」，因此清空按一级类别分组：
+ * - 传一级类别：连同其全部子类别一起清空；
+ * - 不传：只清「公司资料（共享）」（product_category_id 为空）。
+ * 实际删除范围仍由 RLS（app.can_write）裁剪，不会跨出本人可写部门。
+ */
 export async function emptyTrash(
   context: UserContext,
-  departmentId: string,
+  options: EmptyTrashOptions = {},
 ): Promise<EmptyTrashResult> {
+  const categoryId = (options.categoryId ?? "").trim() || null;
+
   const outcome = await withUserContext(context, async (client) => {
+    const departmentId = context.activeDepartmentId;
+    if (!departmentId) {
+      throw new Error("当前账号没有有效部门上下文，无法清空回收站");
+    }
     await requireContextPermission(client, context, "knowledge:write", {
       kind: "department",
       id: departmentId,
       departmentId,
     });
 
-    const assets = await client.query<{ id: string; storage_key: string }>(
-      `select a.id, a.storage_key
-         from assets a
-        where exists (
-                select 1 from documents d
-                 where d.asset_id = a.id and d.department_id = $1 and d.deleted_at is not null
-              )
-          and not exists (
-                select 1 from documents d2
-                 where d2.asset_id = a.id and d2.deleted_at is null
-              )`,
-      [departmentId],
-    );
+    // 一级类别：解析出该根下的全部类别 id（同一连接串行读取）
+    let categoryIds: string[] | null = null;
+    if (categoryId) {
+      const categories = await loadCategoryIndex(client);
+      const root = categories.byId.get(categoryId);
+      if (!root) {
+        throw new Error("产品类别不存在或已删除");
+      }
+      categoryIds = categories.ordered
+        .filter((entry) => entry.rootId === root.rootId)
+        .map((entry) => entry.id);
+    }
 
-    const documents = await client.query(
-      `delete from documents where department_id = $1 and deleted_at is not null`,
-      [departmentId],
+    const categoryFilter = categoryIds
+      ? `and product_category_id = any($1::uuid[])`
+      : `and product_category_id is null`;
+    const categoryParams = categoryIds ? [categoryIds] : [];
+
+    const documents = await client.query<{ asset_id: string | null }>(
+      `delete from documents
+        where deleted_at is not null ${categoryFilter}
+        returning asset_id`,
+      categoryParams,
     );
     const cards = await client.query(
-      `delete from knowledge_cards where department_id = $1 and status = 'dropped'`,
-      [departmentId],
+      `delete from knowledge_cards
+        where status = 'dropped' ${categoryFilter}`,
+      categoryParams,
     );
 
-    for (const asset of assets.rows) {
-      await client.query(`delete from assets where id = $1`, [asset.id]);
+    // 只在没有任何文档再引用该原件、且本人可写时删除资产行，storage_key 来自实际删除结果
+    const assetIds = Array.from(
+      new Set(documents.rows.map((row) => row.asset_id).filter((id): id is string => Boolean(id))),
+    );
+    let storageKeys: string[] = [];
+    if (assetIds.length > 0) {
+      const assets = await client.query<{ storage_key: string }>(
+        `delete from assets
+          where id = any($1::uuid[])
+            and app.can_write(department_id)
+            and not exists (
+              select 1 from documents d2 where d2.asset_id = assets.id
+            )
+          returning storage_key`,
+        [assetIds],
+      );
+      storageKeys = assets.rows.map((asset) => asset.storage_key);
     }
 
     const result = {
       documents: documents.rowCount ?? 0,
       cards: cards.rowCount ?? 0,
-      storageKeys: assets.rows.map((asset) => asset.storage_key),
+      storageKeys,
     };
 
     await auditInTx(client, context, {
       actorUserId: context.userId,
       action: "knowledge.trash_emptied",
-      targetType: "department",
-      targetId: departmentId,
+      targetType: "knowledge_trash",
+      targetId: categoryId ?? departmentId,
       departmentId,
-      payload: { documents: result.documents, cards: result.cards },
+      payload: {
+        documents: result.documents,
+        cards: result.cards,
+        product_category_id: categoryId,
+      },
     });
 
     return result;

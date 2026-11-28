@@ -1,5 +1,7 @@
 import { auth } from "@/auth";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { errorMessage, log } from "@/lib/logger";
+import { PermissionDeniedError } from "@/lib/permissions/guard";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 export const runtime = "nodejs";
@@ -14,6 +16,7 @@ const STATUS_VALUES = new Set([
   "converted",
   "archived",
 ]);
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ROWS = 50_000;
 
 function likePattern(value: string): string {
@@ -50,14 +53,21 @@ export async function GET(request: Request) {
   const q = url.searchParams.get("q")?.trim().slice(0, 60) ?? "";
   const account = url.searchParams.get("account")?.trim().slice(0, 120) ?? "";
   const product = url.searchParams.get("product")?.trim().slice(0, 80) ?? "";
-  const dateFrom = url.searchParams.get("dateFrom")?.trim() ?? "";
-  const dateTo = url.searchParams.get("dateTo")?.trim() ?? "";
+  const dateFromRaw = url.searchParams.get("dateFrom")?.trim() ?? "";
+  const dateToRaw = url.searchParams.get("dateTo")?.trim() ?? "";
+  // 与合同导出一致：非法日期直接忽略，避免把 PG 类型错误当成权限错误返回
+  const dateFrom = DATE_PATTERN.test(dateFromRaw) ? dateFromRaw : "";
+  const dateTo = DATE_PATTERN.test(dateToRaw) ? dateToRaw : "";
 
   try {
     const csv = await withUserContext(context, async (client) => {
       const permissions = await resolveContextPermissions(client, context);
       if (!permissions.grants.has("trade:quote_read") || !permissions.grants.has("trade:export")) {
-        throw new Error("当前账号没有导出报价的权限");
+        throw new PermissionDeniedError({
+          allowed: false,
+          reason: "当前账号没有导出报价的权限",
+          missingKey: "trade:export",
+        });
       }
 
       const values: unknown[] = [context.tenantId];
@@ -69,8 +79,14 @@ export async function GET(request: Request) {
       if (q) {
         values.push(likePattern(q));
         const key = `$${values.length}`;
+        // 明细导出与「报价明细查询」页同口径：单号 / 客户 / 产品代码 / 中文品名；
+        // 列表模式没有 quote_items 连接，退化为单号 / 客户 / 客户询价单
         conditions.push(
-          `(q.code ilike ${key} or coalesce(a.name, '') ilike ${key} or coalesce(q.inquiry_ref, '') ilike ${key})`,
+          mode === "items"
+            ? `(q.code ilike ${key} or coalesce(a.name, '') ilike ${key}
+                or coalesce(i.product_code, '') ilike ${key} or coalesce(i.name_cn, '') ilike ${key})`
+            : `(q.code ilike ${key} or coalesce(a.name, '') ilike ${key}
+                or coalesce(q.inquiry_ref, '') ilike ${key})`,
         );
       }
       if (account) {
@@ -239,7 +255,11 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "导出失败";
-    return Response.json({ ok: false, error: message }, { status: 403 });
+    if (error instanceof PermissionDeniedError) {
+      return Response.json({ ok: false, error: error.message }, { status: 403 });
+    }
+    // 内部错误统一记日志并返回通用文案，避免把数据库/渲染细节回显给浏览器
+    log("error", "quote_export_failed", { error: errorMessage(error) });
+    return Response.json({ ok: false, error: "导出失败，请稍后重试" }, { status: 500 });
   }
 }

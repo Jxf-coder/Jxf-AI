@@ -1,8 +1,14 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
+import {
+  loadHistoricalProductInterests,
+  loadProductCategoryNames,
+  mergeProductInterestOptions,
+  productInterestMatchSql,
+} from "@/lib/crm/product-interest";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
@@ -22,7 +28,6 @@ import {
   type AdvancedCondition,
   type AdvancedFieldKey,
 } from "./query";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export type PoolView = "mine" | "pool" | "key";
 
@@ -113,7 +118,7 @@ export default async function AccountsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看客户。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看客户。</div>
       </section>
     );
   }
@@ -202,8 +207,9 @@ export default async function AccountsPage({
     }
     if (filters.product) {
       where((bucket) => {
-        bucket.push(likePattern(filters.product));
-        return `a.interested_products ilike $${bucket.length}`;
+        bucket.push(filters.product);
+        // 多值文本按分隔符拆分后精确匹配，避免 "玩具" 命中 "玩具配件"
+        return productInterestMatchSql("a.interested_products", `$${bucket.length}`);
       });
     }
     if (filters.lastOwner) {
@@ -416,12 +422,12 @@ export default async function AccountsPage({
         order by r.created_at`,
       [context.tenantId],
     );
-    const productOptions = await client.query<{ name: string }>(
-      `select distinct btrim(interested_products) as name
-         from crm_accounts
-        where coalesce(btrim(interested_products), '') <> ''
-        order by name
-        limit 200`,
+    // 感兴趣产品候选：产品类别设置里的类别名（类别树顺序）+ 存量客户的历史文本值
+    const productCategoryNames = await loadProductCategoryNames(client, context.tenantId);
+    const historicalProductInterests = await loadHistoricalProductInterests(client);
+    const productOptions = mergeProductInterestOptions(
+      productCategoryNames,
+      historicalProductInterests,
     );
     const lastOwners = await client.query<{ id: string; name: string | null }>(
       `select distinct u.id, u.name
@@ -459,7 +465,7 @@ export default async function AccountsPage({
       members: members.rows,
       claimRequests: claimRequests.rows,
       dictionaryRows: dictionaryRows.rows,
-      productOptions: productOptions.rows.map((row) => row.name),
+      productOptions,
       lastOwners: lastOwners.rows.map((row) => ({ id: row.id, name: row.name ?? "未命名成员" })),
       owners: owners.rows.map((row) => ({ id: row.id, name: row.name ?? "未命名成员" })),
       savedViews: parseAccountViews(viewPrefs.rows[0]?.prefs ?? null),
@@ -469,7 +475,7 @@ export default async function AccountsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看客户」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
       </section>
     );
   }

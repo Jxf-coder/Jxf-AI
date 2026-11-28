@@ -1,14 +1,12 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
-import { loadMailComposeLibrary } from "@/lib/mail/library";
 import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { ProductsClient, type ProductCategoryNode, type ProductFilters, type ProductRow } from "./ProductsClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -79,7 +77,7 @@ export default async function CrmProductsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看产品。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看产品。</div>
       </section>
     );
   }
@@ -176,21 +174,9 @@ export default async function CrmProductsPage({
         order by a.created_at`,
       [context.tenantId],
     );
-    const mailCrmOptions = await client.query<{ id: string; name: string; code: string }>(
-      `select id, name, code
-         from crm_accounts
-        where tenant_id = $1 and archived_at is null
-        order by name
-        limit 300`,
-      [context.tenantId],
-    );
-    const mailLibrary = await loadMailComposeLibrary(client, context);
-
     return {
       categories: categories.rows,
       mailAccounts: mailAccounts.rows,
-      mailCrmOptions: mailCrmOptions.rows,
-      mailLibrary,
       rows: rows.rows,
       total: total.rows[0]?.total ?? 0,
       canRead: permissions.grants.has("trade:product_read"),
@@ -203,7 +189,7 @@ export default async function CrmProductsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看产品」权限，无法查看产品档案。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看产品」权限，无法查看产品档案。</div>
       </section>
     );
   }
@@ -263,8 +249,6 @@ export default async function CrmProductsPage({
         lastSyncAt: row.last_sync_at ? row.last_sync_at.toISOString() : null,
         lastSyncSummary: toMailSyncSummary(row.last_sync_summary),
       }))}
-      mailCrmOptions={data.mailCrmOptions}
-      mailLibrary={data.mailLibrary}
     />
   );
 }

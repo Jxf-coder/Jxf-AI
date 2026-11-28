@@ -27,6 +27,9 @@ import { recordUsage } from "../src/lib/runtime/usage.ts";
 import { buildSkillContext } from "../src/lib/runtime/skill-context.ts";
 import { composeSystemPrompt } from "../src/lib/runtime/prompt.ts";
 import { loadRunSnapshot } from "../src/lib/runtime/stream.ts";
+import { retrieveChatKnowledge, buildRetrievalQuery, loadThreadRetrievalHistory } from "../src/lib/knowledge/chat-retrieval.ts";
+import { runBuiltinKnowledgeTool } from "../src/lib/mcp/builtin-knowledge-tools.ts";
+import { executePlannedTool, loadWorkerToolPlan } from "../src/lib/mcp/worker-tools.ts";
 import { getPool } from "../src/lib/db/pool.ts";
 
 const TENANT = process.env.RUNTIME_TEST_TENANT ?? "44444444-4444-4444-8444-444444444444";
@@ -111,6 +114,30 @@ async function withWorkerTx(pool, fn) {
   } finally {
     client.release();
   }
+}
+
+/** 在 worker 受限连接上复刻受理快照的 GUC（租户 + 部门子树 + 等级） */
+async function withWorkerScopeTx(pool, actor, fn) {
+  return withWorkerTx(pool, async (client) => {
+    await client.query(
+      `select
+         set_config('app.user_id', $1, true),
+         set_config('app.tenant_id', $2, true),
+         set_config('app.access_level', $3, true),
+         set_config('app.department_ids', $4, true),
+         set_config('app.active_department_id', $5, true),
+         set_config('app.membership_id', $6, true)`,
+      [
+        actor.userId,
+        TENANT,
+        actor.level ?? "",
+        `{${actor.departmentIds.join(",")}}`,
+        actor.activeDepartmentId ?? "",
+        actor.activeMembershipId ?? "",
+      ],
+    );
+    return fn(client);
+  });
 }
 
 async function expectErrorCode(fn, expectedCode) {
@@ -243,6 +270,26 @@ async function seed(owner) {
     [TENANT, employee.rows[0].id, groupA.rows[0].id, uid["boss@rt.test"]],
   );
 
+  // 知识只读边界样例：一组（deptA）的一份文档 + 一张已确认卡片
+  const knowledgeKeyword = `运行态检索${randomUUID().slice(0, 6)}`;
+  await owner.query(
+    `insert into documents (tenant_id, department_id, title, mime, sha256, char_count)
+     values ($1, $2, '运行态知识文档', 'text/plain', $3, 16)`,
+    [TENANT, groupA.rows[0].id, randomUUID().replace(/-/g, "")],
+  );
+  const card = await owner.query(
+    `insert into knowledge_cards
+       (tenant_id, department_id, kind, title, body, status, origin, folder_key, human_edited)
+     values ($1, $2, 'fact', $3, $4, 'confirmed', 'manual', '02-cards', true)
+     returning id`,
+    [
+      TENANT,
+      groupA.rows[0].id,
+      `检索卡片 ${knowledgeKeyword}`,
+      `${knowledgeKeyword} 的标准答案是 42，仅一组可见。`,
+    ],
+  );
+
   await owner.query("commit");
 
   return {
@@ -252,6 +299,8 @@ async function seed(owner) {
     deptRoot: root.rows[0].id,
     skillKey,
     employeeId: employee.rows[0].id,
+    knowledgeKeyword,
+    knowledgeCardId: card.rows[0].id,
     memberships: {
       a1: membershipOf("a1@rt.test"),
       b1: membershipOf("b1@rt.test"),
@@ -284,7 +333,7 @@ async function main() {
   const owner = new Client({ connectionString: OWNER_URL, application_name: "jxf-runtime-test-owner" });
   await owner.connect();
   const seeded = await seed(owner);
-  const { uid, deptA, deptB, deptRoot, memberships, skillKey, employeeId } = seeded;
+  const { uid, deptA, deptB, deptRoot, memberships, skillKey, employeeId, knowledgeKeyword } = seeded;
   const workerPool = new Pool({ connectionString: WORKER_URL, max: 4, application_name: "jxf-runtime-worker" });
 
   const a1 = await resolveActor(uid["a1@rt.test"], memberships.a1, deptA);
@@ -335,11 +384,13 @@ async function main() {
         skillsPrompt: "【可用技能】\n\n## 技能 A\nA 正文",
       },
       memory: "记忆 X",
+      knowledge: "知识块 Y",
     });
     check(
-      "系统提示顺序：身份 → 技能 → 记忆",
+      "系统提示顺序：身份 → 技能 → 知识 → 记忆",
       composed.indexOf("A 正文") > composed.indexOf("人格设定：严谨") &&
-        composed.indexOf("记忆 X") > composed.indexOf("A 正文"),
+        composed.indexOf("知识块 Y") > composed.indexOf("A 正文") &&
+        composed.indexOf("记忆 X") > composed.indexOf("知识块 Y"),
       composed,
     );
     check(
@@ -454,13 +505,184 @@ async function main() {
       `${appDeleteRun.rowCount}/${runStillThere.rows[0].n}`,
     );
 
-    // 经验沉淀通道会显式授予 worker 对 knowledge_cards 的读写，因此这里改用
-    // 仍然完全属于业务侧的知识库主表 documents 做越权判定。
-    const workerReadBusiness = await expectErrorCode(
-      () => workerPool.query("select count(1) from documents"),
+    // 知识只读边界：worker 只有 SELECT，且必须由事务级 GUC 指定租户与部门子树才可见。
+    // 经验沉淀通道会显式授予 worker 对 knowledge_cards 的读写，因此越权判定改用
+    // 仍然完全属于业务侧的 CRM 主表 crm_accounts。
+    const workerReadCrm = await expectErrorCode(
+      () => workerPool.query("select count(1) from crm_accounts"),
       "42501",
     );
-    check("worker 角色不持有业务表权限", workerReadBusiness.ok, workerReadBusiness.error?.code);
+    check("worker 仍不持有 CRM 等无关业务表权限", workerReadCrm.ok, workerReadCrm.error?.code);
+
+    const workerNoScope = await workerPool.query("select count(1)::int as n from documents");
+    check(
+      "worker 未设置检索上下文时读不到知识文档（fail-closed）",
+      workerNoScope.rows[0].n === 0,
+      String(workerNoScope.rows[0].n),
+    );
+
+    const workerDocsInScope = await withWorkerScopeTx(workerPool, a1, (client) =>
+      client.query("select count(1)::int as n from documents"),
+    );
+    const workerDocsCrossScope = await withWorkerScopeTx(workerPool, b1, (client) =>
+      client.query("select count(1)::int as n from documents"),
+    );
+    check(
+      "worker 在部门作用域内可读知识文档",
+      workerDocsInScope.rows[0].n >= 1,
+      String(workerDocsInScope.rows[0].n),
+    );
+    check(
+      "worker 不能跨部门读取知识文档",
+      workerDocsCrossScope.rows[0].n === 0,
+      String(workerDocsCrossScope.rows[0].n),
+    );
+
+    const workerInsertCard = await expectErrorCode(
+      () =>
+        workerPool.query(
+          `insert into knowledge_cards (tenant_id, department_id, kind, title, body, origin)
+           values ($1, $2, 'fact', '越权卡片', '不应写入', 'manual')`,
+          [TENANT, deptA],
+        ),
+      "42501",
+    );
+    check("worker 对知识表只有只读权限（不能写卡片）", workerInsertCard.ok, workerInsertCard.error?.code);
+
+    // chat 检索前置：同一张已确认卡片只在部门子树内召回
+    const chatHit = await runAs(a1, (client) => retrieveChatKnowledge(client, knowledgeKeyword, null));
+    const chatMiss = await runAs(b1, (client) => retrieveChatKnowledge(client, knowledgeKeyword, null));
+    check(
+      "chat 检索前置只召回本部门已确认卡片",
+      Boolean(chatHit) && chatHit.citations.length >= 1 && chatHit.block.includes(knowledgeKeyword),
+      JSON.stringify(chatHit?.citations ?? null),
+    );
+    check("chat 检索前置跨部门不召回", chatMiss === null, String(chatMiss));
+
+    // 多轮检索改写：独立问题原样检索，追问才并入历史
+    const rewriteStandalone = buildRetrievalQuery("油漆的耐候等级是多少", ["上一个完全无关的问题"]);
+    const rewriteFollowUp = buildRetrievalQuery("它的保质期呢", [
+      "汽车漆的存储要求是什么",
+      "油漆的稀释比例是多少",
+    ]);
+    check(
+      "多轮检索改写：独立问题不并入历史",
+      rewriteStandalone === "油漆的耐候等级是多少",
+      rewriteStandalone,
+    );
+    check(
+      "多轮检索改写：追问并入最近两轮问题",
+      rewriteFollowUp.includes("汽车漆的存储要求是什么") && rewriteFollowUp.endsWith("它的保质期呢"),
+      rewriteFollowUp,
+    );
+    const history = await loadThreadRetrievalHistory(a1, accepted.threadId);
+    check(
+      "多轮检索改写：可读取本会话历史提问",
+      history.some((item) => item.includes("运行时幂等验收")),
+      JSON.stringify(history),
+    );
+
+    // task（含技能执行）同样做检索前置，并保留检索作用域快照
+    const taskAccepted = await acceptRun(a1, {
+      kind: "task",
+      input: { question: `${knowledgeKeyword} 的标准答案是多少`, title: "运行态任务知识前置" },
+      clientTurnId: randomUUID(),
+    });
+    const taskSnapshot = await owner.query("select input from runs where id = $1", [taskAccepted.runId]);
+    const taskInput = taskSnapshot.rows[0]?.input ?? {};
+    check(
+      "task 检索前置：技能执行也注入知识块",
+      Boolean(taskInput.knowledge) && String(taskInput.knowledge.block).includes(knowledgeKeyword),
+      JSON.stringify(taskInput.knowledge?.citations ?? null),
+    );
+    check(
+      "task 仍快照检索作用域",
+      Boolean(taskInput.knowledgeScope) && taskInput.knowledgeScope.activeDepartmentId === deptA,
+      JSON.stringify(taskInput.knowledgeScope ?? null),
+    );
+
+    // chat 未命中沉淀知识缺口：同问题只记一条，重复对话不重复插入
+    const missQuestion = `未收录主题${randomUUID().slice(0, 8)} 怎么处理`;
+    const missRun1 = await acceptRun(a1, {
+      kind: "chat",
+      input: { question: missQuestion },
+      clientTurnId: randomUUID(),
+    });
+    const missRun2 = await acceptRun(a1, {
+      kind: "chat",
+      input: { question: missQuestion },
+      clientTurnId: randomUUID(),
+    });
+    const gapRows = await owner.query(
+      "select source, status from knowledge_gaps where tenant_id = $1 and question = $2",
+      [TENANT, missQuestion],
+    );
+    check(
+      "chat 未命中：沉淀 chat_miss 知识缺口且不重复",
+      gapRows.rowCount === 1 && gapRows.rows[0].source === "chat_miss" && gapRows.rows[0].status === "open",
+      JSON.stringify(gapRows.rows),
+    );
+
+    // 本段产生的 run 全部收口，避免干扰后面的队列顺序断言
+    await owner.query(
+      "update runs set status = 'done', finished_at = now(), lease_until = null where id = any($1::uuid[])",
+      [[taskAccepted.runId, missRun1.runId, missRun2.runId]],
+    );
+
+    // 内置知识工具：worker 受限连接 + 受理快照作用域
+    const scopeOf = (actor) => ({
+      tenantId: TENANT,
+      userId: actor.userId,
+      accessLevel: actor.level,
+      departmentIds: actor.departmentIds,
+      activeDepartmentId: actor.activeDepartmentId,
+      membershipId: actor.activeMembershipId,
+      permissionVersion: 0,
+    });
+    const toolHit = JSON.parse(
+      await runBuiltinKnowledgeTool(workerPool, "knowledge.search", { query: knowledgeKeyword, topK: 3 }, scopeOf(a1)),
+    );
+    const toolMiss = JSON.parse(
+      await runBuiltinKnowledgeTool(workerPool, "knowledge.search", { query: knowledgeKeyword, topK: 3 }, scopeOf(b1)),
+    );
+    check("内置知识工具按作用域召回本部门卡片", toolHit.count >= 1, JSON.stringify(toolHit));
+    check("内置知识工具不跨部门召回", toolMiss.count === 0, JSON.stringify(toolMiss));
+
+    // 计划装配 + 执行 + 审计：走 worker 真实的工具计划与 executePlannedTool 路径
+    const toolPlan = await loadWorkerToolPlan(workerPool, TENANT, [], { knowledgeScope: scopeOf(a1) });
+    check(
+      "worker 工具计划注册了内置知识检索工具",
+      toolPlan.builtin.has("knowledge_search") &&
+        toolPlan.builtin.has("knowledge_experience_search") &&
+        toolPlan.definitions.some((item) => item.function.name === "knowledge_search"),
+      JSON.stringify([...toolPlan.builtin.keys()]),
+    );
+
+    const executed = JSON.parse(
+      await executePlannedTool(
+        workerPool,
+        toolPlan,
+        "knowledge_search",
+        JSON.stringify({ query: knowledgeKeyword, topK: 2 }),
+        {
+          tenantId: TENANT,
+          departmentId: deptA,
+          runId: accepted.runId,
+          stepId: null,
+          knowledgeScope: scopeOf(a1),
+        },
+      ),
+    );
+    const toolAudit = await owner.query(
+      "select tool_name, status from tool_calls where run_id = $1 and tool_name = 'knowledge.search'",
+      [accepted.runId],
+    );
+    check("内置知识工具经 executePlannedTool 执行成功", executed.count >= 1, JSON.stringify(executed));
+    check(
+      "内置知识工具写入 tool_calls 审计",
+      toolAudit.rowCount === 1 && toolAudit.rows[0].status === "ok",
+      JSON.stringify(toolAudit.rows),
+    );
 
     const workerInsertRun = await expectErrorCode(
       () =>

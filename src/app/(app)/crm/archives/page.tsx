@@ -1,8 +1,14 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
+import {
+  loadHistoricalProductInterests,
+  loadProductCategoryNames,
+  mergeProductInterestOptions,
+  productInterestMatchSql,
+} from "@/lib/crm/product-interest";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
@@ -13,7 +19,6 @@ import {
   type ContinentGroup,
   type CountryNode,
 } from "./ArchivesClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -168,7 +173,7 @@ export default async function CrmArchivesPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看客户。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看客户。</div>
       </section>
     );
   }
@@ -248,8 +253,9 @@ export default async function CrmArchivesPage({
     eqDict("grade", "customer_grade", filters.grade);
     eqDict("source", "customer_source", filters.source);
     if (filters.product) {
-      values.push(likePattern(filters.product));
-      conditions.push(`a.interested_products ilike $${values.length}`);
+      values.push(filters.product);
+      // 与客户列表保持一致：多值文本拆分后精确匹配
+      conditions.push(productInterestMatchSql("a.interested_products", `$${values.length}`));
     }
     // 行业暂存于 extra->>'industry'，当前无数据源，取值存在后下拉自动出现
     if (filters.industry) {
@@ -298,12 +304,12 @@ export default async function CrmArchivesPage({
         limit 500`,
       [context.tenantId],
     );
-    const productOptions = await client.query<{ name: string }>(
-      `select distinct btrim(interested_products) as name
-         from crm_accounts
-        where coalesce(btrim(interested_products), '') <> ''
-        order by name
-        limit 200`,
+    // 感兴趣产品候选：产品类别设置里的类别名 + 存量历史值
+    const productCategoryNames = await loadProductCategoryNames(client, context.tenantId);
+    const historicalProductInterests = await loadHistoricalProductInterests(client);
+    const productOptions = mergeProductInterestOptions(
+      productCategoryNames,
+      historicalProductInterests,
     );
     const industryOptions = await client.query<{ name: string }>(
       `select distinct btrim(coalesce(extra->>'industry', '')) as name
@@ -320,7 +326,7 @@ export default async function CrmArchivesPage({
       total: total.rows[0]?.total ?? 0,
       regionRows: regionRows.rows,
       owners: owners.rows.map((row) => ({ id: row.id, name: row.name ?? "未命名成员" })),
-      productOptions: productOptions.rows.map((row) => row.name),
+      productOptions,
       industryOptions: industryOptions.rows.map((row) => row.name),
       dictionaryRows: dictionaryRows.rows,
       countryIndex,
@@ -330,7 +336,7 @@ export default async function CrmArchivesPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看客户」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看客户」权限。</div>
       </section>
     );
   }

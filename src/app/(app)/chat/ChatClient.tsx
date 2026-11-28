@@ -27,13 +27,12 @@ import {
   alert,
   badge,
   bodyText,
-  btnBlue,
   btnGhost,
   type Tone,
 } from "@/components/knowledge/tokens";
 import type { ThreadMemoryView } from "@/lib/runtime/memory";
 import type { RunSkillSnapshot } from "@/lib/runtime/stream";
-import type { ThreadDetail, ThreadSummary } from "@/lib/runtime/threads";
+import type { ThreadDetail, ThreadCitationView, ThreadSummary } from "@/lib/runtime/threads";
 
 import { MemoryPanel } from "./MemoryPanel";
 import {
@@ -71,6 +70,8 @@ interface Message {
   createdAt?: string;
   steps: StepInfo[];
   employeeSkills?: RunSkillSnapshot[];
+  /** 本轮检索命中的知识引用（chat） */
+  citations?: ThreadCitationView[];
   usage?: Usage | null;
   attachmentNames?: string[];
 }
@@ -148,6 +149,14 @@ const PHASE_LABELS: Record<string, string> = {
   compact: "压缩上下文",
 };
 
+/** 空会话的建议提问：只把问题填进输入框，不会直接提交 */
+const STARTER_PROMPTS = [
+  "总结这份合同的付款与交付条款",
+  "根据知识库，列出报价单必须包含的字段",
+  "写一封语气专业克制的客户跟进邮件",
+  "整理本周需要跟进的客户与风险点",
+];
+
 function statusTone(status?: string): Tone {
   if (status === "done") return "ok";
   if (status === "failed") return "error";
@@ -177,6 +186,34 @@ function formatWhen(iso: string | null): string {
   return HISTORY_TIME_FORMAT.format(new Date(iso));
 }
 
+/** 从 runs.result.citations 读出引用：SSE 快照与历史会话共用同一形状 */
+function readCitations(result: Record<string, unknown> | null | undefined): ThreadCitationView[] {
+  const raw = result?.citations;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const citations: ThreadCitationView[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const row = item as Record<string, unknown>;
+    const cardId = typeof row.cardId === "string" ? row.cardId : "";
+    const title = typeof row.title === "string" ? row.title : "";
+    if (!cardId || !title) {
+      continue;
+    }
+    citations.push({
+      index: Number(row.index ?? citations.length + 1),
+      cardId,
+      title,
+      folder: typeof row.folder === "string" ? row.folder : null,
+      excerpt: typeof row.excerpt === "string" ? row.excerpt : "",
+    });
+  }
+  return citations;
+}
+
 function initialMessages(thread: ThreadDetail | null): Message[] {
   if (!thread) {
     return [];
@@ -198,6 +235,7 @@ function initialMessages(thread: ThreadDetail | null): Message[] {
       runId: item.runId,
       createdAt: item.createdAt,
       usage: item.usage,
+      citations: item.citations,
       steps: item.steps.map((step) => ({
         key: `${item.runId}-${step.ord}`,
         ord: step.ord,
@@ -281,6 +319,7 @@ export function ChatClient({
   const noticeTimer = useRef<number | null>(null);
   const autoStarted = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const copiedTimer = useRef<number | null>(null);
 
@@ -289,6 +328,10 @@ export function ChatClient({
   }, [initialThreads]);
 
   useEffect(() => {
+    // 空会话不滚动：否则矮窗口下会把 hero 标题与建议问题顶出可视区
+    if (messages.length === 0) {
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages]);
 
@@ -393,6 +436,7 @@ export function ChatClient({
           status: data.run.status,
           text: resultText || data.run.partialText || "",
           usage: data.run.usage,
+          citations: readCitations(data.run.result),
           error: data.run.error ?? undefined,
           employeeSkills: Array.isArray(data.run.employeeSkills) ? data.run.employeeSkills : [],
         });
@@ -519,6 +563,7 @@ export function ChatClient({
             typeof data.result?.text === "string" && data.result.text.length > 0
               ? data.result.text
               : message.text,
+          citations: data.result ? readCitations(data.result) : message.citations,
           usage: data.usage ?? message.usage,
           error: data.error ?? undefined,
         }));
@@ -951,8 +996,9 @@ export function ChatClient({
     <div className="grid w-full gap-4 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-stretch">
       <aside className="flex min-h-0 flex-col gap-3 lg:h-[calc(100vh-8.25rem)] lg:sticky lg:top-6">
         <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-hairline bg-white shadow-card">
-          <div className="flex items-center justify-between px-4 pb-1 pt-4">
-            <p className="text-[13px] font-semibold text-zinc-900">聊天</p>
+          <div className="flex items-baseline justify-between gap-2 px-4 pb-1 pt-4">
+            <p className="text-[13px] font-semibold tracking-[-0.01em] text-zinc-900">会话</p>
+            <span className="text-[11px] tabular-nums text-zinc-400">{threads.length}</span>
           </div>
 
           <div className="px-3 pb-2 pt-2">
@@ -1000,7 +1046,7 @@ export function ChatClient({
                           }
                         }}
                         maxLength={60}
-                        className="w-full rounded-lg border-0 bg-white px-2 py-1.5 text-[13px] text-zinc-900 outline-none ring-1 ring-apple-blue/25 focus:ring-2 focus:ring-apple-blue/30"
+                        className="ui-control ui-control-sm h-auto w-full py-1"
                         aria-label="会话名称"
                       />
                       <div className="mt-1.5 flex justify-end gap-1">
@@ -1119,8 +1165,10 @@ export function ChatClient({
         <section className="flex max-h-[42%] shrink-0 flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[13px] font-semibold text-zinc-900">运行轨迹</p>
-            <span className={badge(statusTone(tracked?.status))}>
-              {STATUS_LABELS[tracked?.status ?? "queued"] ?? tracked?.status ?? "暂无执行"}
+            <span className={badge(tracked?.status ? statusTone(tracked.status) : "muted")}>
+              {tracked?.status
+                ? STATUS_LABELS[tracked.status] ?? tracked.status
+                : "暂无执行"}
             </span>
           </div>
 
@@ -1205,12 +1253,20 @@ export function ChatClient({
       </aside>
 
       <section className="flex min-h-[32rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-hairline bg-white shadow-card lg:h-[calc(100vh-8.25rem)]">
-        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 sm:px-5">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 sm:px-5">
           <div className="flex min-w-0 items-center gap-1.5">
             {activePinned ? (
               <PinIcon size={13} className="shrink-0 text-apple-blue" />
             ) : null}
-            <span className="truncate text-[13px] font-semibold text-zinc-900">{activeTitle}</span>
+            <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-zinc-900">
+              {activeTitle}
+            </span>
+            {running ? (
+              <span className="ml-1 inline-flex items-center gap-1.5 text-[11px] text-zinc-500">
+                <span className="inline-flex h-1.5 w-1.5 rounded-full bg-apple-blue" />
+                执行中
+              </span>
+            ) : null}
           </div>
           {threadId ? (
             <MemoryPanel
@@ -1227,20 +1283,40 @@ export function ChatClient({
           </div>
         ) : null}
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6" aria-live="polite">
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-8" aria-live="polite">
           {messages.length === 0 ? (
-            <div className="flex min-h-[24rem] flex-col items-center justify-center gap-6 py-10 text-center">
+            <div className="flex min-h-[20rem] flex-col items-center justify-center gap-6 py-10 text-center">
               <BrandMark size="md" />
-              <h2 className="text-2xl font-semibold tracking-tight text-zinc-900">
-                解决问题从一个对话开始
-              </h2>
+              <div className="max-w-[32rem] space-y-2">
+                <h1 className="text-[clamp(22px,3vw,28px)] font-semibold tracking-[-0.02em] text-zinc-900">
+                  今天想解决什么？
+                </h1>
+                <p className="text-[13px] leading-[1.7] text-zinc-500">
+                  结合你的权限、部门知识库与已启用技能作答；需要时可直接上传 PDF / DOCX 作为上下文。
+                </p>
+              </div>
+              <div className="flex max-w-[38rem] flex-wrap justify-center gap-2">
+                {STARTER_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => {
+                      setInput(prompt);
+                      composerRef.current?.focus();
+                    }}
+                    className="rounded-full border border-black/[0.07] bg-white px-3.5 py-1.5 text-[12px] text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-[transform,border-color,color,box-shadow] duration-200 hover:-translate-y-px hover:border-black/[0.12] hover:text-zinc-900 hover:shadow-[0_10px_24px_-18px_rgba(0,0,0,0.35)] motion-reduce:hover:translate-y-0"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
 
           {messages.map((message) =>
             message.role === "user" ? (
               <div key={message.id} className="flex justify-end">
-                <div className="max-w-[85%] rounded-2xl rounded-br-md bg-apple-blue px-4 py-2.5 text-[13px] leading-relaxed text-white">
+                <div className="max-w-[85%] rounded-[18px] rounded-br-md bg-apple-blue px-4 py-2.5 text-[13.5px] leading-[1.7] text-white">
                   <p className="whitespace-pre-wrap break-words">{message.text}</p>
                   {message.attachmentNames && message.attachmentNames.length > 0 ? (
                     <div className="mt-1.5 flex flex-wrap gap-1">
@@ -1264,7 +1340,7 @@ export function ChatClient({
                 </span>
                 <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md bg-apple-canvas px-4 py-2.5">
                   {message.text ? (
-                    <p className={`${bodyText} whitespace-pre-wrap text-zinc-800`}>
+                    <p className="max-w-[68ch] whitespace-pre-wrap break-words text-[13.5px] leading-[1.8] text-zinc-800">
                       <TypewriterText
                         text={message.text}
                         active={message.runId === activeRunId && running}
@@ -1280,6 +1356,33 @@ export function ChatClient({
                       {message.error ?? "没有返回内容"}
                     </p>
                   )}
+
+                  {message.citations && message.citations.length > 0 ? (
+                    <div className="mt-2.5 border-t border-black/[0.05] pt-2">
+                      <p className="mb-1 text-[11px] font-medium text-zinc-500">引用来源</p>
+                      <ol className="space-y-1">
+                        {message.citations.map((citation) => (
+                          <li
+                            key={`${message.id}-${citation.cardId}`}
+                            className="flex gap-1.5 text-[11.5px] leading-[1.6] text-zinc-500"
+                          >
+                            <span className="shrink-0 tabular-nums text-zinc-400">[{citation.index}]</span>
+                            <span className="min-w-0">
+                              <span className="font-medium text-zinc-700">{citation.title}</span>
+                              {citation.folder ? (
+                                <span className="ml-1 text-[10.5px] text-zinc-400">{citation.folder}</span>
+                              ) : null}
+                              {citation.excerpt ? (
+                                <span className="mt-0.5 line-clamp-2 block text-[10.5px] text-zinc-400">
+                                  {citation.excerpt}
+                                </span>
+                              ) : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : null}
 
                   {message.text && message.error ? (
                     <p className="mt-2 text-[11px] text-rose-600">{message.error}</p>
@@ -1350,9 +1453,10 @@ export function ChatClient({
             </div>
           ) : null}
 
-          <div className="rounded-2xl bg-apple-canvas px-3 pb-2 pt-2.5">
+          <div className="rounded-[18px] bg-apple-canvas p-2 ring-1 ring-transparent transition-[background-color,box-shadow] duration-200 focus-within:bg-white focus-within:ring-apple-blue/20 focus-within:shadow-[0_12px_32px_-26px_rgba(0,0,0,0.35)]">
             <textarea
-              className="w-full resize-none border-0 bg-transparent px-1 py-1 text-[13px] leading-relaxed text-zinc-900 outline-none placeholder:text-zinc-400"
+              ref={composerRef}
+              className="w-full resize-none border-0 bg-transparent px-2 py-1.5 text-[13.5px] leading-[1.7] text-zinc-900 outline-none placeholder:text-zinc-400"
               rows={2}
               value={input}
               placeholder={
@@ -1465,7 +1569,7 @@ export function ChatClient({
                 ) : null}
                 <button
                   type="button"
-                  className={`${btnBlue} ml-3 h-8 px-3.5`}
+                  className="ml-3 inline-flex h-8 items-center gap-1.5 rounded-full bg-apple-blue px-4 text-[13px] font-medium text-white transition-all duration-200 hover:bg-apple-blue-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100"
                   onClick={() => void send()}
                   disabled={
                     !chatEnabled ||

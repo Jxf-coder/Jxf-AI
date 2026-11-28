@@ -16,7 +16,8 @@ import {
 
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { btnBlue, btnGhost } from "@/components/knowledge/tokens";
+import { CountrySelect } from "@/components/crm/CountrySelect";
+import { btnBlue, btnGhost, input } from "@/components/knowledge/tokens";
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
 
 import { ColumnSettingsModal, type ColumnSettingDef } from "./ColumnSettingsModal";
@@ -54,15 +55,15 @@ interface QueryDraft {
   createdTo: string;
 }
 
-const FILTER_INPUT =
-  "h-9 w-full rounded-xl border-0 bg-apple-canvas px-3 text-[12.5px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const FILTER_INPUT = input;
 const FIELD_LABEL = "mb-1 block text-[11px] font-medium text-zinc-500";
-/** 下拉框与输入框等高：内层 select 由全局样式控制，这里用子选择器压到 h-9 */
-const SELECT_COMPACT = "w-full [&>select]:!h-9 [&>select]:!rounded-xl";
+/** 下拉宽度交给容器：高度与配色由 .ui-control 统一提供 */
+const SELECT_COMPACT = "w-full";
+/** 筛选面板动作按钮与控件同高（h-9 = 2.25rem），避免同一面板里出现两种高度 */
 const GHOST_ACTION =
-  "inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-all duration-150 hover:bg-apple-hover-tint active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
+  "inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-all duration-150 hover:bg-apple-hover-tint active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 const PRIMARY_ACTION =
-  "inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-all duration-150 hover:bg-apple-blue-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
+  "inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-all duration-150 hover:bg-apple-blue-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 
 function hasSecondaryFilters(value: QueryDraft): boolean {
   return Boolean(
@@ -328,15 +329,18 @@ export function AccountQueryControls({
                 }
               />
             </label>
-            <label>
-              <span className={FIELD_LABEL}>所属区域</span>
-              <Select
-                className={SELECT_COMPACT}
+            <div>
+              <span className={FIELD_LABEL}>国家 / 地区</span>
+              <CountrySelect
+                className="w-full"
+                variant="filter"
                 value={draft.region}
                 onValueChange={(value) => setDraft((current) => ({ ...current, region: value }))}
-                options={selectOptions("区域", dictOptions.region)}
+                options={dictOptions.region}
+                placeholder="国家：全部"
+                emptyOptionLabel="国家：全部"
               />
-            </label>
+            </div>
             <label>
               <span className={FIELD_LABEL}>客户等级</span>
               <Select
@@ -655,16 +659,30 @@ export function AccountQueryControls({
                             }))}
                           />
                           {operatorNeedsValue(condition.operator) ? (
-                            <input
-                              className={`${FILTER_INPUT} min-w-[140px] flex-1 bg-white`}
-                              type={info.kind === "date" ? "date" : "text"}
-                              value={condition.value}
-                              maxLength={120}
-                              placeholder="输入匹配值"
-                              onChange={(event) =>
-                                updateCondition(condition.id, { value: event.target.value })
-                              }
-                            />
+                            info.key === "country" ? (
+                              <CountrySelect
+                                className="min-w-[140px] flex-1"
+                                variant="filter"
+                                value={condition.value}
+                                onValueChange={(value) =>
+                                  updateCondition(condition.id, { value })
+                                }
+                                options={dictOptions.region}
+                                placeholder="搜索并选择国家"
+                                emptyOptionLabel="全部国家"
+                              />
+                            ) : (
+                              <input
+                                className={`${FILTER_INPUT} min-w-[140px] flex-1 bg-white`}
+                                type={info.kind === "date" ? "date" : "text"}
+                                value={condition.value}
+                                maxLength={120}
+                                placeholder="输入匹配值"
+                                onChange={(event) =>
+                                  updateCondition(condition.id, { value: event.target.value })
+                                }
+                              />
+                            )
                           ) : (
                             <span className="min-w-[140px] flex-1 text-[11px] text-zinc-400">
                               无需填写值

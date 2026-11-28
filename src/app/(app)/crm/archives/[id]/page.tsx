@@ -1,36 +1,21 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { buildCrmDictionaryOptions } from "@/lib/crm/dictionary";
+import type { MergeRequestView } from "@/lib/crm/account-merge";
+import { normalizeArchiveTab } from "@/lib/crm/archive-tabs";
+import { loadProductCategoryNames } from "@/lib/crm/product-interest";
+import { normalizeSocialLinks } from "@/lib/crm/social-links";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
-import { loadMailComposeLibrary } from "@/lib/mail/library";
 import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { AccountDetailClient, type AccountDetail, type ContactRow, type DocumentRow, type HistoryEntry, type InteractionRow } from "./AccountDetailClient";
 import type { CustomerProductRow, ProductOption } from "./AccountProductsTab";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
-
-/** 可懒加载的页签：详情页只查当前页签的数据，避免一次拉完 20+ 组查询 */
-const ARCHIVE_TAB_KEYS = new Set([
-  "profile",
-  "interactions",
-  "products",
-  "documents",
-  "quotes",
-  "deals",
-  "samples",
-  "shipments",
-  "complaints",
-  "banks",
-  "insurance",
-  "history",
-  "chat",
-]);
 
 interface AccountQueryRow {
   id: string;
@@ -41,6 +26,7 @@ interface AccountQueryRow {
   country: string | null;
   address: string | null;
   email: string | null;
+  phone: string | null;
   website: string | null;
   fax: string | null;
   postal_code: string | null;
@@ -62,6 +48,8 @@ interface AccountQueryRow {
   required_quality: string | null;
   traffic_content: string | null;
   analysis: string | null;
+  inquiry_content: string | null;
+  social_links: unknown;
   contact_status: string;
   deal_status: string;
   pool_status: string;
@@ -234,6 +222,7 @@ interface CustomerProductQueryRow {
   length: string | null;
   width: string | null;
   height: string | null;
+  volume: string | null;
   gross_weight: string | null;
   net_weight: string | null;
   qty_per_carton: string | null;
@@ -268,8 +257,8 @@ export default async function CrmArchiveDetailPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
-  const rawTab = (await searchParams).tab;
-  const tab = typeof rawTab === "string" && ARCHIVE_TAB_KEYS.has(rawTab) ? rawTab : "profile";
+  // URL 参数与页签唯一数据源对齐；缺失或非法时回落到「档案」
+  const tab = normalizeArchiveTab((await searchParams).tab);
   // 只有档案与联系记录会打开「写邮件」抽屉，其余页签不需要邮箱与素材
   const needsMail = tab === "profile" || tab === "interactions";
   const session = await requireSession();
@@ -279,7 +268,7 @@ export default async function CrmArchiveDetailPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看客户。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看客户。</div>
       </section>
     );
   }
@@ -313,7 +302,9 @@ export default async function CrmArchiveDetailPage({
         limit 200`,
       [id],
     );
-    const history = tab === "history"
+    // 修改历史读取 audit_events，必须与审计中心的 audit:read 口径一致
+    const canAuditRead = permissions.grants.has("audit:read");
+    const history = canAuditRead && tab === "history"
       ? await client.query<HistoryQueryRow>(
           `select e.action, u.name as actor_name, e.payload, e.created_at
              from audit_events e
@@ -339,6 +330,68 @@ export default async function CrmArchiveDetailPage({
           [id],
         )
       : { rows: [] as { id: string; code: string; name: string }[] };
+    // 该客户的待审批合并申请：申请人本人、L1 与管辖部门的 L2 可见（RLS 已收口）
+    const mergeRequestRows =
+      tab === "profile" && permissions.grants.has("crm:merge")
+        ? await client.query<{
+            id: string;
+            source_account_id: string;
+            target_account_id: string;
+            source_code: string;
+            source_name: string;
+            target_code: string;
+            target_name: string;
+            reason: string;
+            requester_user_id: string;
+            requester_level: string;
+            requester_name: string | null;
+            created_at: Date;
+          }>(
+            `select r.id, r.source_account_id, r.target_account_id,
+                    r.source_code, r.source_name, r.target_code, r.target_name,
+                    r.reason, r.requester_user_id, r.requester_level,
+                    u.name as requester_name, r.created_at
+               from crm_merge_requests r
+               left join users u on u.id = r.requester_user_id
+              where r.tenant_id = $1
+                and r.status = 'pending'
+                and (r.source_account_id = $2 or r.target_account_id = $2)
+              order by r.created_at`,
+            [context.tenantId, id],
+          )
+        : { rows: [] as {
+            id: string;
+            source_account_id: string;
+            target_account_id: string;
+            source_code: string;
+            source_name: string;
+            target_code: string;
+            target_name: string;
+            reason: string;
+            requester_user_id: string;
+            requester_level: string;
+            requester_name: string | null;
+            created_at: Date;
+          }[] };
+    const mergeRequests: MergeRequestView[] = mergeRequestRows.rows.map((row) => ({
+      id: row.id,
+      sourceId: row.source_account_id,
+      sourceCode: row.source_code,
+      sourceName: row.source_name,
+      targetId: row.target_account_id,
+      targetCode: row.target_code,
+      targetName: row.target_name,
+      reason: row.reason,
+      requesterName: row.requester_name?.trim() || "未命名成员",
+      requesterLevel: row.requester_level,
+      createdAt: row.created_at.toISOString(),
+      isSource: row.source_account_id === id,
+      // 与 app.crm_merge_decide 的规则保持一致：L1 任意、L2 只能审批 L3，且不能审批自己的
+      canDecide:
+        row.requester_user_id !== context.userId &&
+        (permissions.level === "L1" ||
+          (permissions.level === "L2" && row.requester_level === "L3")),
+    }));
     const interactions = tab === "interactions"
       ? await client.query<InteractionQueryRow>(
           `select i.id, i.purpose, i.direction, i.channel, i.occurred_at, i.next_follow_at,
@@ -349,11 +402,22 @@ export default async function CrmArchiveDetailPage({
              left join crm_contacts c on c.id = i.contact_id
              left join users u on u.id = i.owner_user_id
             where i.account_id = $1
-            order by i.occurred_at desc
-            limit 100`,
+            order by i.occurred_at desc, i.created_at desc, i.id desc
+            limit 30`,
           [id],
         )
       : { rows: [] as InteractionQueryRow[] };
+    // 联系记录分页：筛选后的总条数由分页接口返回，首屏只需要总数用于渲染页签
+    const interactionTotal = tab === "interactions"
+      ? Number(
+          (
+            await client.query<{ total: string }>(
+              "select count(*)::text as total from crm_interactions where account_id = $1",
+              [id],
+            )
+          ).rows[0]?.total ?? 0,
+        )
+      : 0;
     const documents = tab === "documents"
       ? await client.query<DocumentQueryRow>(
           `select d.id, d.name, d.mime, d.size_bytes, u.name as uploader_name, d.created_at
@@ -371,7 +435,8 @@ export default async function CrmArchiveDetailPage({
                   cp.customer_sku, cp.customer_name, cp.price::text as price, cp.currency,
                   cp.valid_from::text as valid_from, cp.valid_until::text as valid_until,
                   cp.packaging, cp.length::text as length, cp.width::text as width,
-                  cp.height::text as height, cp.gross_weight::text as gross_weight,
+                  cp.height::text as height, cp.volume::text as volume,
+                  cp.gross_weight::text as gross_weight,
                   cp.net_weight::text as net_weight, cp.qty_per_carton::text as qty_per_carton,
                   cp.remark
              from crm_customer_products cp
@@ -400,6 +465,9 @@ export default async function CrmArchiveDetailPage({
           [context.tenantId],
         )
       : { rows: [] as DictionaryQueryRow[] };
+    // 「感兴趣产品」多选候选：产品类别设置的类别名，仅档案页签的编辑表单需要
+    const productInterestOptions =
+      tab === "profile" ? await loadProductCategoryNames(client, context.tenantId) : [];
 
     // 客户生命周期只读投影：分别受报价与合同读取权限约束，RLS 再按可见范围过滤
     const quoteHistory = permissions.grants.has("trade:quote_read") && tab === "quotes"
@@ -457,7 +525,7 @@ export default async function CrmArchiveDetailPage({
           [context.tenantId, id],
         )
       : { rows: [] as SampleHistoryQueryRow[] };
-    // 投诉 / 银行 / 中信保：可见性完全由 RLS 跟随 crm_accounts，不在这里再加权限分支
+    // 投诉：可见性由 RLS 跟随 crm_accounts
     const complaints = tab === "complaints"
       ? await client.query<ComplaintQueryRow>(
           `select c.id, c.title, c.complaint_type, c.description, c.invoice_no,
@@ -475,7 +543,12 @@ export default async function CrmArchiveDetailPage({
           [context.tenantId, id],
         )
       : { rows: [] as ComplaintQueryRow[] };
-    const bankAccounts = tab === "banks"
+    // 银行账号与中信保限额属于 trade:credit_read 的敏感信用数据：
+    // 管理器（trade:credit_policy）隐含可读，其余成员即使能看到客户也不下发
+    const canCreditReveal =
+      permissions.grants.has("trade:credit_read") ||
+      permissions.grants.has("trade:credit_policy");
+    const bankAccounts = canCreditReveal && tab === "banks"
       ? await client.query<BankAccountQueryRow>(
           `select id, beneficiary, bank_name, bank_address, swift_code, account_no_last4,
                   currency, is_primary, remark
@@ -485,7 +558,7 @@ export default async function CrmArchiveDetailPage({
           [context.tenantId, id],
         )
       : { rows: [] as BankAccountQueryRow[] };
-    const creditInsurances = tab === "insurance"
+    const creditInsurances = canCreditReveal && tab === "insurance"
       ? await client.query<CreditInsuranceQueryRow>(
           `select id, buyer_code, buyer_name, buyer_country, buyer_address,
                   limit_amount::text as limit_amount, limit_unused::text as limit_unused,
@@ -589,19 +662,6 @@ export default async function CrmArchiveDetailPage({
           [context.tenantId],
         )
       : { rows: [] as MailAccountQueryRow[] };
-    const mailCrmOptions = needsMail
-      ? await client.query<{ id: string; name: string; code: string }>(
-          `select id, name, code
-             from crm_accounts
-            where tenant_id = $1 and archived_at is null
-            order by name
-            limit 300`,
-          [context.tenantId],
-        )
-      : { rows: [] as { id: string; name: string; code: string }[] };
-    const mailLibrary = needsMail
-      ? await loadMailComposeLibrary(client, context)
-      : { templates: [], quickReplies: [], signatures: [] };
 
     return {
       account,
@@ -612,9 +672,12 @@ export default async function CrmArchiveDetailPage({
       canShare,
       canClaim,
       isL1: permissions.level === "L1",
+      level: permissions.level,
       hasPendingClaim: pendingClaim.rows.length > 0,
       mergeCandidates: mergeCandidates.rows,
+      mergeRequests,
       interactions: interactions.rows,
+      interactionTotal,
       documents: documents.rows,
       quoteHistory: quoteHistory.rows,
       dealHistory: dealHistory.rows,
@@ -625,16 +688,16 @@ export default async function CrmArchiveDetailPage({
       creditInsurances: creditInsurances.rows,
       canComplaint: permissions.grants.has("crm:complaint_manage"),
       canCreditPolicy: permissions.grants.has("trade:credit_policy"),
-      canCreditRead: permissions.grants.has("trade:credit_read"),
+      canCreditRead: canCreditReveal,
+      canAuditRead,
       customerProducts: customerProducts.rows,
       productOptions: productOptions.rows,
+      productInterestOptions,
       canWriteProduct: permissions.grants.has("trade:product_write"),
       dictionaries: dictionaries.rows,
       shares: shares.rows,
       shareMembers: shareMembers.rows,
       mailAccounts: mailAccounts.rows,
-      mailCrmOptions: mailCrmOptions.rows,
-      mailLibrary,
     };
   });
 
@@ -651,6 +714,7 @@ export default async function CrmArchiveDetailPage({
     country: data.account.country ?? "",
     address: data.account.address ?? "",
     email: data.account.email ?? "",
+    phone: data.account.phone ?? "",
     website: data.account.website ?? "",
     fax: data.account.fax ?? "",
     postalCode: data.account.postal_code ?? "",
@@ -672,6 +736,8 @@ export default async function CrmArchiveDetailPage({
     requiredQuality: data.account.required_quality ?? "",
     trafficContent: data.account.traffic_content ?? "",
     analysis: data.account.analysis ?? "",
+    inquiryContent: data.account.inquiry_content ?? "",
+    socialLinks: normalizeSocialLinks(data.account.social_links),
     contactStatus: data.account.contact_status,
     dealStatus: data.account.deal_status,
     poolStatus: data.account.pool_status,
@@ -743,6 +809,7 @@ export default async function CrmArchiveDetailPage({
     length: row.length ?? "",
     width: row.width ?? "",
     height: row.height ?? "",
+    volume: row.volume ?? "",
     grossWeight: row.gross_weight ?? "",
     netWeight: row.net_weight ?? "",
     qtyPerCarton: row.qty_per_carton ?? "",
@@ -766,6 +833,7 @@ export default async function CrmArchiveDetailPage({
       contacts={contacts}
       history={history}
       interactions={interactions}
+      interactionTotal={data.interactionTotal}
       documents={documents}
       quoteHistory={data.quoteHistory.map((row) => ({
         id: row.id,
@@ -857,8 +925,10 @@ export default async function CrmArchiveDetailPage({
       canComplaintManage={data.canComplaint}
       canCreditPolicy={data.canCreditPolicy}
       canCreditRead={data.canCreditRead}
+      canAuditRead={data.canAuditRead}
       customerProducts={customerProducts}
       productOptions={productOptions}
+      productInterestOptions={data.productInterestOptions}
       canWriteProduct={data.canWriteProduct}
       dictOptions={buildCrmDictionaryOptions(data.dictionaries)}
       canWrite={data.canWrite}
@@ -866,8 +936,10 @@ export default async function CrmArchiveDetailPage({
       canShare={data.canShare}
       canClaim={data.canClaim}
       isL1={data.isL1}
+      myLevel={data.level}
       hasPendingClaim={data.hasPendingClaim}
       mergeCandidates={data.mergeCandidates}
+      mergeRequests={data.mergeRequests}
       shareMembers={data.shareMembers.map((member) => ({
         id: member.id,
         name: member.name,
@@ -890,12 +962,6 @@ export default async function CrmArchiveDetailPage({
         lastSyncAt: row.last_sync_at ? row.last_sync_at.toISOString() : null,
         lastSyncSummary: toMailSyncSummary(row.last_sync_summary),
       }))}
-      mailCrmOptions={data.mailCrmOptions.map((row) => ({
-        id: row.id,
-        name: row.name,
-        code: row.code,
-      }))}
-      mailLibrary={data.mailLibrary}
     />
   );
 }

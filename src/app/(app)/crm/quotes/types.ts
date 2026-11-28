@@ -42,6 +42,89 @@ export interface QuoteProductOption {
   imageKey: string;
 }
 
+/** 企业内部抬头快照（与抬头库解耦，历史单据不随抬头修改漂移） */
+export interface QuoteLetterheadSnapshot {
+  letterheadId: string;
+  name: string;
+  companyName: string;
+  address: string;
+  website: string;
+  logoKey: string | null;
+  logoMime: string | null;
+  capturedAt: string;
+  /** 对外联系方式：选中的成员及其邮箱 / 电话，只固化到本单据 */
+  contactUserId: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+}
+
+/** 报价详情里的抬头展示上下文：快照 + 默认抬头兜底标记 */
+export interface QuoteDetailLetterhead {
+  /** 保存时固化的抬头快照；历史单据可能为空 */
+  snapshot: QuoteLetterheadSnapshot | null;
+  /** true 表示快照为空，当前使用组织默认抬头兜底展示 */
+  isFallback: boolean;
+  /** 实际展示的抬头 id（快照或兜底默认抬头） */
+  sourceId: string | null;
+}
+
+/** 本单据客户信息（用户可覆盖，未填写时回退客户/联系人档案） */
+export interface QuoteCustomerInfo {
+  companyName: string;
+  address: string;
+  country: string;
+  contactName: string;
+  email: string;
+  phone: string;
+}
+
+/** 报价审批轨迹一条记录（只读，写入只经库内 SECURITY DEFINER 函数） */
+export interface QuoteApprovalLogItem {
+  id: string;
+  /** submit / withdraw / approve / reject / reset */
+  action: string;
+  fromStatus: string;
+  toStatus: string;
+  actorName: string;
+  actorLevel: string;
+  note: string;
+  createdAt: string;
+}
+
+/** 报价抬头下拉项（信纸预览所需字段，停用抬头仍展示但不可选） */
+export interface QuoteLetterheadOption {
+  id: string;
+  name: string;
+  companyName: string;
+  address: string;
+  isDefault: boolean;
+  status: "active" | "inactive";
+  logoKey: string | null;
+  website: string;
+}
+
+/** 对外联系方式候选成员：按当前账号等级在服务端收敛 */
+export interface QuoteContactMemberOption {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  departmentName: string;
+  level: string;
+}
+
+export interface QuoteLetterheadOptions {
+  letterheads: QuoteLetterheadOption[];
+  defaultId: string | null;
+}
+
+/** 审批动作的统一返回（Server Action 与前端 Toast 共用） */
+export interface QuoteApprovalResult {
+  ok: boolean;
+  message: string;
+}
+
 export interface QuoteDetailItem {
   id: string;
   productId: string;
@@ -100,8 +183,28 @@ export interface QuoteDetail {
   bankAccount: string;
   bankName: string;
   remark: string;
+  /** 附加项：说明 + 金额；合计 = 明细小计 + 附加金额 */
+  additionalLabel: string;
+  additionalAmount: string;
   contractCode: string;
   sentTo: string;
+  /** 本单据客户信息（未填写时为空串，前端回退客户档案） */
+  customerInfo: QuoteCustomerInfo;
+  /** 抬头展示上下文（快照或默认抬头兜底） */
+  letterhead: QuoteDetailLetterhead;
+  /** 审批状态：draft / pending / approved / rejected */
+  approvalStatus: string;
+  approvalStatusLabel: string;
+  submittedAt: string;
+  submittedByName: string;
+  submittedLevel: string;
+  approvedByName: string;
+  approvedAt: string;
+  rejectedByName: string;
+  rejectedAt: string;
+  rejectReason: string;
+  /** 审批轨迹，按时间倒序 */
+  approvalLogs: QuoteApprovalLogItem[];
   items: QuoteDetailItem[];
   documents: QuoteDocumentItem[];
   confirmations: QuoteConfirmationItem[];

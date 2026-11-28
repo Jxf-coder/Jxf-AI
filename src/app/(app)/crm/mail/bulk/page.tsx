@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { loadMailComposeLibrary } from "@/lib/mail/library";
@@ -8,7 +8,6 @@ import type { MailComposeLibrary } from "@/lib/mail/types";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { BulkMailClient } from "./BulkMailClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +30,7 @@ export default async function CrmMailBulkPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法使用邮件群发。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法使用邮件群发。</div>
       </section>
     );
   }
@@ -68,7 +67,7 @@ export default async function CrmMailBulkPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有群发权限，请联系上级管理员授予「群发与效果跟踪」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有群发权限，请联系上级管理员授予「群发与效果跟踪」权限。</div>
       </section>
     );
   }

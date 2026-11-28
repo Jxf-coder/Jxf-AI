@@ -3,18 +3,29 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import {
+  getDefaultCompanyLetterhead,
+  listCompanyLetterheads,
+} from "@/lib/crm/letterheads";
+import { listSelectableQuoteContacts } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { requireContextPermission } from "@/lib/permissions/server";
 
 import type {
   QuoteAccountOption,
+  QuoteApprovalLogItem,
   QuoteConfirmationItem,
+  QuoteContactMemberOption,
   QuoteContactOption,
+  QuoteCustomerInfo,
   QuoteDetail,
   QuoteDetailItem,
+  QuoteDetailLetterhead,
   QuoteDocumentItem,
   QuoteEvidenceType,
   QuoteFormOptions,
+  QuoteLetterheadOptions,
+  QuoteLetterheadSnapshot,
   QuoteMemberOption,
   QuoteProductOption,
   QuoteRevisionSummary,
@@ -25,6 +36,62 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 function likePattern(value: string): string {
   return `%${value.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+}
+
+const APPROVAL_STATUS_LABEL: Record<string, string> = {
+  draft: "待提交审批",
+  pending: "审批中",
+  approved: "已通过",
+  rejected: "已驳回",
+};
+
+function approvalStatusLabel(status: string | null | undefined): string {
+  if (!status) {
+    return APPROVAL_STATUS_LABEL.draft;
+  }
+  return APPROVAL_STATUS_LABEL[status] ?? status;
+}
+
+/** jsonb → 本单据客户信息（六字段，缺失一律空串） */
+function mapCustomerInfo(raw: unknown): QuoteCustomerInfo {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  const pick = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  return {
+    companyName: pick("companyName"),
+    address: pick("address"),
+    country: pick("country"),
+    contactName: pick("contactName"),
+    email: pick("email"),
+    phone: pick("phone"),
+  };
+}
+
+/** jsonb → 抬头快照；结构不完整时返回 null，交由默认抬头兜底 */
+function mapLetterheadSnapshot(raw: unknown): QuoteLetterheadSnapshot | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  const letterheadId = text("letterheadId");
+  const companyName = text("companyName");
+  if (!letterheadId && !companyName) {
+    return null;
+  }
+  return {
+    letterheadId,
+    name: text("name"),
+    companyName,
+    address: text("address"),
+    website: text("website"),
+    logoKey: typeof source.logoKey === "string" ? source.logoKey : null,
+    logoMime: typeof source.logoMime === "string" ? source.logoMime : null,
+    capturedAt: text("capturedAt"),
+    contactUserId: text("contactUserId"),
+    contactName: text("contactName"),
+    contactEmail: text("contactEmail"),
+    contactPhone: text("contactPhone"),
+  };
 }
 
 /** 编辑器打开时的一次性选项：可见客户与在岗成员 */
@@ -80,6 +147,64 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
         departmentName: row.department_name,
       })),
     } satisfies QuoteFormOptions;
+  });
+}
+
+/** 报价编辑器可选的抬头列表：返回精简字段，停用抬头仍展示但不可选 */
+export async function loadQuoteLetterheads(): Promise<QuoteLetterheadOptions> {
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+
+  return await withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "trade:quote_write", {
+      kind: "quote",
+      departmentId: context.activeDepartmentId ?? null,
+      ownerUserId: context.userId,
+    });
+
+    const records = await listCompanyLetterheads(client, context.tenantId);
+    const defaultRecord = records.find((record) => record.isDefault && record.status === "active") ?? null;
+    return {
+      letterheads: records.map((record) => ({
+        id: record.id,
+        name: record.name,
+        companyName: record.companyName,
+        address: record.address,
+        isDefault: record.isDefault,
+        status: record.status,
+        logoKey: record.logoKey,
+        website: record.website,
+      })),
+      defaultId: defaultRecord?.id ?? null,
+    } satisfies QuoteLetterheadOptions;
+  });
+}
+
+/**
+ * 报价单「对外联系方式」候选成员。
+ * L3 仅本人；L2 本人 + 同部门 L3；L1 为全租户在岗成员（前端支持检索）。
+ */
+export async function loadQuoteContactMembers(): Promise<QuoteContactMemberOption[]> {
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+
+  return await withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "trade:quote_write", {
+      kind: "quote",
+      departmentId: context.activeDepartmentId ?? null,
+      ownerUserId: context.userId,
+    });
+    const members = await listSelectableQuoteContacts(client, context);
+    return members.map((member) => ({
+      id: member.id,
+      name: member.name,
+      email: member.email,
+      phone: member.phone,
+      departmentName: member.departmentName,
+      level: member.level,
+    })) satisfies QuoteContactMemberOption[];
   });
 }
 
@@ -232,16 +357,38 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
       bank_account: string | null;
       bank_name: string | null;
       remark: string | null;
+      additional_label: string | null;
+      additional_amount: string;
       contract_code: string | null;
       sent_to: string | null;
+      approval_status: string | null;
+      submitted_at: Date | null;
+      submitted_by_name: string | null;
+      submitted_level: string | null;
+      approved_by_name: string | null;
+      approved_at: Date | null;
+      rejected_by_name: string | null;
+      rejected_at: Date | null;
+      reject_reason: string | null;
+      letterhead_snapshot: Record<string, unknown> | null;
+      customer_info: Record<string, unknown> | null;
     }>(
       `select q.id, q.code, q.status, q.revision_no, q.quote_date::text as quote_date,
               q.valid_until::text as valid_until, q.sales_user_id, q.account_id, q.contact_id,
               q.inquiry_ref, q.exporter, q.brand, q.currency, q.fx_rate::text as fx_rate,
               q.price_term, q.price_term_note, q.payment_term, q.port_loading,
               q.port_destination, q.bank_account, q.bank_name, q.remark,
-              q.contract_code, q.sent_to
+              q.additional_label, q.additional_amount::text as additional_amount,
+              q.contract_code, q.sent_to,
+              q.approval_status, q.submitted_at, q.submitted_level,
+              q.approved_at, q.rejected_at, q.reject_reason,
+              q.letterhead_snapshot, q.customer_info,
+              su.name as submitted_by_name, au.name as approved_by_name,
+              ru.name as rejected_by_name
          from quotes q
+         left join users su on su.id = q.submitted_by
+         left join users au on au.id = q.approved_by
+         left join users ru on ru.id = q.rejected_by
         where q.id = $1 and q.tenant_id = $2`,
       [quoteId, context.tenantId],
     );
@@ -328,6 +475,25 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
       [quoteId, context.tenantId],
     );
 
+    const approvalLogs = await client.query<{
+      id: string;
+      action: string;
+      from_status: string | null;
+      to_status: string | null;
+      actor_name: string | null;
+      actor_level: string | null;
+      note: string | null;
+      created_at: Date;
+    }>(
+      `select l.id, l.action, l.from_status, l.to_status, l.actor_level, l.note,
+              l.created_at, u.name as actor_name
+         from quote_approval_logs l
+         left join users u on u.id = l.actor_user_id
+        where l.tenant_id = $1 and l.quote_id = $2
+        order by l.created_at desc`,
+      [context.tenantId, quoteId],
+    );
+
     const financials = await client.query<{ data: Record<string, unknown> | null }>(
       "select app.quote_financials($1) as data",
       [quoteId],
@@ -335,6 +501,39 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
     const financialData = financials.rows[0]?.data ?? null;
     const profits = (financialData?.profits ?? {}) as Record<string, unknown>;
     const rawFx = financialData?.internal_fx_rate;
+
+    // 抬头：优先使用保存时固化的快照；历史单据快照为空时，回退当前默认抬头展示
+    const storedSnapshot = mapLetterheadSnapshot(row.letterhead_snapshot);
+    let letterhead: QuoteDetailLetterhead;
+    if (storedSnapshot) {
+      letterhead = {
+        snapshot: storedSnapshot,
+        isFallback: false,
+        sourceId: storedSnapshot.letterheadId || null,
+      };
+    } else {
+      const fallback = await getDefaultCompanyLetterhead(client, context.tenantId);
+      letterhead = {
+        snapshot: fallback
+          ? {
+              letterheadId: fallback.id,
+              name: fallback.name,
+              companyName: fallback.companyName,
+              address: fallback.address,
+              website: fallback.website,
+              logoKey: fallback.logoKey,
+              logoMime: fallback.logoMime,
+              capturedAt: "",
+              contactUserId: "",
+              contactName: "",
+              contactEmail: "",
+              contactPhone: "",
+            }
+          : null,
+        isFallback: true,
+        sourceId: fallback?.id ?? null,
+      };
+    }
 
     const detailItems: QuoteDetailItem[] = items.rows.map((item) => ({
       id: item.id,
@@ -397,8 +596,32 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
       bankAccount: row.bank_account ?? "",
       bankName: row.bank_name ?? "",
       remark: row.remark ?? "",
+      additionalLabel: row.additional_label ?? "",
+      additionalAmount: row.additional_amount,
       contractCode: row.contract_code ?? "",
       sentTo: row.sent_to ?? "",
+      customerInfo: mapCustomerInfo(row.customer_info),
+      letterhead,
+      approvalStatus: row.approval_status ?? "draft",
+      approvalStatusLabel: approvalStatusLabel(row.approval_status),
+      submittedAt: row.submitted_at ? row.submitted_at.toISOString() : "",
+      submittedByName: row.submitted_by_name ?? "",
+      submittedLevel: row.submitted_level ?? "",
+      approvedByName: row.approved_by_name ?? "",
+      approvedAt: row.approved_at ? row.approved_at.toISOString() : "",
+      rejectedByName: row.rejected_by_name ?? "",
+      rejectedAt: row.rejected_at ? row.rejected_at.toISOString() : "",
+      rejectReason: row.reject_reason ?? "",
+      approvalLogs: approvalLogs.rows.map((log) => ({
+        id: log.id,
+        action: log.action,
+        fromStatus: log.from_status ?? "",
+        toStatus: log.to_status ?? "",
+        actorName: log.actor_name ?? "",
+        actorLevel: log.actor_level ?? "",
+        note: log.note ?? "",
+        createdAt: log.created_at.toISOString(),
+      })) satisfies QuoteApprovalLogItem[],
       items: detailItems,
       documents: documents.rows.map((item) => ({
         id: item.id,

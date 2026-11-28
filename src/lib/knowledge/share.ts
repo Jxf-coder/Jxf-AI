@@ -74,6 +74,21 @@ function canApproveDirectly(context: UserContext): boolean {
   return context.accessLevel === "L1";
 }
 
+/**
+ * 新建知识内容的默认共享意图：统一按「公司共享」建档。
+ * - L1：直接 shared + approved；
+ * - 其他人：先 department + pending_approval，审批通过后才变成 shared。
+ * 审批前保持部门隔离，避免未审批内容跨部门可见。
+ */
+export function defaultShareIntent(context: UserContext): {
+  visibility: "shared" | "department";
+  shareStatus: "approved" | "pending_approval";
+} {
+  return canApproveDirectly(context)
+    ? { visibility: "shared", shareStatus: "approved" }
+    : { visibility: "department", shareStatus: "pending_approval" };
+}
+
 async function loadShareRow(
   client: PoolClient,
   kind: ShareTargetKind,

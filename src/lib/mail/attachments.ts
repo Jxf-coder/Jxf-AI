@@ -2,13 +2,13 @@
  * 邮件附件存取：复用 public/uploads 与 storage/local.ts。
  *
  * - 库里只存 storage_key、MIME、大小与 sha256；
- * - key 必须位于 uploads/ 之下，拒绝 `..`、反斜杠、绝对路径与 URL 编码穿越；
+ * - key 的穿越/绝对路径校验统一走 storage/keys.ts，目录归属统一走 storage/layout.ts；
  * - 读取前由调用方先做权限校验（RLS / 资源能力），本模块只负责物理安全。
  */
 
 import { safeSegment, getObject, putObject, uploadKey } from "@/lib/storage/local";
-
-const KEY_PREFIX = "uploads/";
+import { assertSafeStorageKey } from "@/lib/storage/keys";
+import { isMailStorageKey } from "@/lib/storage/layout";
 
 export function mailAttachmentKey(input: {
   accountId: string;
@@ -28,16 +28,9 @@ export function mailAttachmentKey(input: {
 
 /** 读取/下载前的最后一道路径校验，防止 `../` 与编码穿越 */
 export function assertSafeMailStorageKey(key: string): string {
-  const normalized = key.normalize("NFKC").replace(/\\/g, "/").trim();
-  if (!normalized.startsWith(KEY_PREFIX)) {
+  const normalized = assertSafeStorageKey(key);
+  if (!isMailStorageKey(normalized)) {
     throw new Error("附件路径不在允许的存储目录内");
-  }
-  if (normalized.includes("..") || normalized.includes("//") || normalized.startsWith("/")) {
-    throw new Error("附件路径包含非法字符");
-  }
-  const segments = normalized.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error("附件路径包含非法段");
   }
   return normalized;
 }

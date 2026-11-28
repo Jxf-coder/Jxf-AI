@@ -4,19 +4,20 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { requireSession } from "@/lib/auth/session";
+import { listCompanyLetterheads, type CompanyLetterhead } from "@/lib/crm/letterheads";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
+import { CompanySettingsTab } from "./CompanySettingsTab";
 import { MembersTab, type MemberTableRow } from "./MembersTab";
 import { OrgTree, type OrgDepartment, type OrgMember } from "./OrgTree";
 import { createDepartment, updateDepartment } from "./actions";
-import { Alert } from "@/components/ui/alert";
 
 export const dynamic = "force-dynamic";
 
-type TabKey = "tree" | "members";
+type TabKey = "tree" | "members" | "company";
 
 interface MemberListRow {
   membership_id: string;
@@ -64,7 +65,8 @@ export default async function OrganizationPage({
   const requestId = (await headers()).get("x-request-id") ?? undefined;
   const context = await resolveUserContext(session.userId, requestId);
   const params = await searchParams;
-  const tab: TabKey = params.tab === "members" ? "members" : "tree";
+  const tab: TabKey =
+    params.tab === "members" ? "members" : params.tab === "company" ? "company" : "tree";
 
   const data = await withUserContext(context, async (client) => {
     let actor: ResolvedPermissions | null = null;
@@ -86,6 +88,7 @@ export default async function OrganizationPage({
         departments: [] as OrgDepartment[],
         activeMembers: [] as OrgMember[],
         memberRows: [] as MemberTableRow[],
+        letterheads: [] as CompanyLetterhead[],
       };
     }
 
@@ -135,6 +138,12 @@ export default async function OrganizationPage({
       removedAt: row.removed_at ? DATE_FORMATTER.format(row.removed_at) : null,
     }));
 
+    // 企业抬头库：租户级基础资料，读取接口统一走 lib/crm/letterheads（仅企业设置 Tab 需要）
+    const letterheads =
+      canViewOrg && tab === "company"
+        ? await listCompanyLetterheads(client, context.tenantId)
+        : ([] as CompanyLetterhead[]);
+
     return {
       canViewOrg,
       canManageOrg,
@@ -142,6 +151,7 @@ export default async function OrganizationPage({
       departments: departments.rows,
       activeMembers: activeMembers.rows,
       memberRows,
+      letterheads,
     };
   });
 
@@ -200,19 +210,27 @@ export default async function OrganizationPage({
         >
           员工管理
         </Link>
+        <Link
+          href="/admin/organization?tab=company"
+          role="tab"
+          aria-selected={tab === "company"}
+          className={`perm-tab${tab === "company" ? " is-active" : ""}`}
+        >
+          企业设置
+        </Link>
       </nav>
 
       <div className="perm-tab-body">
         {!context.accessLevel ? (
-          <Alert tone="error">
+          <div className="alert-error">
             当前账号没有任何有效任用。按 fail-closed 规则，以下查询结果全部为 0 行。
-          </Alert>
+          </div>
         ) : null}
 
         {!data.canViewOrg ? (
-          <Alert tone="error">
+          <div className="alert-error">
             无权查看组织架构：当前账号缺少「查看组织架构」权限。
-          </Alert>
+          </div>
         ) : null}
 
         {tab === "members" ? (
@@ -230,8 +248,14 @@ export default async function OrganizationPage({
               initialSearch={initialSearch}
             />
           ) : (
-            <Alert tone="error">仅具备「管理成员」权限者可进入员工管理。</Alert>
+            <div className="alert-error">仅具备「管理成员」权限者可进入员工管理。</div>
           )
+        ) : tab === "company" ? (
+          <CompanySettingsTab
+            letterheads={data.letterheads}
+            canView={data.canViewOrg}
+            canManage={data.canManageOrg}
+          />
         ) : (
           <>
             <div className="card">

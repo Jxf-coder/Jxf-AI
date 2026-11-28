@@ -40,6 +40,8 @@ export interface CustomerProductRow {
   length: string;
   width: string;
   height: string;
+  /** 立方数 CBM（m³）；录入尺寸时自动换算，也允许人工微调 */
+  volume: string;
   grossWeight: string;
   netWeight: string;
   qtyPerCarton: string;
@@ -68,6 +70,7 @@ interface FormState {
   length: string;
   width: string;
   height: string;
+  volume: string;
   grossWeight: string;
   netWeight: string;
   qtyPerCarton: string;
@@ -86,11 +89,24 @@ const EMPTY_FORM: FormState = {
   length: "",
   width: "",
   height: "",
+  volume: "",
   grossWeight: "",
   netWeight: "",
   qtyPerCarton: "",
   remark: "",
 };
+
+/** 尺寸单位为 cm：长×宽×高 / 1,000,000 得到 m³；保留 6 位小数并去掉多余 0 */
+function cbmOf(length: string, width: string, height: string): string {
+  const l = Number(length);
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h) || l <= 0 || w <= 0 || h <= 0) {
+    return "";
+  }
+  const value = Math.round(((l * w * h) / 1_000_000) * 1e6) / 1e6;
+  return value > 0 ? String(value) : "";
+}
 
 const TH = "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
@@ -136,6 +152,7 @@ export function AccountProductsTab({
       length: row.length,
       width: row.width,
       height: row.height,
+      volume: row.volume,
       grossWeight: row.grossWeight,
       netWeight: row.netWeight,
       qtyPerCarton: row.qtyPerCarton,
@@ -146,17 +163,18 @@ export function AccountProductsTab({
 
   function patch(key: keyof FormState, value: string) {
     setForm((current) => {
-      if (key !== "productId") {
-        return { ...current, [key]: value };
+      const next: FormState = { ...current, [key]: value };
+      // 录入长宽高时自动核算 CBM；尺寸不完整时清空自动值，避免残留旧立方数
+      if (key === "length" || key === "width" || key === "height") {
+        next.volume = cbmOf(next.length, next.width, next.height);
       }
-      const product = options.find((item) => item.id === value);
-      return {
-        ...current,
-        productId: value,
-        currency: current.currency || "USD",
-        price: current.price || product?.refPrice || "",
-        packaging: current.packaging || product?.packaging || "",
-      };
+      if (key === "productId") {
+        const product = options.find((item) => item.id === value);
+        next.currency = current.currency || "USD";
+        next.price = current.price || product?.refPrice || "";
+        next.packaging = current.packaging || product?.packaging || "";
+      }
+      return next;
     });
   }
 
@@ -227,7 +245,7 @@ export function AccountProductsTab({
       </div>
 
       <div className="overflow-x-auto">
-          <table className="w-full min-w-[1080px] border-collapse">
+          <table className="w-full min-w-[1180px] border-collapse">
             <thead>
               <tr className="border-b border-black/[0.06]">
                 <th className={TH}>产品</th>
@@ -236,7 +254,8 @@ export function AccountProductsTab({
                 <th className={TH}>货价</th>
                 <th className={TH}>有效期</th>
                 <th className={TH}>包装方式</th>
-                <th className={TH}>尺寸（长×宽×高）</th>
+                <th className={TH}>尺寸（长×宽×高 cm）</th>
+                <th className={TH}>体积（CBM）</th>
                 <th className={TH}>毛重 / 净重</th>
                 <th className={TH}>每箱数量</th>
                 <th className={TH}>备注</th>
@@ -246,7 +265,7 @@ export function AccountProductsTab({
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-3 py-10">
+                  <td colSpan={12} className="px-3 py-10">
                     <EmptyState>
                       还没有商品信息，{canWrite ? "点击「新增商品」开始维护。" : "联系有权限的同事补充。"}
                     </EmptyState>
@@ -279,6 +298,7 @@ export function AccountProductsTab({
                       ? `${row.length || "—"} × ${row.width || "—"} × ${row.height || "—"}`
                       : "—"}
                   </td>
+                  <td className={TD}>{row.volume ? `${row.volume} m³` : "—"}</td>
                   <td className={TD}>
                     {row.grossWeight || row.netWeight
                       ? `${row.grossWeight || "—"} / ${row.netWeight || "—"}`
@@ -467,7 +487,7 @@ export function AccountProductsTab({
             />
           </label>
           <label className="block">
-            <span className={fieldLabel}>高</span>
+            <span className={fieldLabel}>高（cm）</span>
             <input
               type="number"
               min="0"
@@ -477,6 +497,22 @@ export function AccountProductsTab({
               disabled={!canWrite}
               onChange={(event) => patch("height", event.target.value)}
             />
+          </label>
+          <label className="block">
+            <span className={fieldLabel}>立方数（CBM）</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              className={input}
+              value={form.volume}
+              disabled={!canWrite}
+              placeholder="录入长宽高后自动换算，可手动微调"
+              onChange={(event) => patch("volume", event.target.value)}
+            />
+            <span className="mt-1 block text-[11px] text-zinc-400">
+              按 cm 录入时自动按 长×宽×高 ÷ 1,000,000 换算为 m³
+            </span>
           </label>
           <label className="block">
             <span className={fieldLabel}>毛重</span>

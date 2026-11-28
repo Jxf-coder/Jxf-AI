@@ -6,9 +6,16 @@ import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import {
+  PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_IMAGE_MIME_EXTENSION,
+  isProductImageStagingKey,
+} from "@/lib/crm/product-image";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
+import { deleteObject, moveObject } from "@/lib/storage/local";
+import { productImageKey } from "@/lib/storage/layout";
 
 export type ProductActionResult =
   | { ok: true; message: string; productId?: string }
@@ -57,6 +64,8 @@ export interface ProductInput {
   floorPrice: string;
   minMargin: string;
   prices?: ProductPriceInput[];
+  /** 新产品图片：前端已上传到个人暂存目录，保存产品时绑定并落 image_* 字段 */
+  image?: { key: string; mime: string; name: string; size: number };
 }
 
 export interface ProductPricing {
@@ -296,6 +305,24 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
       throw new Error("当前账号没有有效任用，无法维护产品");
     }
 
+    // 新产品图片：只接受本人暂存目录下的文件，绑定后与产品同一事务落地
+    const image = input.image;
+    if (image) {
+      if (!PRODUCT_IMAGE_MIME_EXTENSION[image.mime]) {
+        throw new Error("图片格式不支持，仅支持 PNG / JPG / WEBP / GIF");
+      }
+      if (
+        !Number.isFinite(image.size) ||
+        image.size <= 0 ||
+        image.size > PRODUCT_IMAGE_MAX_BYTES
+      ) {
+        throw new Error("图片大小需在 5 MB 以内");
+      }
+      if (!isProductImageStagingKey(image.key, context.tenantId, context.userId)) {
+        throw new Error("图片暂存标识无效，请重新上传");
+      }
+    }
+
     let savedProductId = productId;
     await withUserContext(context, async (client) => {
       const permissions = await resolveContextPermissions(client, context);
@@ -404,6 +431,51 @@ export async function saveProduct(input: ProductInput): Promise<ProductActionRes
       }
 
       savedProductId = savedId;
+
+      // 绑定前台上传好的暂存图片：先把文件搬到产品正式目录，再更新数据库。
+      // 数据库更新失败时把文件搬回暂存，避免「库里没改、文件却丢了」的中间态。
+      if (image) {
+        const formalKey = productImageKey({
+          departmentId,
+          productId: savedId,
+          filename: image.name || "product-image",
+        });
+        await moveObject(image.key, formalKey).catch(async () => {
+          // 搬家失败时清掉可能残留的目标文件，避免留下孤儿
+          await deleteObject(formalKey).catch(() => undefined);
+          throw new Error("图片文件已失效，请重新选择图片后再保存");
+        });
+        try {
+          const previous = editing
+            ? await client.query<{ image_key: string | null }>(
+                "select image_key from products where id = $1 and tenant_id = $2",
+                [savedId, context.tenantId],
+              )
+            : { rows: [] as { image_key: string | null }[] };
+          await client.query(
+            `update products
+                set image_key = $1, image_mime = $2, image_name = $3,
+                    image_size = $4, updated_at = now()
+              where id = $5 and tenant_id = $6`,
+            [
+              formalKey,
+              image.mime,
+              image.name.trim().slice(0, 160) || "product-image",
+              image.size,
+              savedId,
+              context.tenantId,
+            ],
+          );
+          // 新图已生效后再删旧图，避免中途失败导致原图丢失
+          const previousKey = previous.rows[0]?.image_key ?? null;
+          if (previousKey && previousKey !== formalKey) {
+            await deleteObject(previousKey).catch(() => undefined);
+          }
+        } catch (error) {
+          await moveObject(formalKey, image.key).catch(() => undefined);
+          throw error;
+        }
+      }
 
       const canPrice = permissions.grants.has("trade:price_read");
       const canFloor = permissions.grants.has("trade:floor_price_read");

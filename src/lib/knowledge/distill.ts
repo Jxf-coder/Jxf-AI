@@ -22,6 +22,7 @@ import { loadEnv } from "@/lib/env";
 import { distillDedupeKey } from "@/lib/knowledge/experience/dedupe";
 import { routeFolder } from "@/lib/knowledge/experience/routing";
 import { normalizeForMatch, numbersDiffer, titleKey, verifyQuoteInChunk } from "@/lib/knowledge/evidence";
+import { defaultShareIntent } from "@/lib/knowledge/share";
 import { errorMessage, log } from "@/lib/logger";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -150,6 +151,9 @@ export async function distillDocument(context: UserContext, documentId: string):
 
     const existingKeys = await loadExistingCardKeys(client, loaded.document.department_id);
 
+    // 蒸馏出的卡片同样默认公司共享：L1 直接通过，其他人提交审批
+    const shareIntent = defaultShareIntent(context);
+
     let created = 0;
     let rejected = 0;
     let conflicts = 0;
@@ -169,12 +173,15 @@ export async function distillDocument(context: UserContext, documentId: string):
       const card = await client.query<{ id: string }>(
         `insert into knowledge_cards
            (tenant_id, department_id, kind, title, body, status, origin, human_edited,
-            conflict_with, ingest_run_id, rev, role_key,
+            conflict_with, ingest_run_id, rev, product_category_id,
             folder_key, source_channel, source_ref, route_reason, route_confidence,
-            suggested_folder, route_pending, dedupe_key)
+            suggested_folder, route_pending, dedupe_key,
+            visibility, share_status, share_requested_by, share_requested_at,
+            share_reviewed_by, share_reviewed_at)
          values ($1, $2, $3, $4, $5, 'pending', 'distill', false, $6::uuid[], $7, 1,
-                 (select role_key from documents where id = $8::uuid),
-                 $9, 'document', $10::jsonb, $11, $12, $13, $14, $15)
+                 (select product_category_id from documents where id = $8::uuid),
+                 $9, 'document', $10::jsonb, $11, $12, $13, $14, $15,
+                 $16, $17::share_status, $18, $19, $20, $21)
          returning id`,
         [
           context.tenantId,
@@ -192,6 +199,12 @@ export async function distillDocument(context: UserContext, documentId: string):
           input.suggestedFolder,
           input.routePending,
           input.dedupeKey,
+          shareIntent.visibility,
+          shareIntent.shareStatus,
+          shareIntent.shareStatus === "pending_approval" ? context.userId : null,
+          shareIntent.shareStatus === "pending_approval" ? new Date() : null,
+          shareIntent.shareStatus === "approved" ? context.userId : null,
+          shareIntent.shareStatus === "approved" ? new Date() : null,
         ],
       );
       return card.rows[0].id;

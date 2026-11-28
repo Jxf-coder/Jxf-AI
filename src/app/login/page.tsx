@@ -2,7 +2,6 @@ import { BrandMark } from "@/components/brand/BrandMark";
 import { getPublicBranding } from "@/lib/settings/store";
 
 import { LoginForm } from "./LoginForm";
-import { Alert } from "@/components/ui/alert";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +28,7 @@ export default async function LoginPage({
         </h1>
         <p className="page-subtitle">使用组织账号登录</p>
 
-        {notice ? <Alert tone="error">{notice}</Alert> : null}
+        {notice ? <div className="alert-error">{notice}</div> : null}
 
         <LoginForm />
       </div>

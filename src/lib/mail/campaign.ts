@@ -18,6 +18,7 @@ import {
 import { errorMessage, log } from "@/lib/logger";
 import { readMailAttachment } from "@/lib/mail/attachments";
 import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
+import { mailDateText, replaceMailVariables } from "@/lib/mail/variables";
 
 const MAX_CAMPAIGNS_PER_TICK = 5;
 const MAX_SENDS_PER_UNTHROTTLED_TICK = 3;
@@ -57,33 +58,6 @@ interface CampaignAttachmentRow {
   mime: string;
   size_bytes: number;
   sha256: string;
-}
-
-function escapeHtmlValue(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** 关键字逐封展开：{{email}} / {{subject}} / {{date}}；HTML 版本对替换值转义 */
-function expandTemplate(
-  value: string,
-  input: { email: string; subject: string; dateText: string; html: boolean },
-): string {
-  const email = input.html ? escapeHtmlValue(input.email) : input.email;
-  const subject = input.html ? escapeHtmlValue(input.subject) : input.subject;
-  return value
-    .split("{{email}}")
-    .join(email)
-    .split("{{subject}}")
-    .join(subject)
-    .split("{{date}}")
-    .join(input.dateText);
-}
-
-function todayText(): string {
-  const now = new Date();
-  const month = `${now.getMonth() + 1}`.padStart(2, "0");
-  const day = `${now.getDate()}`.padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 /** 崩溃恢复：长时间停在 sending 的收件人回到 pending，attempts 保留供排查 */
@@ -319,7 +293,39 @@ async function processCampaign(owner: Client, campaign: CampaignRow): Promise<{
             )
           : { rows: [] };
 
-        return { account, secret, signature: signature.rows[0] ?? null };
+        // 「收件人名字 / 客户名字」逐封按邮箱回查，同一事务连接上顺序 await
+        const contact = await client.query<{ contact_name: string | null; account_name: string | null }>(
+          `select c.name as contact_name, a.name as account_name
+             from crm_contacts c
+             left join crm_accounts a on a.id = c.account_id and a.archived_at is null
+            where c.tenant_id = $1
+              and c.email is not null
+              and lower(c.email) = lower($2)
+            order by c.created_at desc
+            limit 1`,
+          [context.tenantId, recipient.email],
+        );
+        let customerName = contact.rows[0]?.account_name?.trim() ?? "";
+        if (!customerName) {
+          const accountRow = await client.query<{ name: string | null }>(
+            `select name from crm_accounts
+              where tenant_id = $1 and archived_at is null
+                and email is not null and lower(email) = lower($2)
+              limit 1`,
+            [context.tenantId, recipient.email],
+          );
+          customerName = accountRow.rows[0]?.name?.trim() ?? "";
+        }
+        const recipientName =
+          contact.rows[0]?.contact_name?.trim() || recipient.email.split("@")[0] || recipient.email;
+
+        return {
+          account,
+          secret,
+          signature: signature.rows[0] ?? null,
+          recipientName,
+          customerName,
+        };
       });
 
       const preparedAttachments = [];
@@ -336,7 +342,13 @@ async function processCampaign(owner: Client, campaign: CampaignRow): Promise<{
         });
       }
 
-      const dateText = todayText();
+      const variableContext = {
+        email: recipient.email,
+        subject: campaign.subject,
+        dateText: mailDateText(),
+        recipientName: prepared.recipientName,
+        customerName: prepared.customerName || "客户",
+      };
       const sent = await sendMailCore({
         context,
         account: prepared.account,
@@ -345,19 +357,9 @@ async function processCampaign(owner: Client, campaign: CampaignRow): Promise<{
         cc: [],
         bcc: [],
         subject: campaign.subject,
-        body: expandTemplate(campaign.body_text, {
-          email: recipient.email,
-          subject: campaign.subject,
-          dateText,
-          html: false,
-        }),
+        body: replaceMailVariables(campaign.body_text, variableContext),
         bodyHtml: campaign.body_html
-          ? expandTemplate(campaign.body_html, {
-              email: recipient.email,
-              subject: campaign.subject,
-              dateText,
-              html: true,
-            })
+          ? replaceMailVariables(campaign.body_html, variableContext, { html: true })
           : "",
         replyTo: campaign.reply_to ?? "",
         signature: prepared.signature,

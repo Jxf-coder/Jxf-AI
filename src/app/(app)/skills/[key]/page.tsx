@@ -56,7 +56,7 @@ export default async function SkillDetailPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用。</div>
       </section>
     );
   }
@@ -80,7 +80,7 @@ export default async function SkillDetailPage({
   if (!canUse) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前等级没有「使用技能」权限。</EmptyState>
+        <div className={emptyState}>当前等级没有「使用技能」权限。</div>
       </section>
     );
   }
@@ -159,7 +159,7 @@ function LearningSources({
           <input
             name="q"
             defaultValue={q}
-            className="w-full rounded-2xl border-0 bg-apple-canvas px-3.5 py-2.5 text-[13px] outline-none placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+            className="ui-control w-full"
             placeholder="搜索编号 / 标题 / 技能"
           />
           <button type="submit" className="rounded-xl bg-zinc-900 px-3 py-2 text-[12px] text-white">

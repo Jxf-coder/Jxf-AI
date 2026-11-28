@@ -101,13 +101,11 @@ interface ScoutTabProps {
   canWrite: boolean;
   /** 待 OCR / 解析失败的文档：提供补录入口 */
   needsOcr: NeedsOcrDocument[];
-  /** 左侧目录点击后的上传目标（部门 / 岗位 / 目录 / 是否共享） */
+  /** 左侧目录点击后的上传目标（产品类别 / 目录） */
   target: UploadTarget | UploadTargetError | null;
   /** L1 才能审批公司共享 */
   isL1: boolean;
   shareRequests: ShareRequestView[];
-  /** L1 在共享区可指定归属部门（当前可见部门） */
-  departments: Array<{ id: string; name: string }>;
   /** 服务端生效的单文件上限文案，如 "50MB" */
   maxFileLabel: string;
 }
@@ -120,7 +118,6 @@ export function ScoutTab({
   target,
   isL1,
   shareRequests,
-  departments,
   maxFileLabel,
 }: ScoutTabProps) {
   const router = useRouter();
@@ -147,25 +144,20 @@ export function ScoutTab({
     setFolder(targetFolder);
   }, [targetFolder]);
 
-  // 共享区归属部门：L1 可改，其余角色固定为当前部门
-  const [sharedDeptId, setSharedDeptId] = useState(activeTarget?.departmentId ?? "");
-  useEffect(() => {
-    setSharedDeptId(activeTarget?.departmentId ?? "");
-  }, [activeTarget?.departmentId]);
-
-  const canPickSharedDept = Boolean(isL1 && activeTarget?.isShared);
-  const uploadDeptId = canPickSharedDept
-    ? sharedDeptId || (activeTarget?.departmentId ?? "")
-    : activeTarget?.departmentId;
-
   const [selected, setSelected] = useState(runs[0]?.id ?? "");
   const [detail, setDetail] = useState<RunDetailView | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
+  const detailSeq = useRef(0);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
 
   async function loadDetail(id: string) {
+    // 快速切换批次时只接受最后一次响应，避免旧详情覆盖新详情或卸载后 setState
+    const seq = ++detailSeq.current;
     setDetailBusy(true);
     const result = await loadRunDetailAction(id);
+    if (seq !== detailSeq.current) {
+      return;
+    }
     setDetailBusy(false);
     if (result.ok && result.detail) {
       setDetail(result.detail);
@@ -217,9 +209,7 @@ export function ScoutTab({
         if (runId) body.set("runId", runId);
         if (goal.trim()) body.set("goal", goal.trim());
         if (activeTarget) {
-          if (uploadDeptId) body.set("dept", uploadDeptId);
-          if (activeTarget.roleKey) body.set("role", activeTarget.roleKey);
-          if (activeTarget.isShared) body.set("scope", "shared");
+          if (activeTarget.categoryId) body.set("category", activeTarget.categoryId);
         }
 
         const response = await fetch("/api/knowledge/upload/file", { method: "POST", body });
@@ -307,44 +297,24 @@ export function ScoutTab({
     <div className="flex flex-col gap-4">
       <SectionCard
         title="当前上传到"
-        right={
-          <span className={badge(activeTarget?.isShared ? "warn" : "ok")}>
-            {activeTarget?.isShared ? "公司共享" : "部门目录"}
-          </span>
-        }
-        desc="点击左侧任意目录即可切换目标（空目录也可点）；部门与岗位由目录决定，越权预填会被服务端拦截。"
+        right={<span className={badge("ok")}>公司共享</span>}
+        desc="点击左侧任意目录即可切换目标（空目录也可点）；归属由目录决定（公司资料或一级产品类别），越权预填会被服务端拦截。"
       >
         {targetError ? (
           <InlineMessage tone="error">{targetError}</InlineMessage>
         ) : activeTarget ? (
           <div className="flex flex-wrap items-center gap-2">
-            {canPickSharedDept ? (
-              <label className="inline-flex items-center gap-1 rounded-full bg-apple-canvas px-2.5 py-1">
-                <span className="text-[10px] text-zinc-500">归属部门</span>
-                <Select
-                  className="max-w-[14rem]"
-                  aria-label="共享资料归属部门"
-                  value={uploadDeptId ?? ""}
-                  onValueChange={setSharedDeptId}
-                  options={departments.map((department) => ({
-                    value: department.id,
-                    label: department.name,
-                  }))}
-                />
-              </label>
-            ) : (
-              <TargetChip label="部门" value={activeTarget.departmentName} />
-            )}
-            <TargetChip label="岗位" value={activeTarget.roleKey || "未指定岗位"} />
+            <TargetChip
+              label="产品类别"
+              value={activeTarget.categoryName || "公司资料（共享）"}
+            />
             <TargetChip label="目录" value={folderLabel(folder)} />
-            {activeTarget.isShared ? (
-              <span className={badge(activeTarget.needsApproval ? "warn" : "ok")}>
-                {activeTarget.needsApproval ? "需 L1 审批后共享" : "直接进入共享区"}
-              </span>
-            ) : null}
+            <span className={badge(activeTarget.needsApproval ? "warn" : "ok")}>
+              {activeTarget.needsApproval ? "需 L1 审批后共享" : "直接进入共享区"}
+            </span>
           </div>
         ) : (
-          <InlineMessage>可从左侧目录选择上传目标；未指定时默认落到当前部门的「01-原始素材」。</InlineMessage>
+          <InlineMessage>可从左侧目录选择上传目标；未指定时默认落到「公司资料（共享）」的「01-原始素材」。</InlineMessage>
         )}
       </SectionCard>
 
@@ -398,7 +368,7 @@ export function ScoutTab({
         <SectionCard
           title={`待 OCR · ${needsOcr.length}`}
           right={<span className={badge("warn")}>扫描件</span>}
-          desc="扫描件会先尝试自动识别；仍没有文本层时才进入这里。点「补录正文」粘贴 OCR 结果，保存后自动重建切片与向量。"
+          desc="扫描件会先尝试自动识别；仍没有文本层时才进入这里。点「补录正文」粘贴 OCR 结果，保存后自动重建切片与向量；其他部门共享的扫描件只读。"
         >
           <ul className="grid list-none gap-1.5 p-0">
             {needsOcr.map((doc) => (
@@ -408,16 +378,22 @@ export function ScoutTab({
               >
                 <span className="truncate text-[13px] text-zinc-800">{doc.title}</span>
                 <span className={meta}>
-                  {doc.departmentName} · {doc.folderLabel}
+                  {doc.departmentName || "其他部门"} · {doc.folderLabel}
                   {doc.pageCount ? ` · ${doc.pageCount} 页` : ""}
                 </span>
-                <Link
-                  href={`/knowledge?tab=scout&doc=${doc.id}`}
-                  scroll={false}
-                  className={`${linkBtn} ml-auto text-[11px]`}
-                >
-                  补录正文
-                </Link>
+                {doc.editable ? (
+                  <Link
+                    href={`/knowledge?tab=scout&doc=${doc.id}`}
+                    scroll={false}
+                    className={`${linkBtn} ml-auto text-[11px]`}
+                  >
+                    补录正文
+                  </Link>
+                ) : (
+                  <span className="ml-auto shrink-0 text-[11px] text-zinc-400">
+                    跨部门共享 · 只读
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -430,7 +406,7 @@ export function ScoutTab({
         desc="支持 PDF / DOC / DOCX / TXT / Markdown / CSV；可以拖文件夹，按顺序逐个入库，扫描件会标记为「待 OCR」。"
       >
         {!canWrite ? (
-          <InlineMessage>当前账号没有「知识入库」权限，只能查看本部门文档与知识卡。</InlineMessage>
+          <InlineMessage>当前账号没有「知识入库」权限，只能查阅公司共享的文档与知识卡。</InlineMessage>
         ) : (
           <>
             <div className={formGrid}>
@@ -466,7 +442,7 @@ export function ScoutTab({
               </Field>
             </div>
             <p className={`${meta} mt-2`}>
-              落盘路径：public/uploads/部门/岗位/目录/文件名；岗位取上传时所在部门的在职岗位。
+              落盘路径：public/uploads/部门/类别/目录/文件名；部门取当前任用部门，类别由左侧目录选择。
             </p>
 
             <div

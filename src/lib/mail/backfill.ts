@@ -204,7 +204,7 @@ async function processTask(
   let inserted = 0;
   let skipped = 0;
   const { context, account, secret } = await loadTaskContext(owner, task);
-  const host = await assertPublicMailHost(account.imap_host);
+  const host = await assertPublicMailHost(account.imap_host, account.imap_port);
 
   let phase = task.phase;
   let cursorUid = task.cursor_uid;

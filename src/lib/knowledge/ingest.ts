@@ -25,10 +25,11 @@ import {
   isUploadableFolder,
   type FolderKey,
 } from "@/lib/knowledge/folders";
+import { loadCategoryIndex } from "@/lib/knowledge/categories";
 import { fileExtension, parseDocument, UnsupportedDocumentError } from "@/lib/knowledge/parse";
 import { errorMessage, log } from "@/lib/logger";
 import { requireContextPermission } from "@/lib/permissions/server";
-import { putObject, uploadKey } from "@/lib/storage/local";
+import { putObject, deleteObject, uploadKey } from "@/lib/storage/local";
 
 export const MAX_FILES_PER_RUN = 20;
 
@@ -125,36 +126,25 @@ export interface IngestOptions {
   runId?: string;
   /** 目标标准目录；缺省落「01-原始素材」 */
   folderKey?: string;
-  /** 目标部门：L1 可指定任意部门；其他角色只允许当前部门 */
-  departmentId?: string;
-  /** 目标岗位：必须是该部门在职岗位；缺省取上传者在该部门的岗位 */
-  roleKey?: string;
-  /** shared：上传即申请公司共享（L1 直接通过，其余待 L1 审批） */
-  scope?: "department" | "shared";
+  /** 目标产品类别（CRM「产品类别设置」的 id）；缺省表示公司资料（共享） */
+  categoryId?: string;
 }
 
 /**
- * 解析入库目标：部门 + 岗位。
+ * 解析入库目标：部门固定为当前任用部门 + 产品类别。
  *
- * 红线：非 L1 不能借目录预填越过当前部门（跨部门直接报错，不静默回落）；
- * 岗位必须真实存在，避免把资料挂到虚构岗位。
+ * 红线：入库不再由用户选择部门；产品类别必须真实存在，避免把资料挂到不存在的类别。
  */
 async function resolveIngestTarget(
   context: UserContext,
   options: IngestOptions,
-): Promise<{ departmentId: string; roleKey: string }> {
-  const activeDepartmentId = context.activeDepartmentId;
-  if (!activeDepartmentId) {
+): Promise<{ departmentId: string; categoryId: string }> {
+  const departmentId = context.activeDepartmentId;
+  if (!departmentId) {
     throw new Error("当前账号没有有效部门上下文，无法入库");
   }
 
-  const requestedDepartment = (options.departmentId ?? "").trim();
-  const departmentId = requestedDepartment || activeDepartmentId;
-  if (context.accessLevel !== "L1" && departmentId !== activeDepartmentId) {
-    throw new Error("无权限写入该部门：请先切换到该部门再上传");
-  }
-
-  const requestedRole = (options.roleKey ?? "").trim().slice(0, 64);
+  const requestedCategory = (options.categoryId ?? "").trim().slice(0, 64);
 
   return withUserContext(context, async (client) => {
     const department = await client.query<{ id: string }>(
@@ -162,25 +152,19 @@ async function resolveIngestTarget(
       [departmentId],
     );
     if (!department.rows[0]) {
-      throw new Error("目标部门不存在或无权访问");
+      throw new Error("当前部门不存在或无权访问");
     }
 
-    let roleKey = "";
-    if (requestedRole) {
-      const role = await client.query<{ exists: boolean }>(
-        `select exists(
-           select 1 from memberships
-            where department_id = $1 and status = 'active' and trim(position) = $2
-         ) as exists`,
-        [departmentId, requestedRole],
-      );
-      if (!role.rows[0]?.exists) {
-        throw new Error(`岗位「${requestedRole}」在该部门不存在或已停用`);
+    let categoryId = "";
+    if (requestedCategory) {
+      const categories = await loadCategoryIndex(client);
+      if (!categories.byId.has(requestedCategory)) {
+        throw new Error("产品类别不存在或已删除，请重新选择");
       }
-      roleKey = requestedRole;
+      categoryId = requestedCategory;
     }
 
-    return { departmentId, roleKey };
+    return { departmentId, categoryId };
   });
 }
 
@@ -205,26 +189,18 @@ export async function ingestUpload(
   const results: IngestFileResult[] = [];
   const prepared: PreparedDocument[] = [];
 
-  // 0. 冻结落盘维度：部门 slug + 目标岗位 + 目标标准目录
+  // 0. 冻结落盘维度：部门 slug + 目标产品类别 + 目标标准目录
   const scope = await withUserContext(context, async (client) => {
     const department = await client.query<{ slug: string }>(
       `select slug from departments where id = $1`,
       [departmentId],
     );
-    const membership = await client.query<{ position: string | null }>(
-      `select position from memberships
-        where user_id = $1 and department_id = $2 and status = 'active'
-        limit 1`,
-      [context.userId, departmentId],
-    );
     return {
       departmentSlug: department.rows[0]?.slug ?? departmentId.slice(0, 8),
-      // 目录预填的岗位优先；否则取上传者在该部门的在职岗位
-      role: target.roleKey || (membership.rows[0]?.position ?? "").trim(),
     };
   });
 
-  const roleKey = scope.role;
+  const categoryId = target.categoryId;
   const folderKey: FolderKey = isUploadableFolder(options.folderKey)
     ? options.folderKey
     : DEFAULT_DOCUMENT_FOLDER;
@@ -259,10 +235,10 @@ export async function ingestUpload(
     }
 
     const sha256 = createHash("sha256").update(input.bytes).digest("hex");
-    // 物理路径：public/uploads/{部门}/{岗位}/{标准目录}/{sha8}-文件名
+    // 物理路径：public/uploads/{部门}/{类别短码}/{标准目录}/{sha8}-文件名（未分类落 unassigned）
     const storageKey = uploadKey({
       department: scope.departmentSlug,
-      role: roleKey,
+      role: categoryId ? categoryId.slice(0, 8) : "",
       folder: folderKey,
       filename: `${sha256.slice(0, 8)}-${path.basename(input.name)}`,
     });
@@ -436,12 +412,11 @@ export async function ingestUpload(
     counts.skipped += skippedCount;
     counts.errors += errorCount;
 
-    // 共享范围：L1 直接生效；其他人只提交申请，审批前保持部门隔离
-    const sharedScope = options.scope === "shared";
-    const directShare = sharedScope && context.accessLevel === "L1";
-    const pendingShare = sharedScope && !directShare;
+    // 共享范围：默认公司共享；L1 直接生效，其他人只提交申请，审批前保持部门隔离
+    const directShare = context.accessLevel === "L1";
+    const pendingShare = !directShare;
     const shareVisibility = directShare ? "shared" : "department";
-    const shareState = directShare ? "approved" : pendingShare ? "pending_approval" : "none";
+    const shareState = directShare ? "approved" : "pending_approval";
 
     for (const item of fresh) {
       const asset = await client.query<{ id: string }>(
@@ -462,7 +437,7 @@ export async function ingestUpload(
 
       const document = await client.query<{ id: string }>(
         `insert into documents
-           (tenant_id, department_id, asset_id, ingest_run_id, title, mime, role_key, folder_key,
+           (tenant_id, department_id, asset_id, ingest_run_id, title, mime, product_category_id, folder_key,
             page_count, char_count, status, sha256,
             visibility, share_status, share_requested_by, share_requested_at,
             share_reviewed_by, share_reviewed_at)
@@ -476,7 +451,7 @@ export async function ingestUpload(
           createdRunId,
           item.input.name,
           item.input.mime || "application/octet-stream",
-          roleKey || null,
+          categoryId || null,
           folderKey,
           item.pageCount,
           item.charCount,
@@ -602,7 +577,7 @@ export async function ingestUpload(
     });
 
     // 共享范围单独留痕：审批人需要在审计里看到「谁把什么传进了共享区」
-    if (sharedScope && fresh.length > 0) {
+    if (fresh.length > 0) {
       await auditInTx(client, context, {
         actorUserId: context.userId,
         action: pendingShare ? "knowledge.share_requested" : "knowledge.document_shared",
@@ -623,7 +598,7 @@ export async function ingestUpload(
             run_id: createdRunId,
             department_id: departmentId,
             counts,
-            scope: sharedScope ? "shared" : "department",
+            scope: "shared",
           }),
         ]);
       } catch (error) {
@@ -633,6 +608,10 @@ export async function ingestUpload(
     }
 
     return createdRunId;
+  }).catch(async (error: unknown) => {
+    // 文件先于事务落盘：事务失败时清掉本批新文件，避免留下无记录的孤儿文件
+    await Promise.allSettled(fresh.map((item) => deleteObject(item.storageKey)));
+    throw error;
   });
 
   return { runId, counts, files: results };

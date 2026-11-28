@@ -55,10 +55,13 @@ export function AccountInsuranceTab({
   accountId,
   rows,
   canWrite,
+  canReveal,
 }: {
   accountId: string;
   rows: CreditInsuranceRow[];
   canWrite: boolean;
+  /** 中信保限额属于 trade:credit_read 敏感数据，无权限时不下发也不渲染 */
+  canReveal: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -128,6 +131,9 @@ export function AccountInsuranceTab({
           ) : null}
         </div>
       </div>
+      {!canReveal ? (
+        <EmptyState>当前账号没有查看信用额度的权限。</EmptyState>
+      ) : (
       <div className="overflow-x-auto">
           <table className="w-full border-collapse text-[12px]">
             <thead>
@@ -203,6 +209,7 @@ export function AccountInsuranceTab({
             </tbody>
           </table>
       </div>
+      )}
 
       <Modal
         open={editorOpen}

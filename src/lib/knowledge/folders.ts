@@ -29,8 +29,9 @@ export const DEFAULT_CARD_FOLDER: FolderKey = "02-cards";
 /**
  * 事实问答的召回目录白名单。
  *
- * 05-经验蒸馏 / 08-复盘归档 是「经验与总结」，不是可引用的事实依据，
- * 必须在事实问答里显式排除；经验检索通道另行传 {05-distill}（可选加 08）。
+ * 05-经验蒸馏 是「经验与总结」，不是可引用的事实依据，必须在事实问答里显式排除；
+ * 08-复盘归档 已纳入事实问答（复盘结论同样是可核对的业务事实），
+ * 经验检索通道另行传 {05-distill}（可选加 08）。
  */
 export const FACT_FOLDERS: readonly FolderKey[] = [
   "02-cards",
@@ -38,6 +39,7 @@ export const FACT_FOLDERS: readonly FolderKey[] = [
   "04-cases",
   "06-templates",
   "07-training",
+  "08-retro",
 ];
 
 export function isFolderKey(value: string | undefined | null): value is FolderKey {

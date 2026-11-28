@@ -18,10 +18,14 @@ export async function findCrmTarget(
     return null;
   }
   const contact = await client.query<{ id: string; account_id: string }>(
-    `select id, account_id
-       from crm_contacts
-      where lower(email) = any ($1::text[])
-      order by created_at desc
+    // 合并后源档案已归档：留在源档案上的重复联系人不能继续命中，
+    // 否则新邮件会归到已归档客户，联系记录也不会出现在主档案时间线里。
+    `select c.id, c.account_id
+       from crm_contacts c
+       join crm_accounts a on a.id = c.account_id
+      where lower(c.email) = any ($1::text[])
+        and a.archived_at is null
+      order by c.created_at desc
       limit 1`,
     [lowered],
   );

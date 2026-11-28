@@ -79,6 +79,7 @@ const IMPORT_COLUMNS: { key: string; label: string }[] = [
   { key: "length", label: "长" },
   { key: "width", label: "宽" },
   { key: "height", label: "高" },
+  { key: "volume", label: "体积(CBM)" },
   { key: "grossWeight", label: "毛重" },
   { key: "netWeight", label: "净重" },
   { key: "qtyPerCarton", label: "每箱数量" },
@@ -185,6 +186,13 @@ export async function importCustomerProducts(
           const length = optionalNumber(pick(row, "length"), "长", 999999);
           const width = optionalNumber(pick(row, "width"), "宽", 999999);
           const height = optionalNumber(pick(row, "height"), "高", 999999);
+          // 立方数留空时按 长×宽×高(cm)/1,000,000 自动换算
+          const explicitVolume = optionalNumber(pick(row, "volume"), "体积", 999999);
+          const volume =
+            explicitVolume ??
+            (length !== null && width !== null && height !== null
+              ? Number(((length * width * height) / 1_000_000).toFixed(6))
+              : null);
           const grossWeight = optionalNumber(pick(row, "grossWeight"), "毛重", 999999999);
           const netWeight = optionalNumber(pick(row, "netWeight"), "净重", 999999999);
           const qtyPerCarton = optionalNumber(pick(row, "qtyPerCarton"), "每箱数量", 999999999);
@@ -203,9 +211,9 @@ export async function importCustomerProducts(
               `update crm_customer_products
                   set customer_name = $1, price = $2, currency = $3, valid_from = $4,
                       valid_until = $5, packaging = $6, length = $7, width = $8,
-                      height = $9, gross_weight = $10, net_weight = $11,
-                      qty_per_carton = $12, remark = $13, updated_at = now()
-                where id = $14 and account_id = $15 and tenant_id = $16`,
+                      height = $9, volume = $10, gross_weight = $11, net_weight = $12,
+                      qty_per_carton = $13, remark = $14, updated_at = now()
+                where id = $15 and account_id = $16 and tenant_id = $17`,
               [
                 customerName || null,
                 price,
@@ -216,6 +224,7 @@ export async function importCustomerProducts(
                 length,
                 width,
                 height,
+                volume,
                 grossWeight,
                 netWeight,
                 qtyPerCarton,
@@ -231,11 +240,11 @@ export async function importCustomerProducts(
               `insert into crm_customer_products (
                  tenant_id, department_id, account_id, product_id, customer_sku, customer_name,
                  price, currency, valid_from, valid_until, packaging, length, width, height,
-                 gross_weight, net_weight, qty_per_carton, remark, created_by
+                 volume, gross_weight, net_weight, qty_per_carton, remark, created_by
                ) values (
                  $1, $2, $3, $4, $5, $6,
                  $7, $8, $9, $10, $11, $12, $13, $14,
-                 $15, $16, $17, $18, $19
+                 $15, $16, $17, $18, $19, $20
                )`,
               [
                 context.tenantId,
@@ -252,6 +261,7 @@ export async function importCustomerProducts(
                 length,
                 width,
                 height,
+                volume,
                 grossWeight,
                 netWeight,
                 qtyPerCarton,
@@ -303,6 +313,7 @@ export interface CustomerProductInput {
   length: string;
   width: string;
   height: string;
+  volume: string;
   grossWeight: string;
   netWeight: string;
   qtyPerCarton: string;
@@ -376,6 +387,13 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
     const length = optionalNumber(input.length, "长", 999999);
     const width = optionalNumber(input.width, "宽", 999999);
     const height = optionalNumber(input.height, "高", 999999);
+    // 立方数：允许人工微调；未填时按 长×宽×高(cm)/1,000,000 自动换算
+    const explicitVolume = optionalNumber(input.volume, "立方数", 999999);
+    const volume =
+      explicitVolume ??
+      (length !== null && width !== null && height !== null
+        ? Number(((length * width * height) / 1_000_000).toFixed(6))
+        : null);
     const grossWeight = optionalNumber(input.grossWeight, "毛重", 999999999);
     const netWeight = optionalNumber(input.netWeight, "净重", 999999999);
     const qtyPerCarton = optionalNumber(input.qtyPerCarton, "每箱数量", 999999999);
@@ -423,9 +441,9 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
           `update crm_customer_products
               set product_id = $1, customer_sku = $2, customer_name = $3, price = $4,
                   currency = $5, valid_from = $6, valid_until = $7, packaging = $8,
-                  length = $9, width = $10, height = $11, gross_weight = $12,
-                  net_weight = $13, qty_per_carton = $14, remark = $15, updated_at = now()
-            where id = $16 and account_id = $17 and tenant_id = $18`,
+                  length = $9, width = $10, height = $11, volume = $12, gross_weight = $13,
+                  net_weight = $14, qty_per_carton = $15, remark = $16, updated_at = now()
+            where id = $17 and account_id = $18 and tenant_id = $19`,
           [
             productId || null,
             customerSku || null,
@@ -438,6 +456,7 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
             length,
             width,
             height,
+            volume,
             grossWeight,
             netWeight,
             qtyPerCarton,
@@ -455,11 +474,11 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
           `insert into crm_customer_products (
              tenant_id, department_id, account_id, product_id, customer_sku, customer_name,
              price, currency, valid_from, valid_until, packaging, length, width, height,
-             gross_weight, net_weight, qty_per_carton, remark, created_by
+             volume, gross_weight, net_weight, qty_per_carton, remark, created_by
            ) values (
              $1, $2, $3, $4, $5, $6,
              $7, $8, $9, $10, $11, $12, $13, $14,
-             $15, $16, $17, $18, $19
+             $15, $16, $17, $18, $19, $20
            ) returning id`,
           [
             context.tenantId,
@@ -476,6 +495,7 @@ export async function saveCustomerProduct(input: CustomerProductInput): Promise<
             length,
             width,
             height,
+            volume,
             grossWeight,
             netWeight,
             qtyPerCarton,

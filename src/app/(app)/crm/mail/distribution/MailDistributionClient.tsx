@@ -24,6 +24,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
+
 import type {
   MailDistributionKeywordItem,
   MailDistributionMessageItem,
@@ -47,8 +48,7 @@ import {
 
 const panel =
   "overflow-hidden rounded-2xl border border-hairline bg-white shadow-card";
-const searchField =
-  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const searchField = "ui-control ui-search w-full pr-3";
 const rowAction =
   "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40";
 const LIST_GRID =

@@ -10,6 +10,11 @@ import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { archiveInteraction, findCrmTarget } from "@/lib/mail/archive";
+import {
+  mailAttachmentKey,
+  putMailAttachment,
+  readMailAttachment,
+} from "@/lib/mail/attachments";
 import { normalizeMailText, sanitizeMailHtml, sanitizeRichMailHtml } from "@/lib/mail/sanitize";
 import { recordSyncFailure, syncAccountMailboxes } from "@/lib/mail/sync-store";
 import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
@@ -18,7 +23,8 @@ import { errorMessage, log } from "@/lib/logger";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 import { decryptSecret } from "@/lib/settings/crypto";
-import { deleteObject } from "@/lib/storage/local";
+import { assertQuoteFileKey } from "@/lib/storage/layout";
+import { deleteObject, getObject } from "@/lib/storage/local";
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -198,6 +204,49 @@ async function readAttachments(formData: FormData): Promise<PreparedAttachment[]
   return prepared;
 }
 
+/** 报价单已落盘导出的附件引用（前端只回传 storageKey / 名称，字节由服务端按归属读取） */
+interface QuoteAttachmentRef {
+  name: string;
+  mime: string;
+  sizeBytes: number;
+  storageKey: string;
+}
+
+function parseQuoteAttachments(raw: unknown): QuoteAttachmentRef[] {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("报价单附件参数格式不正确");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("报价单附件参数格式不正确");
+  }
+  const items: QuoteAttachmentRef[] = [];
+  for (const entry of parsed.slice(0, MAX_ATTACHMENTS)) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+    const source = entry as Record<string, unknown>;
+    const storageKey = typeof source.storageKey === "string" ? source.storageKey.trim() : "";
+    const name = typeof source.name === "string" ? source.name.trim() : "";
+    if (!storageKey || !name) {
+      continue;
+    }
+    items.push({
+      name: name.slice(0, 200),
+      storageKey,
+      mime: typeof source.mime === "string" ? source.mime : "application/pdf",
+      sizeBytes: Number(source.sizeBytes ?? 0) || 0,
+    });
+  }
+  return items;
+}
+
 /** 发信：事务外 SMTP，成功后落邮件、附件元数据、联系记录与审计 */
 export async function sendMail(formData: FormData): Promise<ActionResult> {
   try {
@@ -247,10 +296,137 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
     // 送达回执为可选项：请求头能否生效取决于对方服务器是否支持 DSN
     const dsnRequested = text(formData.get("dsnRequested")) === "1";
     const mdnRequested = text(formData.get("mdnRequested")) === "1";
+    // 定时发信：合法时落 outbox，由后台 runner 到点发送；缺省则立即发送
+    const rawScheduled = text(formData.get("scheduledAt"));
+    let scheduledAt: string | null = null;
+    if (rawScheduled) {
+      const when = new Date(rawScheduled);
+      if (Number.isNaN(when.getTime())) {
+        throw new Error("定时发送时间格式不正确");
+      }
+      const now = Date.now();
+      if (when.getTime() < now + 60_000) {
+        throw new Error("定时发送时间需晚于当前时间至少 1 分钟");
+      }
+      if (when.getTime() > now + 30 * 24 * 3600 * 1000) {
+        throw new Error("定时发送时间不能超过 30 天");
+      }
+      scheduledAt = when.toISOString();
+    }
     // 写邮件时插入过带图片的签名，才把这张图内嵌进正文
     const rawSignatureId = text(formData.get("signatureId"));
     const signatureId = rawSignatureId && UUID_PATTERN.test(rawSignatureId) ? rawSignatureId : "";
+    const rawForwardId = text(formData.get("forwardMessageId"));
+    const forwardMessageId = rawForwardId && UUID_PATTERN.test(rawForwardId) ? rawForwardId : "";
     const attachments = await readAttachments(formData);
+
+    // 转发：把原邮件附件读成字节，重新落盘到新邮件，避免与原邮件共用存储 key
+    if (forwardMessageId) {
+      const forwarded = await withUserContext(context, async (client) => {
+        const { rows } = await client.query<{
+          filename: string;
+          mime: string | null;
+          storage_key: string;
+          size_bytes: string | number;
+          sha256: string | null;
+        }>(
+          `select filename, mime, storage_key, size_bytes, sha256
+             from mail_attachments
+            where message_id = $1 and tenant_id = $2
+            order by created_at`,
+          [forwardMessageId, context.tenantId],
+        );
+        return rows;
+      });
+      let totalBytes = attachments.reduce((sum, item) => sum + item.bytes.byteLength, 0);
+      for (const row of forwarded) {
+        if (attachments.length >= MAX_ATTACHMENTS) {
+          break;
+        }
+        const size = Number(row.size_bytes ?? 0);
+        if (size > MAX_ATTACHMENT_BYTES || totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES) {
+          continue;
+        }
+        try {
+          const object = await readMailAttachment(row.storage_key);
+          attachments.push({
+            filename: row.filename,
+            mime: row.mime || object.contentType || "application/octet-stream",
+            bytes: object.body,
+            sha256: row.sha256 || createHash("sha256").update(object.body).digest("hex"),
+          });
+          totalBytes += object.body.byteLength;
+        } catch {
+          // 单个附件读取失败时跳过，不阻塞发送
+        }
+      }
+    }
+
+    // 报价来源：前端可能绕过页面伪造，服务端只要带有 quoteId 就必须复核审批状态
+    const rawQuoteId = text(formData.get("quoteId"));
+    const quoteId = rawQuoteId && UUID_PATTERN.test(rawQuoteId) ? rawQuoteId : "";
+    const quoteAttachments = quoteId ? parseQuoteAttachments(formData.get("quoteAttachments")) : [];
+    if (quoteId) {
+      await withUserContext(context, async (client) => {
+        const { rows } = await client.query<{
+          department_id: string;
+          sales_user_id: string | null;
+          approval_status: string | null;
+        }>(
+          `select department_id, sales_user_id, approval_status
+             from quotes
+            where id = $1 and tenant_id = $2`,
+          [quoteId, context.tenantId],
+        );
+        const quote = rows[0];
+        if (!quote) {
+          throw new Error("报价单不存在或你无权发送");
+        }
+        await requireContextPermission(client, context, "trade:quote_read", {
+          kind: "quote",
+          id: quoteId,
+          departmentId: quote.department_id,
+          ownerUserId: quote.sales_user_id,
+        });
+        // 未审批不得对外发送；L1 例外（与报价页、发送接口口径一致）
+        if (quote.approval_status !== "approved" && context.accessLevel !== "L1") {
+          throw new Error("该报价单尚未审批通过，不能发送报价邮件（L1 除外）");
+        }
+      });
+    }
+    if (quoteId && quoteAttachments.length > 0) {
+      const seenNames = new Set(attachments.map((item) => item.filename));
+      const seenKeys = new Set<string>();
+      for (const ref of quoteAttachments) {
+        if (attachments.length >= MAX_ATTACHMENTS) {
+          break;
+        }
+        if (seenKeys.has(ref.storageKey) || seenNames.has(ref.name)) {
+          continue;
+        }
+        seenKeys.add(ref.storageKey);
+        let object: { body: Uint8Array; contentType: string };
+        try {
+          const key = assertQuoteFileKey(ref.storageKey, context.tenantId, quoteId, "exports");
+          object = await getObject(key);
+        } catch {
+          throw new Error("报价单附件不存在或已被清理，请从报价页面重新发起发送");
+        }
+        const totalBytes =
+          attachments.reduce((sum, item) => sum + item.bytes.byteLength, 0) + object.body.byteLength;
+        if (object.body.byteLength > MAX_ATTACHMENT_BYTES || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+          throw new Error("报价单 PDF 附件超过大小限制，请压缩后再发送");
+        }
+        const filename = ref.name.replace(/[\\/]/g, "_").slice(0, 200) || "Quotation.pdf";
+        attachments.push({
+          filename,
+          mime: ref.mime || object.contentType || "application/pdf",
+          bytes: object.body,
+          sha256: createHash("sha256").update(object.body).digest("hex"),
+        });
+        seenNames.add(filename);
+      }
+    }
 
     const loaded = await withUserContext(context, async (client) => {
       const account = await loadSendAccount(client, context, accountId);
@@ -287,6 +463,131 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
           };
       return { account, secret, draft, signature: signature.rows[0] ?? null };
     });
+
+    // 定时发信：附件先落盘，邮件落 outbox（到点由后台 runner 复用同一行发送）
+    if (scheduledAt) {
+      const outboxId = loaded.draft?.id ?? randomUUID();
+      const storedKeys: { key: string; item: PreparedAttachment }[] = [];
+      try {
+        for (const item of attachments) {
+          const key = mailAttachmentKey({
+            accountId,
+            messageId: outboxId,
+            filename: item.filename,
+            sha256: item.sha256,
+          });
+          await putMailAttachment(key, item.bytes);
+          storedKeys.push({ key, item });
+        }
+        const outboxAttachments = storedKeys.map(({ key, item }) => ({
+          filename: item.filename,
+          mime: item.mime,
+          sha256: item.sha256,
+          sizeBytes: item.bytes.byteLength,
+          storageKey: key,
+        }));
+
+        await withUserContext(context, async (client) => {
+          if (loaded.draft) {
+            const updated = await client.query(
+              `update mail_messages
+                  set account_id = $1, from_addr = $2, to_addrs = $3::text[], cc_addrs = $4::text[],
+                      bcc_addrs = $5::text[], subject = $6, body_text = $7, body_html = $8,
+                      direction = 'out', folder = 'outbox', is_read = true, thread_key = $9,
+                      dsn_requested = $10, mdn_requested = $11, scheduled_at = $12::timestamptz,
+                      created_by = $13, signature_id = $14, outbox_attachments = $15::jsonb,
+                      crm_account_id = $18, crm_contact_id = $19,
+                      outbox_attempts = 0, outbox_error = null
+                where id = $16 and tenant_id = $17 and folder in ('draft', 'outbox')`,
+              [
+                accountId,
+                loaded.account.email,
+                to,
+                cc,
+                bcc,
+                subject,
+                body,
+                bodyHtml || null,
+                threadKey,
+                dsnRequested,
+                mdnRequested,
+                scheduledAt,
+                context.userId,
+                signatureId || null,
+                JSON.stringify(outboxAttachments),
+                outboxId,
+                context.tenantId,
+                crmAccountId || null,
+                crmContactId || null,
+              ],
+            );
+            if ((updated.rowCount ?? 0) === 0) {
+              throw new Error("草稿状态已变化，请刷新后重新设置定时发信");
+            }
+          } else {
+            await client.query(
+              `insert into mail_messages
+                 (id, tenant_id, account_id, message_id, thread_key, direction, folder, from_addr,
+                  to_addrs, cc_addrs, bcc_addrs, subject, body_text, body_html, is_read,
+                  has_attachments, dsn_requested, mdn_requested, scheduled_at, created_by,
+                  signature_id, outbox_attachments, crm_account_id, crm_contact_id)
+               values ($1, $2, $3, $4, $5, 'out', 'outbox', $6, $7::text[], $8::text[], $9::text[],
+                       $10, $11, $12, true, $13, $14, $15, $16::timestamptz, $17, $18, $19::jsonb,
+                       $20, $21)`,
+              [
+                outboxId,
+                context.tenantId,
+                accountId,
+                `outbox-${outboxId}@local`,
+                threadKey,
+                loaded.account.email,
+                to,
+                cc,
+                bcc,
+                subject,
+                body,
+                bodyHtml || null,
+                outboxAttachments.length > 0,
+                dsnRequested,
+                mdnRequested,
+                scheduledAt,
+                context.userId,
+                signatureId || null,
+                JSON.stringify(outboxAttachments),
+                crmAccountId || null,
+                crmContactId || null,
+              ],
+            );
+          }
+
+          await auditInTx(client, context, {
+            actorUserId: context.userId,
+            departmentId: loaded.account.department_id,
+            action: "mail.scheduled",
+            targetType: "mail_message",
+            targetId: outboxId,
+            payload: {
+              accountEmail: loaded.account.email,
+              subject,
+              to: to.length,
+              attachments: outboxAttachments.length,
+              scheduledAt,
+            },
+          });
+        });
+      } catch (error) {
+        for (const stored of storedKeys) {
+          await deleteObject(stored.key).catch(() => undefined);
+        }
+        throw error;
+      }
+
+      refresh();
+      return {
+        ok: true,
+        message: `已加入定时发信，将于 ${new Date(scheduledAt).toLocaleString("zh-CN")} 由后台发送`,
+      };
+    }
 
     const result = await sendMailCore({
       context,
@@ -341,6 +642,9 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
       throw new Error("正文过长");
     }
     const body = rawBody.replace(/\r\n/g, "\n");
+    // 草稿同样保留富文本正文，打开后仍能还原排版
+    const rawDraftHtml = typeof formData.get("bodyHtml") === "string" ? String(formData.get("bodyHtml")) : "";
+    const bodyHtml = rawDraftHtml.trim() ? sanitizeRichMailHtml(rawDraftHtml).trim() : "";
     const rawDraftId = text(formData.get("draftId"));
     const draftId = rawDraftId && UUID_PATTERN.test(rawDraftId) ? rawDraftId : "";
     const rawThreadKey = text(formData.get("threadKey"));
@@ -361,9 +665,9 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
           `update mail_messages
               set account_id = $1, from_addr = $2, to_addrs = $3::text[], cc_addrs = $4::text[],
                   bcc_addrs = $5::text[], subject = $6, body_text = $7, folder = 'draft', is_read = true,
-                  thread_key = $10, dsn_requested = $11, mdn_requested = $12
+                  thread_key = $10, dsn_requested = $11, mdn_requested = $12, body_html = $13
             where id = $8 and tenant_id = $9 and folder in ('draft', 'outbox')`,
-          [accountId, account.email, to, cc, bcc, subject, body, draftId, context.tenantId, threadKey, dsnRequested, mdnRequested],
+          [accountId, account.email, to, cc, bcc, subject, body, draftId, context.tenantId, threadKey, dsnRequested, mdnRequested, bodyHtml || null],
         );
         updated = (result.rowCount ?? 0) > 0;
       }
@@ -373,10 +677,10 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
         await client.query(
           `insert into mail_messages
              (id, tenant_id, account_id, message_id, thread_key, direction, folder, from_addr,
-              to_addrs, cc_addrs, bcc_addrs, subject, body_text, is_read, has_attachments,
+              to_addrs, cc_addrs, bcc_addrs, subject, body_text, body_html, is_read, has_attachments,
               dsn_requested, mdn_requested)
            values ($1, $2, $3, $4, $5, 'out', 'draft', $6, $7::text[], $8::text[], $9::text[],
-                   $10, $11, true, false, $12, $13)`,
+                   $10, $11, $14, true, false, $12, $13)`,
           [
             savedId,
             context.tenantId,
@@ -391,6 +695,7 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
             body,
             dsnRequested,
             mdnRequested,
+            bodyHtml || null,
           ],
         );
       }
@@ -853,7 +1158,7 @@ export async function blockMailSender(input: {
 }
 
 /** 打开邮件详情并标记已读；正文在服务端完成 XSS 清洗 */
-export async function openMailMessage(input: { id: string }): Promise<
+export async function openMailMessage(input: { id: string; markRead?: boolean }): Promise<
   { ok: true; message: string; detail: MailMessageDetail } | { ok: false; message: string }
 > {
   try {
@@ -916,7 +1221,7 @@ export async function openMailMessage(input: { id: string }): Promise<
         throw new Error("邮件不存在或你无权查看");
       }
 
-      if (row.folder === "inbox" && !row.is_read) {
+      if (row.folder === "inbox" && !row.is_read && input.markRead !== false) {
         const marked = await client.query<{ affected: number }>(
           "select app.mail_messages_set_read($1::uuid[], true) as affected",
           [[id]],

@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { unrepliedMailCondition } from "@/lib/mail/unreplied";
@@ -8,7 +8,6 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { parseWidgetPrefs, WORKBENCH_PAGE_KEY } from "./widgets";
 import { WorkbenchClient } from "./WorkbenchClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -49,7 +48,7 @@ export default async function WorkbenchPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看工作台。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看工作台。</div>
       </section>
     );
   }

@@ -5,7 +5,18 @@ import { headers } from "next/headers";
 import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
+import {
+  buildMergeChanges,
+  sanitizeMergeChoices,
+  summarizeMerge,
+  type MergeStats,
+} from "@/lib/crm/account-merge";
 import { scoreIcp } from "@/lib/crm/icp";
+import {
+  normalizeSocialLinks,
+  socialLinksSummary,
+  type SocialLink,
+} from "@/lib/crm/social-links";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
@@ -69,6 +80,7 @@ const ACCOUNT_FIELDS: Record<string, string> = {
   country: "国家 / 地区",
   address: "地址",
   email: "电子邮箱",
+  phone: "电话",
   website: "公司网址",
   fax: "传真",
   postal_code: "邮政编码",
@@ -90,6 +102,7 @@ const ACCOUNT_FIELDS: Record<string, string> = {
   required_quality: "质量要求",
   traffic_content: "流量内容",
   analysis: "分析与备注",
+  inquiry_content: "询盘内容",
   contact_status: "联系状态",
   deal_status: "成交状态",
 };
@@ -101,15 +114,22 @@ function text(value: unknown): string {
 export async function createAccount(input: {
   name: string;
   companyName: string;
+  /** 国家 / 地区：customer_region 字典编码（rg_<ISO2>），同时写 region 与 country，保持两列口径一致 */
   region: string;
-  country: string;
   source: string;
   grade: string;
   customerType: string;
   email: string;
   website: string;
-  phoneNote: string;
+  /** 电话：客户档案与建档时生成的默认联系人同时写入；座机/区号/分机等格式原样保存 */
+  phone: string;
+  /** 客户分析与备注 */
+  analysis: string;
+  /** 询盘内容（新增必填） */
+  inquiryContent: string;
   product: string;
+  /** 社媒链接（JSONB 数组，服务端再归一化一次） */
+  socialLinks: SocialLink[];
 }): Promise<AccountActionResult> {
   try {
     const session = await requireSession();
@@ -127,6 +147,10 @@ export async function createAccount(input: {
     if (!EMAIL_PATTERN.test(email)) {
       throw new Error("邮箱格式不正确");
     }
+    const source = input.source.trim();
+    if (!source) {
+      throw new Error("客户来源必填");
+    }
     const grade = input.grade.trim().toUpperCase();
     if (!GRADE_VALUES.includes(grade)) {
       throw new Error("客户等级必须从 A / B / C / D 中选择");
@@ -135,6 +159,19 @@ export async function createAccount(input: {
     if (!customerType) {
       throw new Error("客户类型必填");
     }
+    const inquiryContent = input.inquiryContent.trim();
+    if (!inquiryContent) {
+      throw new Error("询盘内容必填");
+    }
+    if (inquiryContent.length > 4000) {
+      throw new Error("询盘内容不超过 4000 字符");
+    }
+    const analysis = input.analysis.trim();
+    const country = input.region.trim();
+    if (!country) {
+      throw new Error("国家 / 地区必填");
+    }
+    const socialLinks = normalizeSocialLinks(input.socialLinks);
     const nameNorm = normalizeName(name);
     const departmentId = context.activeDepartmentId;
     if (!departmentId) {
@@ -180,14 +217,14 @@ export async function createAccount(input: {
       const inserted = await client.query<{ id: string }>(
         `insert into crm_accounts (
            tenant_id, department_id, code, name, name_norm,
-           company_name, region, country, email, website,
+           company_name, region, country, email, website, phone,
            source, grade, customer_type, interested_products, analysis,
-           owner_user_id, created_by, icp_score
+           inquiry_content, social_links, owner_user_id, created_by, icp_score
          ) values (
            $1, $2, $3, $4, $5,
-           $6, $7, $8, $9, $10,
+           $6, $7, $7, $8, $9, $10,
            $11, $12, $13, $14, $15,
-           $16, $16, $17
+           $16, $17::jsonb, $18, $18, $19
          )
          returning id`,
         [
@@ -197,21 +234,19 @@ export async function createAccount(input: {
           name,
           nameNorm,
           input.companyName.trim() || null,
-          input.region.trim() || null,
-          input.country.trim() || null,
+          country || null,
           email,
           input.website.trim() || null,
-          input.source.trim() || null,
+          input.phone.trim() || null,
+          source,
           grade,
           customerType,
           input.product.trim() || null,
-          input.phoneNote.trim(),
+          analysis || null,
+          inquiryContent,
+          JSON.stringify(socialLinks),
           context.userId,
-          scoreIcp({
-            grade,
-            customerType,
-            source: input.source,
-          }),
+          scoreIcp({ grade, customerType, source }),
         ],
       );
 
@@ -221,9 +256,17 @@ export async function createAccount(input: {
       if (accountId) {
         await client.query(
           `insert into crm_contacts (
-             tenant_id, department_id, account_id, name, email, is_primary, created_by
-           ) values ($1, $2, $3, $4, $5, true, $6)`,
-          [context.tenantId, departmentId, accountId, name, email, context.userId],
+             tenant_id, department_id, account_id, name, email, phone, is_primary, created_by
+           ) values ($1, $2, $3, $4, $5, $6, true, $7)`,
+          [
+            context.tenantId,
+            departmentId,
+            accountId,
+            name,
+            email,
+            input.phone.trim() || null,
+            context.userId,
+          ],
         );
       }
 
@@ -233,7 +276,11 @@ export async function createAccount(input: {
         action: "crm.account.created",
         targetType: "crm_account",
         targetId: accountId,
-        payload: { name, code },
+        payload: {
+          name,
+          code,
+          socialLinks: socialLinks.length,
+        },
       });
     });
 
@@ -249,6 +296,8 @@ export async function createAccount(input: {
 export async function updateAccount(input: {
   accountId: string;
   fields: Record<string, string>;
+  /** 社媒链接：传入即以整组覆盖，不传则不改动 */
+  socialLinks?: SocialLink[];
 }): Promise<AccountActionResult> {
   try {
     const session = await requireSession();
@@ -267,21 +316,21 @@ export async function updateAccount(input: {
       .filter(([key]) => Object.prototype.hasOwnProperty.call(ACCOUNT_FIELDS, key))
       .map(([key, value]) => ({ key, value: text(value) }));
 
-    if (changes.length === 0) {
+    if (changes.length === 0 && input.socialLinks === undefined) {
       throw new Error("没有可保存的字段");
     }
 
     let saved = 0;
     await withUserContext(context, async (client) => {
       const before = await client.query<
-        Record<string, string | null> & { department_id: string; owner_user_id: string | null }
+        Record<string, unknown> & { department_id: string; owner_user_id: string | null }
       >(
         `select department_id, owner_user_id, name, company_name, region, country, address, email, website,
-                fax, postal_code, sales_region, enterprise_type, brand, sales_channel, source,
+                phone, fax, postal_code, sales_region, enterprise_type, brand, sales_channel, source,
                 grade, customer_type, main_products, interested_products, competitors,
                 annual_revenue, employee_count, founded_year, market_contact,
-                purchase_frequency, required_quality, traffic_content, analysis,
-                contact_status, deal_status
+                purchase_frequency, required_quality, traffic_content, analysis, inquiry_content,
+                social_links, contact_status, deal_status
            from crm_accounts
           where id = $1
             and archived_at is null`,
@@ -311,6 +360,10 @@ export async function updateAccount(input: {
             throw new Error("邮箱格式不正确");
           }
         }
+        // 国家 / 地区必填：历史档案为空时也必须在本次保存中补齐
+        if (change.key === "region" && !change.value) {
+          throw new Error("国家 / 地区必填");
+        }
         if (change.key === "grade") {
           change.value = change.value.toUpperCase();
           if (!GRADE_VALUES.includes(change.value)) {
@@ -320,6 +373,9 @@ export async function updateAccount(input: {
         if (change.key === "customer_type" && !change.value) {
           throw new Error("客户类型必填");
         }
+        if (change.key === "inquiry_content" && change.value.length > 4000) {
+          throw new Error("询盘内容不超过 4000 字符");
+        }
         if (change.key === "contact_status" && !CONTACT_STATUS.includes(change.value)) {
           throw new Error("联系状态取值非法");
         }
@@ -328,20 +384,42 @@ export async function updateAccount(input: {
         }
       }
 
-      const diff = changes.filter((change) => (row[change.key] ?? "") !== change.value);
-      if (diff.length === 0) {
+      const currentOf = (key: string): string => {
+        const value = row[key];
+        return value === null || value === undefined ? "" : String(value);
+      };
+
+      const diff = changes.filter((change) => currentOf(change.key) !== change.value);
+      const currentLinks = normalizeSocialLinks(row.social_links);
+      const nextLinks =
+        input.socialLinks === undefined ? null : normalizeSocialLinks(input.socialLinks);
+      const linksChanged =
+        nextLinks !== null && JSON.stringify(nextLinks) !== JSON.stringify(currentLinks);
+
+      if (diff.length === 0 && !linksChanged) {
         return;
       }
 
       const params: unknown[] = [accountId];
-      const assignments = diff.map((change) => {
+      const assignments: string[] = [];
+      for (const change of diff) {
         params.push(change.value || null);
-        return `${change.key} = $${params.length}`;
-      });
+        assignments.push(`${change.key} = $${params.length}`);
+      }
       if (diff.some((change) => change.key === "name")) {
         const nameChange = diff.find((change) => change.key === "name");
         params.push(normalizeName(nameChange?.value ?? ""));
         assignments.push(`name_norm = $${params.length}`);
+      }
+      // 国家口径：region 存 customer_region 字典编码，country 跟随同步，避免两列不一致
+      const regionChange = diff.find((change) => change.key === "region");
+      if (regionChange) {
+        params.push(regionChange.value || null);
+        assignments.push(`country = $${params.length}`);
+      }
+      if (linksChanged && nextLinks) {
+        params.push(JSON.stringify(nextLinks));
+        assignments.push(`social_links = $${params.length}::jsonb`);
       }
 
       const updated = await client.query(
@@ -354,7 +432,22 @@ export async function updateAccount(input: {
       if (!updated.rowCount) {
         throw new Error("客户不存在或你无权修改");
       }
-      saved = diff.length;
+      saved = diff.length + (linksChanged ? 1 : 0);
+
+      const auditChanges = diff.map((change) => ({
+        field: change.key,
+        label: ACCOUNT_FIELDS[change.key],
+        from: currentOf(change.key),
+        to: change.value,
+      }));
+      if (linksChanged) {
+        auditChanges.push({
+          field: "social_links",
+          label: "社媒链接",
+          from: socialLinksSummary(currentLinks),
+          to: socialLinksSummary(nextLinks ?? []),
+        } as (typeof auditChanges)[number]);
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
@@ -362,14 +455,7 @@ export async function updateAccount(input: {
         action: "crm.account.updated",
         targetType: "crm_account",
         targetId: accountId,
-        payload: {
-          changes: diff.map((change) => ({
-            field: change.key,
-            label: ACCOUNT_FIELDS[change.key],
-            from: row[change.key] ?? "",
-            to: change.value,
-          })),
-        },
+        payload: { changes: auditChanges },
       });
     });
 
@@ -670,11 +756,23 @@ async function loadAccountDepartment(client: PoolClient, accountId: string): Pro
   return row.department_id;
 }
 
+/** 合并结果：L1 直接执行成功，或 L2 / L3 已提交待审批的合并申请 */
+export type MergeActionResult =
+  | { ok: true; message: string; pending: boolean }
+  | { ok: false; message: string };
+
+/**
+ * 合并客户（按职级分流）：
+ * - L1（及管理员）：二次确认后直接执行，字段更新与关联数据迁移在同一事务内串行完成；
+ * - L2 / L3：只提交合并申请，由上级审批通过后才执行，审批前不修改双方真实档案。
+ */
 export async function mergeAccount(input: {
   sourceId: string;
   targetId: string;
   reason: string;
-}): Promise<AccountActionResult> {
+  /** 字段级选择：列名 → target / source / concat，缺省视为保留主档案 */
+  choices?: Record<string, string>;
+}): Promise<MergeActionResult> {
   try {
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -683,7 +781,7 @@ export async function mergeAccount(input: {
     const targetId = text(input.targetId);
     const reason = text(input.reason);
     if (!sourceId || !targetId) {
-      throw new Error("请选择要合并到的目标客户");
+      throw new Error("请选择要合并的客户");
     }
     if (sourceId === targetId) {
       throw new Error("不能把客户合并到自己");
@@ -691,38 +789,122 @@ export async function mergeAccount(input: {
     if (!reason) {
       throw new Error("合并原因必填");
     }
+    const level = context.accessLevel;
+    if (level !== "L1" && level !== "L2" && level !== "L3") {
+      throw new Error("当前账号没有有效职级，无法合并客户");
+    }
+    const choices = sanitizeMergeChoices(input.choices);
 
-    let stats: { source_code?: string; target_code?: string; contacts?: number } = {};
+    let stats: MergeStats = {};
+    let pending = false;
+    let pendingCode = "";
+
     await withUserContext(context, async (client) => {
+      const source = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
+        [sourceId],
+      );
+      const sourceRow = source.rows[0];
+      if (!sourceRow) {
+        throw new Error("被合并档案不存在或你无权操作");
+      }
+      // 合并能力按「被合并档案」判定：L3 为 SELF（只能合并本人客户），L2 为部门范围，L1 全部
       await requireContextPermission(client, context, "crm:merge", {
-        kind: "department",
-        id: context.activeDepartmentId ?? undefined,
-        departmentId: context.activeDepartmentId,
+        kind: "crm_account",
+        id: sourceId,
+        departmentId: sourceRow.department_id,
+        ownerUserId: sourceRow.owner_user_id,
       });
+      const sourceDepartmentId = sourceRow.department_id;
 
-      const departmentId = await loadAccountDepartment(client, sourceId);
-      const result = await client.query<{
-        result: { source_code: string; target_code: string; contacts: number };
-      }>("select app.crm_merge_accounts($1, $2, $3) as result", [sourceId, targetId, reason]);
+      // L2 / L3：只登记申请，审批通过前不碰真实档案
+      if (level !== "L1") {
+        const created = await client.query<{
+          result: { request_id: string; source_code: string; target_code: string };
+        }>("select app.crm_merge_request($1, $2, $3, $4::jsonb) as result", [
+          sourceId,
+          targetId,
+          reason,
+          JSON.stringify(choices),
+        ]);
+        const request = created.rows[0]?.result;
+        pending = true;
+        pendingCode = request?.source_code ?? "";
+        await auditInTx(client, context, {
+          actorUserId: context.userId,
+          departmentId: sourceDepartmentId,
+          action: "crm.account.merge_requested",
+          targetType: "crm_account",
+          targetId: sourceId,
+          payload: {
+            requestId: request?.request_id ?? null,
+            sourceCode: request?.source_code ?? null,
+            targetCode: request?.target_code ?? null,
+            reason,
+            fieldChoices: choices,
+            changes: [
+              {
+                field: "target_code",
+                label: "合并到",
+                from: "",
+                to: request?.target_code ?? "",
+              },
+              { field: "reason", label: "合并原因", from: "", to: reason },
+            ],
+          },
+        });
+        return;
+      }
+
+      // L1：直接执行。审计挂在主档案上，合并后只有它还保留在档案列表里
+      const target = await client.query<{ department_id: string }>(
+        "select department_id from crm_accounts where id = $1 and archived_at is null",
+        [targetId],
+      );
+      const targetDepartmentId = target.rows[0]?.department_id;
+      if (!targetDepartmentId) {
+        throw new Error("主档案不存在或你无权查看");
+      }
+
+      const result = await client.query<{ result: MergeStats }>(
+        "select app.crm_merge_accounts($1, $2, $3, $4::jsonb) as result",
+        [sourceId, targetId, reason, JSON.stringify(choices)],
+      );
       stats = result.rows[0]?.result ?? {};
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
-        departmentId,
+        departmentId: targetDepartmentId,
         action: "crm.account.merged",
         targetType: "crm_account",
-        targetId: sourceId,
-        payload: { ...stats, reason },
+        targetId: targetId,
+        payload: {
+          mergedAt: new Date().toISOString(),
+          sourceId,
+          sourceCode: stats.source_code ?? null,
+          targetCode: stats.target_code ?? null,
+          reason,
+          fieldChoices: stats.field_choices ?? {},
+          requestedChoices: choices,
+          counts: stats,
+          changes: buildMergeChanges(stats, reason),
+        },
       });
     });
 
     revalidatePath("/crm/accounts");
+    revalidatePath("/crm/archives");
     revalidatePath(`/crm/archives/${sourceId}`);
     revalidatePath(`/crm/archives/${targetId}`);
-    return {
-      ok: true,
-      message: `已并入 ${stats.target_code ?? "目标客户"}，迁移联系人 ${stats.contacts ?? 0} 位`,
-    };
+
+    if (pending) {
+      return {
+        ok: true,
+        pending: true,
+        message: `已提交合并申请${pendingCode ? `（${pendingCode}）` : ""}，待上级审批通过后生效；审批前双方档案不做任何改动`,
+      };
+    }
+    return { ok: true, pending: false, message: summarizeMerge(stats) };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -1256,6 +1438,10 @@ export async function deleteInteraction(input: {
       if (!record) {
         throw new Error("记录不存在或你无权删除");
       }
+      // 业务要求：联系记录删除仅 L1 可执行，其余职级即使有写权限也不允许
+      if (context.accessLevel !== "L1") {
+        throw new Error("仅 L1 职级可以删除联系记录");
+      }
       await requireContextPermission(client, context, "crm:write", {
         kind: "crm_account",
         id: accountId,
@@ -1306,6 +1492,169 @@ export async function deleteInteraction(input: {
 
     revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "已删除联系记录" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 编辑联系记录：全员可见（写权限校验），每次保存都写入修改历史 */
+export async function updateInteraction(input: {
+  accountId: string;
+  interactionId: string;
+  contactId: string;
+  purpose: string;
+  direction: string;
+  channel: string;
+  occurredAt: string;
+  nextFollowAt: string;
+  subject: string;
+  content: string;
+  status: string;
+  isOpportunity: boolean;
+  interestedProducts: string;
+  category: string;
+}): Promise<AccountActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const accountId = text(input.accountId);
+    const interactionId = text(input.interactionId);
+    if (!accountId || !interactionId) {
+      throw new Error("缺少记录标识");
+    }
+    if (!INTERACTION_DIRECTION.includes(input.direction)) {
+      throw new Error("沟通方向取值非法");
+    }
+    if (!INTERACTION_CHANNEL.includes(input.channel)) {
+      throw new Error("沟通方式取值非法");
+    }
+    if (!INTERACTION_STATUS.includes(input.status)) {
+      throw new Error("记录状态取值非法");
+    }
+    const occurredAt = toTimestamp(input.occurredAt) ?? new Date().toISOString();
+    const nextFollowAt = toTimestamp(input.nextFollowAt);
+    if (input.status === "pending" && !nextFollowAt) {
+      throw new Error("待跟进记录必须填写下次跟进日期");
+    }
+    const subject = text(input.subject);
+    if (!subject || subject.length > 120) {
+      throw new Error("主题必填且不超过 120 字符");
+    }
+    const contactId = text(input.contactId) || null;
+
+    await withUserContext(context, async (client) => {
+      const before = await client.query<{
+        contact_id: string | null;
+        purpose: string | null;
+        direction: string;
+        channel: string;
+        occurred_at: Date;
+        next_follow_at: Date | null;
+        subject: string;
+        content: string | null;
+        status: string;
+        is_opportunity: boolean;
+        interested_products: string | null;
+        category: string | null;
+        department_id: string;
+        owner_user_id: string | null;
+        mail_message_id: string | null;
+      }>(
+        `select contact_id, purpose, direction, channel, occurred_at, next_follow_at,
+                subject, content, status, is_opportunity, interested_products, category,
+                department_id, owner_user_id, mail_message_id
+           from crm_interactions
+          where id = $1 and account_id = $2`,
+        [interactionId, accountId],
+      );
+      const record = before.rows[0];
+      if (!record) {
+        throw new Error("记录不存在或你无权修改");
+      }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: record.department_id,
+        ownerUserId: record.owner_user_id,
+      });
+
+      if (contactId) {
+        const contact = await client.query<{ id: string }>(
+          "select id from crm_contacts where id = $1 and account_id = $2",
+          [contactId, accountId],
+        );
+        if (!contact.rowCount) {
+          throw new Error("联系人不存在或不属于该客户");
+        }
+      }
+
+      const updated = await client.query(
+        `update crm_interactions
+            set contact_id = $1, purpose = $2, direction = $3, channel = $4,
+                occurred_at = $5, next_follow_at = $6, subject = $7, content = $8,
+                status = $9, is_opportunity = $10, interested_products = $11, category = $12,
+                updated_at = now()
+          where id = $13 and account_id = $14`,
+        [
+          contactId,
+          text(input.purpose) || null,
+          input.direction,
+          input.channel,
+          occurredAt,
+          nextFollowAt,
+          subject,
+          text(input.content) || null,
+          input.status,
+          Boolean(input.isOpportunity),
+          text(input.interestedProducts) || null,
+          text(input.category) || null,
+          interactionId,
+          accountId,
+        ],
+      );
+      if (!updated.rowCount) {
+        throw new Error("记录不存在或你无权修改");
+      }
+
+      const dateOnly = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : "");
+      const diff: { field: string; label: string; from: string; to: string }[] = [];
+      const push = (field: string, label: string, from: string, to: string) => {
+        if ((from ?? "") !== (to ?? "")) {
+          diff.push({ field, label, from: from ?? "", to: to ?? "" });
+        }
+      };
+      push("subject", "主题", record.subject ?? "", subject);
+      push("content", "联系情况", record.content ?? "", text(input.content));
+      push("purpose", "目的", record.purpose ?? "", text(input.purpose));
+      push("channel", "沟通方式", CHANNEL_LABELS[record.channel] ?? record.channel, CHANNEL_LABELS[input.channel] ?? input.channel);
+      push("direction", "方向", DIRECTION_LABELS[record.direction] ?? record.direction, DIRECTION_LABELS[input.direction] ?? input.direction);
+      push("status", "记录状态", record.status === "pending" ? "待跟进" : "已跟进", input.status === "pending" ? "待跟进" : "已跟进");
+      push("occurred_at", "跟进日期", dateOnly(record.occurred_at), occurredAt.slice(0, 10));
+      push("next_follow_at", "下次跟进", dateOnly(record.next_follow_at), nextFollowAt ? nextFollowAt.slice(0, 10) : "");
+      push("interested_products", "关注产品", record.interested_products ?? "", text(input.interestedProducts));
+      push("category", "记录分类", record.category ?? "", text(input.category));
+      push("is_opportunity", "商机", record.is_opportunity ? "是" : "否", input.isOpportunity ? "是" : "否");
+      push(
+        "contact_id",
+        "联系人",
+        record.contact_id ?? "",
+        contactId ?? "",
+      );
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: record.department_id,
+        action: "crm.interaction.updated",
+        targetType: "crm_account",
+        targetId: accountId,
+        payload: { interactionId, changes: diff },
+      });
+    });
+
+    revalidatePath(`/crm/archives/${accountId}`);
+    return { ok: true, message: "联系记录已保存" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

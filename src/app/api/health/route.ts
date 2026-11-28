@@ -48,7 +48,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         service: "web",
         timestamp: new Date().toISOString(),
         request_id: requestId,
-        error: errorMessage(error),
+        // 探针对外公开：不回显内部异常原文，按 request_id 到服务端日志排查
+        error: "健康检查失败（详见服务端日志）",
       },
       {
         status: 503,

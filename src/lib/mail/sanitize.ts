@@ -87,20 +87,59 @@ const RICH_ALLOWED_TAGS = new Set([
   "pre",
   "code",
   "hr",
+  // 写邮件编辑器能力：字体 / 颜色 / 表格 / 图片
+  "font",
+  "center",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "td",
+  "th",
+  "img",
 ]);
-const RICH_VOID_TAGS = new Set(["br", "hr"]);
-const RICH_ALIGN_TAGS = new Set(["p", "div", "span", "h1", "h2", "h3", "h4"]);
+const RICH_VOID_TAGS = new Set(["br", "hr", "img"]);
+/** 允许保留内联 style 的标签：按标签限制可用属性，避免 style 成为注入通道 */
+const RICH_STYLE_KIND: Record<string, "align" | "table" | "cell" | "image"> = {
+  p: "align",
+  div: "align",
+  span: "align",
+  h1: "align",
+  h2: "align",
+  h3: "align",
+  h4: "align",
+  table: "table",
+  td: "cell",
+  th: "cell",
+  img: "image",
+};
 const RICH_TAG_PATTERN = /<\/?([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^"'>])*)\/?>/g;
 const RICH_ATTRIBUTE_PATTERN = /([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+const RICH_FONT_FACES = new Set([
+  "arial",
+  "helvetica",
+  "verdana",
+  "tahoma",
+  "georgia",
+  "times new roman",
+  "courier new",
+  "宋体",
+  "黑体",
+  "微软雅黑",
+  "simsun",
+  "simhei",
+  "microsoft yahei",
+]);
 
 function safeHref(raw: string): string {
   const value = raw.trim();
   return /^(https?:\/\/|mailto:)/i.test(value) ? value : "";
 }
 
-function safeAlign(raw: string): string {
-  const matched = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\s*(?:;|$)/i.exec(raw);
-  return matched ? matched[1].toLowerCase() : "";
+function safeImageSrc(raw: string): string {
+  const value = raw.trim();
+  return /^https?:\/\//i.test(value) ? value : "";
 }
 
 function escapeAttribute(value: string): string {
@@ -109,6 +148,127 @@ function escapeAttribute(value: string): string {
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function safeInt(raw: string, min: number, max: number): string {
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < min || value > max) {
+    return "";
+  }
+  return String(value);
+}
+
+/** 内联样式白名单：只保留排版相关属性，并拒绝 url()/expression 等可执行值 */
+function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): string {
+  const allowed: Record<string, string[]> = {
+    align: ["text-align"],
+    table: ["border-collapse", "width", "text-align"],
+    cell: ["text-align", "vertical-align", "width", "background-color", "color", "font-weight"],
+    image: ["width", "height"],
+  };
+  const props = allowed[kind] ?? [];
+  const kept: string[] = [];
+  for (const declaration of raw.split(";")) {
+    const index = declaration.indexOf(":");
+    if (index < 0) {
+      continue;
+    }
+    const prop = declaration.slice(0, index).trim().toLowerCase();
+    const value = declaration.slice(index + 1).trim();
+    if (!props.includes(prop) || !value || value.length > 40) {
+      continue;
+    }
+    if (/url\s*\(|expression|javascript|@import|\/\*/i.test(value)) {
+      continue;
+    }
+    if (!/^[#a-zA-Z0-9\s.,%()\-]+$/.test(value)) {
+      continue;
+    }
+    if (prop === "text-align" && !/^(left|center|right|justify)$/i.test(value)) {
+      continue;
+    }
+    if (prop === "vertical-align" && !/^(top|middle|bottom)$/i.test(value)) {
+      continue;
+    }
+    if ((prop === "width" || prop === "height") && !/^\d{1,4}(px|%)?$/i.test(value)) {
+      continue;
+    }
+    if (
+      (prop === "color" || prop === "background-color") &&
+      !/^#[0-9a-f]{3,6}$|^rgb\([\d,\s]{5,20}\)$|^[a-z]{3,20}$/i.test(value)
+    ) {
+      continue;
+    }
+    kept.push(`${prop}:${value}`);
+  }
+  return kept.join(";");
+}
+
+/** 按标签生成安全属性串（含前导空格） */
+function renderRichAttributes(tag: string, raw: string): string {
+  const attrs = raw ?? "";
+  const read = (name: string): string => {
+    for (const attr of attrs.matchAll(RICH_ATTRIBUTE_PATTERN)) {
+      if (attr[1]?.toLowerCase() === name) {
+        return attr[2] ?? attr[3] ?? attr[4] ?? "";
+      }
+    }
+    return "";
+  };
+  const parts: string[] = [];
+
+  if (tag === "a") {
+    const href = safeHref(read("href"));
+    if (href) {
+      parts.push(`href="${escapeAttribute(href)}"`, 'target="_blank"', 'rel="noopener noreferrer"');
+    }
+  } else if (tag === "img") {
+    const src = safeImageSrc(read("src"));
+    if (!src) {
+      return "";
+    }
+    parts.push(`src="${escapeAttribute(src)}"`);
+    const alt = read("alt");
+    if (alt) {
+      parts.push(`alt="${escapeAttribute(alt.slice(0, 200))}"`);
+    }
+    const width = safeInt(read("width"), 1, 2000);
+    const height = safeInt(read("height"), 1, 2000);
+    if (width) parts.push(`width="${width}"`);
+    if (height) parts.push(`height="${height}"`);
+    const style = safeStyle("image", read("style"));
+    if (style) parts.push(`style="${escapeAttribute(style)}"`);
+  } else if (tag === "font") {
+    const face = read("face").trim().toLowerCase();
+    if (RICH_FONT_FACES.has(face)) {
+      parts.push(`face="${escapeAttribute(face)}"`);
+    }
+    const size = safeInt(read("size"), 1, 7);
+    if (size) parts.push(`size="${size}"`);
+    const color = read("color").trim();
+    if (/^#[0-9a-f]{3,6}$/i.test(color) || /^[a-z]{3,20}$/i.test(color)) {
+      parts.push(`color="${escapeAttribute(color)}"`);
+    }
+  } else if (tag === "table") {
+    const border = safeInt(read("border"), 0, 10);
+    if (border) parts.push(`border="${border}"`);
+    const cellpadding = safeInt(read("cellpadding"), 0, 40);
+    if (cellpadding) parts.push(`cellpadding="${cellpadding}"`);
+    const style = safeStyle("table", read("style"));
+    if (style) parts.push(`style="${escapeAttribute(style)}"`);
+  } else if (tag === "td" || tag === "th") {
+    const colspan = safeInt(read("colspan"), 1, 20);
+    const rowspan = safeInt(read("rowspan"), 1, 20);
+    if (colspan) parts.push(`colspan="${colspan}"`);
+    if (rowspan) parts.push(`rowspan="${rowspan}"`);
+    const style = safeStyle("cell", read("style"));
+    if (style) parts.push(`style="${escapeAttribute(style)}"`);
+  } else if (RICH_STYLE_KIND[tag]) {
+    const style = safeStyle(RICH_STYLE_KIND[tag], read("style"));
+    if (style) parts.push(`style="${escapeAttribute(style)}"`);
+  }
+
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
 
 export function sanitizeRichMailHtml(html: string): string {
@@ -142,30 +302,12 @@ export function sanitizeRichMailHtml(html: string): string {
       continue;
     }
 
-    const attrs = match[2] ?? "";
-    if (tag === "a") {
-      let href = "";
-      for (const attr of attrs.matchAll(RICH_ATTRIBUTE_PATTERN)) {
-        if (attr[1]?.toLowerCase() === "href") {
-          href = safeHref(attr[2] ?? attr[3] ?? attr[4] ?? "");
-        }
-      }
-      output += href
-        ? `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener noreferrer">`
-        : "<a>";
+    // 图片必须带合法 http(s) 地址，否则整段丢弃（避免出现空 img 占位）
+    const attributes = renderRichAttributes(tag, match[2] ?? "");
+    if (tag === "img" && !attributes.includes("src=")) {
       continue;
     }
-    if (RICH_ALIGN_TAGS.has(tag)) {
-      let align = "";
-      for (const attr of attrs.matchAll(RICH_ATTRIBUTE_PATTERN)) {
-        if (attr[1]?.toLowerCase() === "style") {
-          align = safeAlign(attr[2] ?? attr[3] ?? "");
-        }
-      }
-      output += align ? `<${tag} style="text-align:${align}">` : `<${tag}>`;
-      continue;
-    }
-    output += `<${tag}>`;
+    output += `<${tag}${attributes}>`;
   }
   output += source.slice(cursor);
   return output;

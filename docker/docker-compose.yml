@@ -7,8 +7,8 @@
 #   实时版（默认，直接读源码、改代码即生效）：
 #     docker compose -f docker/docker-compose.yml --env-file .env up -d
 #   发布版（镜像构建，性能更好、不热更新）：
-#     docker compose -f docker/docker-compose.yml --env-file .env --profile prod up -d --build
-#   两个版本都占用宿主机 3000，互斥；切换前先执行 down（或停掉另一套）。
+#     docker compose -f docker/docker-compose.yml --env-file .env --profile prod up -d --build web
+#   两套可以同时运行：实时版占宿主机 3000（仅本机），发布版占 3001（对外监听，供他人验收）。
 #
 # 依赖关系（严格）：
 #   web    → postgres(healthy) + migrate(completed) + minio(healthy) + minio-init(completed)
@@ -186,6 +186,8 @@ services:
       JXF_DATA_ENCRYPTION_KEY: ${JXF_DATA_ENCRYPTION_KEY:-}
       # 运行时只能使用受限业务角色 jxf_app（禁止 owner / superuser）
       APP_DATABASE_URL: postgresql://${JXF_APP_USER}:${JXF_APP_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # 单进程业务连接池上限；所有实例之和需小于 PostgreSQL max_connections
+      JXF_DB_POOL_MAX: ${JXF_DB_POOL_MAX:-10}
       # Auth.js 专用角色：容器内固定走服务名 postgres；密码缺失时拒绝启动
       AUTH_DATABASE_URL: postgresql://${JXF_AUTH_USER:-jxf_auth}:${JXF_AUTH_PASSWORD:?JXF_AUTH_PASSWORD 必须配置}@postgres:5432/${POSTGRES_DB}
       S3_ENDPOINT: http://minio:9000
@@ -253,8 +255,9 @@ services:
     expose:
       - "3000"
     ports:
-      # 工作台直连入口：宿主机 3000 → 容器 3000；仅本机可连，公网走临时隧道
-      - "127.0.0.1:${JXF_WEB_PORT:-3000}:3000"
+      # 发布版直连入口：宿主机 3001 → 容器 3000；对外监听（0.0.0.0）用于他人验收，
+      # 实时开发版继续独占宿主机 3000（仅 127.0.0.1）。登录鉴权仍然生效。
+      - "${JXF_PROD_PORT:-3001}:3000"
     volumes:
       # 知识库原件落盘目录：必须独立于容器可写层，否则重建容器即丢文件
       - uploads:/app/public/uploads
@@ -277,7 +280,7 @@ services:
   # ---------------------------------------------------------------------------
   # 实时开发版（默认）：仓库源码挂载进容器 + next dev，保存即热更新
   #   - 启动开关：docker compose ... up -d / stop web-dev
-  #   - 与发布版 web 互斥（都占用宿主机 3000）
+  #   - 与发布版 web 可并存：本地固定 3000（仅回环），发布版走 3001（对外）
   #   - node_modules / .next 使用命名卷：首次启动自动安装依赖，之后复用
   # ---------------------------------------------------------------------------
   web-dev:
@@ -296,6 +299,15 @@ services:
       # Windows 挂载目录的文件事件不可靠，强制轮询以触发热更新
       WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"
+      # dev 服务器堆上限：未限制时会涨到 7GB 量级，GC 停顿会放大“切页卡一下”的体感
+      NODE_OPTIONS: ${JXF_DEV_NODE_OPTIONS:---max-old-space-size=4096}
+      # 1=Turbopack，0=webpack（默认）。实测本机 Windows 挂载下 Turbopack
+      # 冷启动与首路由编译并未更快（/login 6.0s vs webpack 3.0s），且会给
+      # instrumentation 报 Edge 运行时噪音，因此默认保持 webpack；需要时改这一行即可切换。
+      JXF_DEV_TURBOPACK: ${JXF_DEV_TURBOPACK:-0}
+    # 给 dev 服务器留足内存但设上限，避免无上限增长拖慢整机（宿主机 16G 时建议 6~8G）
+    mem_limit: ${JXF_DEV_MEM_LIMIT:-8g}
+    memswap_limit: ${JXF_DEV_MEM_LIMIT:-8g}
     command:
       - /bin/sh
       - -lc
@@ -307,6 +319,11 @@ services:
           npm ci --no-audit --no-fund
           echo "$$lock_sha" > node_modules/.lock-sha
         fi
+        if [ "$$JXF_DEV_TURBOPACK" = "1" ]; then
+          echo "[web-dev] bundler=Turbopack"
+          exec npm run dev -- --turbopack
+        fi
+        echo "[web-dev] bundler=webpack"
         exec npm run dev
     depends_on:
       postgres:
@@ -320,8 +337,24 @@ services:
     ports:
       - "127.0.0.1:${JXF_WEB_PORT:-3000}:3000"
     volumes:
-      # 源码实时挂载：宿主机改动立即进入容器
-      - ..:/app
+      # 只挂载运行期真正需要的目录与配置：
+      # 整仓挂载会把 .aoci（数千文件）、docs、backups、scripts 一起暴露给文件监听，
+      # 在 Windows 绑定挂载下造成大量轮询与被动的全量失效，冷编译时间被成倍放大。
+      - ../src:/app/src
+      - ../db:/app/db
+      - ../public:/app/public
+      - ../content:/app/content
+      # 报价单 PDF 中文字体（只读）
+      - ../assets:/app/assets
+      - ../next.config.ts:/app/next.config.ts
+      - ../next-env.d.ts:/app/next-env.d.ts
+      - ../tsconfig.json:/app/tsconfig.json
+      - ../tailwind.config.ts:/app/tailwind.config.ts
+      - ../postcss.config.mjs:/app/postcss.config.mjs
+      - ../package.json:/app/package.json
+      - ../package-lock.json:/app/package-lock.json
+      # npm ci 依赖 legacy-peer-deps，缺了会在容器内重建依赖时失败
+      - ../.npmrc:/app/.npmrc
       # 依赖与构建产物放命名卷，避免 Windows/Linux 二进制混用
       - web_dev_node_modules:/app/node_modules
       - web_dev_next:/app/.next
@@ -398,9 +431,9 @@ services:
     environment:
       JXF_SITE_ADDRESS: "${JXF_SITE_ADDRESS:-:80}"
       # Caddyfile 中 localhost → 127.0.0.1 的跳转需要带上宿主机端口
-      JXF_HOST_PORT: "${JXF_HTTP_PORT:-3000}"
+      JXF_HOST_PORT: "${JXF_PROD_PORT:-3001}"
     ports:
-      # web 已直占宿主机 3000；Caddy 边缘入口改到 3080 避免端口冲突
+      # 发布版已直占宿主机 3001；Caddy 边缘入口用 3080 避免端口冲突
       - "127.0.0.1:${JXF_EDGE_PORT:-3080}:80"
       # 默认不开放 443；启用 TLS（JXF_SITE_ADDRESS 设为域名）时再放开
       # - "${JXF_HTTPS_PORT:-443}:443"

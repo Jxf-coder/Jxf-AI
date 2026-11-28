@@ -1,12 +1,11 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { CategoriesClient, type CategoryRow } from "./CategoriesClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +17,7 @@ export default async function CrmProductCategoriesPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法维护产品类别。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法维护产品类别。</div>
       </section>
     );
   }
@@ -53,7 +52,7 @@ export default async function CrmProductCategoriesPage() {
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看产品」权限，无法查看产品类别。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看产品」权限，无法查看产品类别。</div>
       </section>
     );
   }

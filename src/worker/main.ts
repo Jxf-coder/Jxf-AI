@@ -20,6 +20,7 @@ import {
   loadWorkerToolPlan,
   type WorkerToolPlan,
 } from "@/lib/mcp/worker-tools";
+import { parseKnowledgeScope, type WorkerKnowledgeScope } from "@/lib/mcp/builtin-knowledge-tools";
 import { claimRun, heartbeatRun, sweepExhausted, type ClaimedRun } from "@/lib/runtime/claim";
 import { composeSystemPrompt } from "@/lib/runtime/prompt";
 import {
@@ -82,12 +83,38 @@ function memoryBlockFor(run: ClaimedRun): string {
   return `以下是用户为本会话置顶的记忆，优先遵守；与当前消息冲突时以当前消息为准：\n${memory}`;
 }
 
+/** 受理时检索到的知识块（chat 专用）；无命中时为空串 */
+function knowledgeBlockFor(run: ClaimedRun): string {
+  const knowledge = run.input.knowledge;
+  if (!knowledge || typeof knowledge !== "object" || Array.isArray(knowledge)) {
+    return "";
+  }
+  const block = (knowledge as { block?: unknown }).block;
+  return typeof block === "string" ? block.trim() : "";
+}
+
+/** 受理时检索到的结构化引用；随 runs.result 下发，供前端展示来源 */
+function citationsFor(run: ClaimedRun): Record<string, unknown>[] {
+  const knowledge = run.input.knowledge;
+  if (!knowledge || typeof knowledge !== "object" || Array.isArray(knowledge)) {
+    return [];
+  }
+  const citations = (knowledge as { citations?: unknown }).citations;
+  if (!Array.isArray(citations)) {
+    return [];
+  }
+  return citations.filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item),
+  );
+}
+
 function systemPromptFor(run: ClaimedRun): string {
   const employee = (run.input.employee ?? null) as EmployeeSnapshot | null;
   return composeSystemPrompt({
     kind: run.kind,
     employee,
     memory: memoryBlockFor(run),
+    knowledge: knowledgeBlockFor(run),
   });
 }
 
@@ -301,6 +328,7 @@ async function runToolConversation(
   stepId: string,
   tier: "deep" | "fast",
   question: string,
+  knowledgeScope: WorkerKnowledgeScope | null,
 ): Promise<ToolConversationResult | null> {
   const conversation: ToolChatMessage[] = [
     {
@@ -342,6 +370,7 @@ async function runToolConversation(
         departmentId: run.departmentId,
         runId: run.id,
         stepId,
+        knowledgeScope,
       });
       conversation.push({ role: "tool", tool_call_id: call.id, content: text.slice(0, 8000) });
     }
@@ -471,12 +500,15 @@ async function execute(pool: Pool, run: ClaimedRun): Promise<void> {
 
     const startedAt = Date.now();
     const employeeSnapshot = (run.input.employee ?? null) as EmployeeSnapshot | null;
-    const hasTools =
-      run.kind === "task" && (employeeSnapshot?.allowedTools?.length ?? 0) > 0;
-    let toolPlan: WorkerToolPlan = { definitions: [], tools: new Map() };
+    // 任务型执行：外部连接器工具 + 内置只读知识检索工具（作用域来自受理快照）
+    const knowledgeScope: WorkerKnowledgeScope | null =
+      run.kind === "task" ? parseKnowledgeScope(run.input.knowledgeScope) : null;
+    const externalTools = employeeSnapshot?.allowedTools ?? [];
+    const hasTools = run.kind === "task" && (externalTools.length > 0 || knowledgeScope !== null);
+    let toolPlan: WorkerToolPlan = { definitions: [], tools: new Map(), builtin: new Map() };
     if (hasTools) {
       try {
-        toolPlan = await loadWorkerToolPlan(pool, run.tenantId, employeeSnapshot?.allowedTools ?? []);
+        toolPlan = await loadWorkerToolPlan(pool, run.tenantId, externalTools, { knowledgeScope });
       } catch (error) {
         log("warn", "worker_tool_plan_failed", { run_id: run.id, error: errorMessage(error) });
       }
@@ -484,7 +516,7 @@ async function execute(pool: Pool, run: ClaimedRun): Promise<void> {
 
     const completion =
       toolPlan.definitions.length > 0
-        ? await runToolConversation(pool, run, toolPlan, stepId, tier, question)
+        ? await runToolConversation(pool, run, toolPlan, stepId, tier, question, knowledgeScope)
         : await chatCompletionStreamDetailed(
             [
               { role: "system", content: systemPromptFor(run) },
@@ -559,12 +591,19 @@ async function execute(pool: Pool, run: ClaimedRun): Promise<void> {
       client.release();
     }
 
+    const citations = citationsFor(run);
     await finish(
       pool,
       run.id,
       "done",
       { status: "done" },
-      { text: completion.text, model: completion.model, provider: completion.provider },
+      {
+        text: completion.text,
+        model: completion.model,
+        provider: completion.provider,
+        // 引用随终态结果下发：SSE 快照 / 历史会话都能直接渲染来源
+        ...(citations.length > 0 ? { citations } : {}),
+      },
     );
     await completeWorkItem(
       pool,

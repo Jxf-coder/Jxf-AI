@@ -1,25 +1,60 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type FormEvent } from "react";
 
-import { ChevronDown, Copy, History, Mail, Search, Share2, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+
+import { ArrowLeftRight, ChevronDown, Clock, Copy, History, Mail, Paperclip, Search, Share2, SlidersHorizontal } from "lucide-react";
 
 import { ColumnSettingsModal, type ColumnSettingItem } from "../../accounts/ColumnSettingsModal";
+
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
+import { CountrySelect } from "@/components/crm/CountrySelect";
+import { ProductInterestPicker } from "@/components/crm/ProductInterestPicker";
+import { SocialLinksEditor } from "@/components/crm/SocialLinksEditor";
+
+import { ARCHIVE_TABS } from "@/lib/crm/archive-tabs";
+import { splitProductInterests } from "@/lib/crm/product-interest";
+import { normalizeSocialLinks, type SocialLink } from "@/lib/crm/social-links";
+
 import { Modal } from "@/components/ui/modal";
-import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Select } from "@/components/ui/select";
+import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 
-import { AccountProductsTab, type CustomerProductRow, type ProductOption } from "./AccountProductsTab";
-import { AccountBankTab } from "./AccountBankTab";
-import { AccountComplaintsTab } from "./AccountComplaintsTab";
-import { AccountInsuranceTab } from "./AccountInsuranceTab";
+import type { CustomerProductRow, ProductOption } from "./AccountProductsTab";
 import type { BankAccountRow, ComplaintRow, CreditInsuranceRow } from "./credit-types";
 
+/**
+ * 子页签与重型弹层按需加载：只在对应页签/弹层真正打开时才请求对应 chunk，
+ * 降低客户档案详情的首屏体积与 dev 编译负担（默认页签不再连带打包全部子页签）。
+ * 子页签给出统一骨架，避免 chunk 到位前出现空白抖动。
+ */
+function TabSkeleton() {
+  return (
+    <SkeletonGroup label="正在加载客户档案内容">
+      <Skeleton className="h-40 rounded-2xl border border-hairline bg-white/60" />
+    </SkeletonGroup>
+  );
+}
+const AccountProductsTab = dynamic(() => import("./AccountProductsTab").then((mod) => mod.AccountProductsTab), {
+  loading: TabSkeleton,
+});
+const AccountBankTab = dynamic(() => import("./AccountBankTab").then((mod) => mod.AccountBankTab), {
+  loading: TabSkeleton,
+});
+const AccountComplaintsTab = dynamic(
+  () => import("./AccountComplaintsTab").then((mod) => mod.AccountComplaintsTab),
+  { loading: TabSkeleton },
+);
+const AccountInsuranceTab = dynamic(
+  () => import("./AccountInsuranceTab").then((mod) => mod.AccountInsuranceTab),
+  { loading: TabSkeleton },
+);
 import {
   actions,
   badge,
@@ -46,17 +81,22 @@ import {
   subNavActive,
   subNavIdle,
   subNavScroll,
-  subNavTrack,
-} from "@/components/knowledge/tokens";
+  subNavTrack,} from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   DEFAULT_RELEASE_REASON_CODE,
   DEFAULT_RELEASE_REASONS,
   type CrmDictionaryFieldOptions,
 } from "@/lib/crm/dictionary";
-import type { MailAccountOption, MailComposeLibrary, MailComposePrefill, MailCrmOption } from "@/lib/mail/types";
-
-import { MailComposeDrawer } from "../../mail/MailComposeDrawer";
+import {
+  buildMergeRows,
+  defaultMergeChoice,
+  type MergeAccountSnapshot,
+  type MergeChoice,
+  type MergeRequestView,
+  type MergeRow,
+} from "@/lib/crm/account-merge";
+import type { MailAccountOption, MailMessageDetail } from "@/lib/mail/types";
 
 import {
   claimAccount,
@@ -69,9 +109,14 @@ import {
   requestClaimAccount,
   updateAccount,
   updateContact,
+  updateInteraction,
 } from "../../accounts/actions";
 import { deleteAccountDocument } from "./documents-actions";
+import { extractInquiryFromMails } from "./inquiry-actions";
+import { loadAccountInteractions, type InteractionLogRow } from "./interaction-actions";
+import { loadMergePreview } from "./merge-actions";
 import { shareAccountRead, unshareAccountRead } from "./share-actions";
+import { openMailMessage } from "../../mail/actions";
 
 export interface AccountDetail {
   id: string;
@@ -82,6 +127,7 @@ export interface AccountDetail {
   country: string;
   address: string;
   email: string;
+  phone: string;
   website: string;
   fax: string;
   postalCode: string;
@@ -103,6 +149,10 @@ export interface AccountDetail {
   requiredQuality: string;
   trafficContent: string;
   analysis: string;
+  /** 询盘内容：新增必填，编辑页可从归档邮件提取后人工修改 */
+  inquiryContent: string;
+  /** 社媒链接：{ platform, url, note } 数组 */
+  socialLinks: SocialLink[];
   contactStatus: string;
   dealStatus: string;
   poolStatus: string;
@@ -291,22 +341,6 @@ const PURPOSE_OPTIONS = [
   "其他",
 ];
 
-const TABS: { key: string; label: string; stage?: string }[] = [
-  { key: "profile", label: "档案" },
-  { key: "interactions", label: "联系记录" },
-  { key: "products", label: "商品信息" },
-  { key: "documents", label: "相关文档" },
-  { key: "quotes", label: "报价历史" },
-  { key: "deals", label: "成交历史" },
-  { key: "samples", label: "寄样历史" },
-  { key: "shipments", label: "出运历史" },
-  { key: "complaints", label: "投诉历史" },
-  { key: "banks", label: "银行信息" },
-  { key: "insurance", label: "中信保" },
-  { key: "history", label: "修改历史" },
-  { key: "chat", label: "聊天记录", stage: "W3" },
-];
-
 const CONTACT_STATUS_LABEL: Record<string, string> = {
   untouched: "未联系",
   mailed: "已发邮件",
@@ -378,6 +412,30 @@ const CONTACT_LOG_COLUMN_BY_KEY = new Map(
 
 /** 联系记录专属存储键 */
 const CONTACT_LOG_STORAGE_KEY = "crm_contact_logs_columns_config";
+/** 联系记录单页上限（服务端分页） */
+const LOG_PAGE_SIZE = 30;
+/** 默认可视高度展示 10 条，超过后再内部滚动 */
+const LOG_VISIBLE_ROWS = 10;
+
+/** 分页页签：页数较多时折叠为「首尾 + 当前页附近」 */
+function logPageButtons(current: number, total: number): (number | "…")[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, index) => index + 1);
+  }
+  const picked = [...new Set([1, total, current - 1, current, current + 1])]
+    .filter((page) => page >= 1 && page <= total)
+    .sort((left, right) => left - right);
+  const output: (number | "…")[] = [];
+  let previous = 0;
+  for (const page of picked) {
+    if (previous && page - previous > 1) {
+      output.push("…");
+    }
+    output.push(page);
+    previous = page;
+  }
+  return output;
+}
 
 const LOG_DIRECTION_TABS = [
   { value: "", label: "全部" },
@@ -443,9 +501,14 @@ const ACTION_LABEL: Record<string, string> = {
   "crm.account.created": "建档",
   "crm.account.updated": "修改档案",
   "crm.account.imported": "导入建档",
+  "crm.account.merged": "合并客户",
+  "crm.account.merge_requested": "提交合并申请",
+  "crm.account.merge_approved": "审批通过合并",
+  "crm.account.merge_rejected": "驳回合并申请",
   "crm.contact.created": "新增联系人",
   "crm.contact.deleted": "删除联系人",
   "crm.interaction.created": "新增联系记录",
+  "crm.interaction.updated": "修改联系记录",
   "crm.interaction.deleted": "删除联系记录",
   "crm.account.document_uploaded": "上传文档",
   "crm.account.document_deleted": "删除文档",
@@ -454,8 +517,8 @@ const ACTION_LABEL: Record<string, string> = {
 const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[] = [
   { name: "name", label: "客户名称 *" },
   { name: "companyName", label: "公司名称" },
-  { name: "region", label: "区域" },
-  { name: "country", label: "国家 / 地区" },
+  // 国家 / 地区统一走 customer_region 字典（可搜索），不再单列「区域」；必填
+  { name: "region", label: "国家 / 地区 *" },
   { name: "salesRegion", label: "销售区域" },
   { name: "source", label: "客户来源" },
   { name: "grade", label: "客户等级 *" },
@@ -473,6 +536,7 @@ const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[
   { name: "employeeCount", label: "员工人数" },
   { name: "foundedYear", label: "成立年份" },
   { name: "email", label: "电子邮箱 *" },
+  { name: "phone", label: "电话" },
   { name: "website", label: "公司网址" },
   { name: "fax", label: "传真" },
   { name: "postalCode", label: "邮政编码" },
@@ -486,7 +550,6 @@ const COLUMN_OF: Record<string, string> = {
   name: "name",
   companyName: "company_name",
   region: "region",
-  country: "country",
   salesRegion: "sales_region",
   source: "source",
   grade: "grade",
@@ -504,6 +567,7 @@ const COLUMN_OF: Record<string, string> = {
   employeeCount: "employee_count",
   foundedYear: "founded_year",
   email: "email",
+  phone: "phone",
   website: "website",
   fax: "fax",
   postalCode: "postal_code",
@@ -577,6 +641,33 @@ function Field({ label, value, multiline = false }: { label: string; value: stri
   );
 }
 
+/** 合并弹窗的字段选择胶囊：保留主档案 / 采用被合并 / 合并拼接 */
+function MergeChoiceChip({
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={active}
+      className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        active ? "bg-apple-blue text-white" : "bg-apple-canvas text-zinc-600 hover:bg-apple-hover-tint"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 export interface ShareMember {
   id: string;
   name: string;
@@ -629,6 +720,7 @@ export function AccountDetailClient({
   contacts,
   history,
   interactions,
+  interactionTotal,
   documents,
   quoteHistory,
   dealHistory,
@@ -640,8 +732,10 @@ export function AccountDetailClient({
   canComplaintManage,
   canCreditPolicy,
   canCreditRead,
+  canAuditRead,
   customerProducts,
   productOptions,
+  productInterestOptions,
   canWriteProduct,
   dictOptions,
   canWrite,
@@ -649,13 +743,13 @@ export function AccountDetailClient({
   canShare,
   canClaim,
   isL1,
+  myLevel,
   hasPendingClaim,
   mergeCandidates,
+  mergeRequests,
   shareMembers,
   shares,
   mailAccounts,
-  mailCrmOptions,
-  mailLibrary,
 }: {
   /** 当前页签（由 URL ?tab= 决定，切换页签时服务端只取该页签的数据） */
   tab: string;
@@ -663,6 +757,8 @@ export function AccountDetailClient({
   contacts: ContactRow[];
   history: HistoryEntry[];
   interactions: InteractionRow[];
+  /** 服务端分页：筛选后的总条数（用于分页页签） */
+  interactionTotal: number;
   documents: DocumentRow[];
   quoteHistory: QuoteHistoryRow[];
   dealHistory: DealHistoryRow[];
@@ -674,8 +770,12 @@ export function AccountDetailClient({
   canComplaintManage: boolean;
   canCreditPolicy: boolean;
   canCreditRead: boolean;
+  /** 修改历史读取 audit_events，需要 audit:read */
+  canAuditRead: boolean;
   customerProducts: CustomerProductRow[];
   productOptions: ProductOption[];
+  /** 「感兴趣产品」候选：产品类别设置的类别名 */
+  productInterestOptions: string[];
   canWriteProduct: boolean;
   dictOptions: CrmDictionaryFieldOptions;
   canWrite: boolean;
@@ -683,24 +783,30 @@ export function AccountDetailClient({
   canShare: boolean;
   canClaim: boolean;
   isL1: boolean;
+  /** 当前任用职级：决定合并是直接执行还是提交申请 */
+  myLevel: "L1" | "L2" | "L3";
   hasPendingClaim: boolean;
   mergeCandidates: MergeCandidate[];
+  /** 当前档案涉及的待审批合并申请 */
+  mergeRequests: MergeRequestView[];
   shareMembers: ShareMember[];
   shares: AccountReadShare[];
-  /** 可用于发信的邮箱（写邮件抽屉的数据源） */
+  /** 可用于发信的邮箱（写邮件入口的数据源） */
   mailAccounts: MailAccountOption[];
-  /** 归档客户下拉（写邮件「关联客户」） */
-  mailCrmOptions: MailCrmOption[];
-  /** 模板 / 常用语 / 签名：写邮件抽屉的插入素材 */
-  mailLibrary: MailComposeLibrary;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  /** 询盘内容在编辑抽屉里是受控文本域：便于「从归档邮件提取」回填，同时保留人工修改 */
+  const [inquiryDraft, setInquiryDraft] = useState(account.inquiryContent);
+  const [extractingInquiry, setExtractingInquiry] = useState(false);
+  useEffect(() => {
+    setInquiryDraft(account.inquiryContent);
+  }, [account.inquiryContent]);
   const [contactOpen, setContactOpen] = useState(false);
   const [contactEditing, setContactEditing] = useState<ContactRow | null>(null);
   const [logFormOpen, setLogFormOpen] = useState(false);
-  const [composeOpen, setComposeOpen] = useState(false);
-  const [replyPrefill, setReplyPrefill] = useState<MailComposePrefill | null>(null);
+  /** 编辑联系记录：为空表示新增 */
+  const [editingLog, setEditingLog] = useState<InteractionLogRow | null>(null);
   const [formContactId, setFormContactId] = useState("");
   const [formChannel, setFormChannel] = useState("note");
   const [formDirection, setFormDirection] = useState("out");
@@ -713,16 +819,21 @@ export function AccountDetailClient({
   const [logOpportunity, setLogOpportunity] = useState("");
   const [logKeyword, setLogKeyword] = useState("");
   const [logQuery, setLogQuery] = useState("");
-  const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
-  const [detailLog, setDetailLog] = useState<InteractionRow | null>(null);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [logMenu, setLogMenu] = useState<"move" | "more" | null>(null);
-  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  /** 当前页联系记录（服务端分页，单页 30 条） */
+  const [logRows, setLogRows] = useState<InteractionLogRow[]>(() => interactions);
+  const [logTotal, setLogTotal] = useState(interactionTotal);
+  const [logPage, setLogPage] = useState(1);
+  const [logLoading, setLogLoading] = useState(false);
+  const [pageInput, setPageInput] = useState("");
+  /** 列表下方独立预览板块：单击选中后展示完整详情 */
+  const [previewLog, setPreviewLog] = useState<InteractionLogRow | null>(null);
+  const [previewMail, setPreviewMail] = useState<MailMessageDetail | null>(null);
+  const [previewMailLoading, setPreviewMailLoading] = useState(false);
   const [logSettings, setLogSettings] =
     useState<ColumnSettingItem<ContactLogColumnKey>[]>(defaultContactLogSettings);
   const [logColumnsReady, setLogColumnsReady] = useState(false);
   const [logColumnsOpen, setLogColumnsOpen] = useState(false);
-  const [pendingInteraction, setPendingInteraction] = useState<InteractionRow | null>(null);
+  const [deleteTargetLog, setDeleteTargetLog] = useState<InteractionLogRow | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ContactRow | null>(null);
   const [pendingDocument, setPendingDocument] = useState<DocumentRow | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -734,12 +845,72 @@ export function AccountDetailClient({
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseReason, setReleaseReason] = useState("");
-  const [mergeTarget, setMergeTarget] = useState("");
+  /** 合并对比：被比较的候选客户（与当前档案二选一作为主档案） */
+  const [mergeCandidateId, setMergeCandidateId] = useState("");
+  const [mergeComparison, setMergeComparison] = useState<{
+    account: MergeAccountSnapshot;
+    candidate: MergeAccountSnapshot;
+  } | null>(null);
+  /** 互换主从：false = 当前档案是主档案，true = 当前档案是被合并档案 */
+  const [mergeSwapped, setMergeSwapped] = useState(false);
+  const [mergeChoices, setMergeChoices] = useState<Record<string, MergeChoice>>({});
+  const [mergeLoading, setMergeLoading] = useState(false);
+  const [mergeError, setMergeError] = useState("");
   const [mergeReason, setMergeReason] = useState("");
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  /** 编辑抽屉内的保存校验提示（抽屉盖住页面级 notice，需就地提示） */
+  const [editError, setEditError] = useState("");
   const [pending, startTransition] = useTransition();
 
-  const activeTab = TABS.find((item) => item.key === tab) ?? TABS[0];
+  const activeTab = ARCHIVE_TABS.find((item) => item.key === tab) ?? ARCHIVE_TABS[0];
+
+  // 合并对比：主档案（最终保留）与被合并档案（归档）随「互换主从」切换
+  const mergeMain: MergeAccountSnapshot | null = mergeComparison
+    ? mergeSwapped
+      ? mergeComparison.candidate
+      : mergeComparison.account
+    : null;
+  const mergeMerged: MergeAccountSnapshot | null = mergeComparison
+    ? mergeSwapped
+      ? mergeComparison.account
+      : mergeComparison.candidate
+    : null;
+  const mergeRows: MergeRow[] =
+    mergeMain && mergeMerged ? buildMergeRows(mergeMain, mergeMerged) : [];
+  // 双方都为空的字段没有对比意义，直接不出现在表格里
+  const mergeVisibleRows = mergeRows.filter(
+    (row) => row.mainValue.trim().length > 0 || row.mergedValue.trim().length > 0,
+  );
+  const mergeConflictCount = mergeRows.filter((row) => row.conflict).length;
+  const mergeAutoFilledCount = mergeRows.filter(
+    (row) => defaultMergeChoice(row.mainValue, row.mergedValue) === "source",
+  ).length;
+
+  /** 合并对比里把字典编码翻成中文，避免业务员看到 rg_us 这类编码 */
+  function mergeValueLabel(key: string, value: string): string {
+    if (!value) {
+      return "";
+    }
+    if (key === "region") {
+      return dictLabel("region", value);
+    }
+    if (key === "source") {
+      return dictLabel("source", value);
+    }
+    if (key === "customer_type") {
+      return dictLabel("customerType", value);
+    }
+    return value;
+  }
+
+  /** 合并对比里左右两栏的选中态 */
+  function mergeCellClass(active: boolean): string {
+    return `min-w-0 rounded-lg border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+      active
+        ? "border-apple-blue bg-white shadow-[0_0_0_1px_rgba(0,113,227,0.25)]"
+        : "border-black/[0.06] bg-white hover:border-black/[0.16]"
+    }`;
+  }
 
   /** 切换页签走路由：服务端只查当前页签的数据，避免一次拉完所有历史 */
   function switchTab(key: string) {
@@ -758,22 +929,6 @@ export function AccountDetailClient({
   const primaryContactEmail =
     (contacts.find((item) => item.isPrimary) ?? contacts[0])?.email?.trim() ||
     account.email.trim();
-
-  // 收件人下拉：主联系人在前，其余联系人邮箱可作为替代收件人（同邮箱只保留一条）
-  const recipientEmails = new Set<string>();
-  const mailRecipientOptions = contacts
-    .filter((item) => {
-      const email = item.email.trim();
-      if (!email || recipientEmails.has(email)) {
-        return false;
-      }
-      recipientEmails.add(email);
-      return true;
-    })
-    .map((item) => ({
-      email: item.email.trim(),
-      label: `${item.name || "未命名联系人"}${item.isPrimary ? "（主联系人）" : ""} · ${item.email.trim()}`,
-    }));
 
   // 联系记录的列配置先读 localStorage 再渲染表格，避免首帧闪跳
   useEffect(() => {
@@ -830,47 +985,89 @@ export function AccountDetailClient({
     }
   }, [logColumnsReady, logSettings]);
 
-  // 筛选完全在本地完成，避免为筛选再新增后端接口
-  const filteredLogs = interactions.filter((item) => {
-    if (logDirection && item.direction !== logDirection) {
-      return false;
+  /** 服务端分页：筛选与翻页都走同一接口，异步加载不刷新整页 */
+  async function loadLogs(page: number) {
+    const target = Math.max(1, Math.floor(page) || 1);
+    setLogLoading(true);
+    const result = await loadAccountInteractions({
+      accountId: account.id,
+      page: target,
+      direction: logDirection,
+      kind: logKind,
+      purpose: logPurpose,
+      status: logStatus,
+      opportunity: logOpportunity,
+      query: logQuery,
+    });
+    setLogLoading(false);
+    if (!result.ok) {
+      setNotice({ kind: "error", text: result.message });
+      return;
     }
-    if (logKind === "mail" && item.channel !== "mail") {
-      return false;
+    setLogRows(result.rows);
+    setLogTotal(result.total);
+    setLogPage(result.page);
+    setPageInput(String(result.page));
+    // 选中的记录若已不在当前页，清空预览，避免展示过期数据
+    setPreviewLog((current) =>
+      current && result.rows.some((row) => row.id === current.id) ? current : null,
+    );
+  }
+
+  // 页签或客户变化时，用服务端首屏数据重建联系记录列表。
+  // 同一页签内的 router.refresh 不重置，避免覆盖本地筛选与分页状态。
+  const serverLogIdentity = useRef("");
+  useEffect(() => {
+    const identity = `${account.id}|${tab}`;
+    if (serverLogIdentity.current === identity) {
+      return;
     }
-    if (logKind === "other" && item.channel === "mail") {
-      return false;
+    serverLogIdentity.current = identity;
+    setLogRows(interactions);
+    setLogTotal(interactionTotal);
+    setLogPage(1);
+    setPageInput("1");
+    setPreviewLog(null);
+    // interactions / interactionTotal 跟随服务端本次渲染的页签数据同步
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.id, tab, interactions, interactionTotal]);
+
+  // 筛选条件变化回到第 1 页；首屏沿用服务端首页数据，不重复请求
+  const filterSnapshot = `${logDirection}|${logKind}|${logPurpose}|${logStatus}|${logOpportunity}|${logQuery}`;
+  const filterReady = useRef(false);
+  useEffect(() => {
+    if (!filterReady.current) {
+      filterReady.current = true;
+      return;
     }
-    if (logPurpose && item.purpose !== logPurpose) {
-      return false;
+    void loadLogs(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterSnapshot]);
+
+  // 单击预览邮件：按需拉取完整邮件（不改变已读状态）
+  useEffect(() => {
+    if (!previewLog || previewLog.channel !== "mail" || !previewLog.mailMessageId) {
+      setPreviewMail(null);
+      return;
     }
-    if (logStatus && item.status !== logStatus) {
-      return false;
-    }
-    if (logOpportunity === "yes" && !item.isOpportunity) {
-      return false;
-    }
-    if (logOpportunity === "no" && item.isOpportunity) {
-      return false;
-    }
-    if (logQuery) {
-      const haystack = [
-        item.subject,
-        item.content,
-        item.contactName,
-        item.purpose,
-        item.interestedProducts,
-        item.category,
-        item.ownerName,
-      ]
-        .join(" ")
-        .toLowerCase();
-      if (!haystack.includes(logQuery.toLowerCase())) {
-        return false;
+    let cancelled = false;
+    const messageId = previewLog.mailMessageId;
+    setPreviewMailLoading(true);
+    void (async () => {
+      const result = await openMailMessage({ id: messageId, markRead: false });
+      if (cancelled) {
+        return;
       }
-    }
-    return true;
-  });
+      setPreviewMailLoading(false);
+      setPreviewMail(result.ok ? result.detail : null);
+    })();
+    return () => {
+      cancelled = true;
+      setPreviewMailLoading(false);
+    };
+  }, [previewLog]);
+
+  const totalLogPages = Math.max(1, Math.ceil(logTotal / LOG_PAGE_SIZE));
 
   const logPurposeOptions = Array.from(
     new Set([...PURPOSE_OPTIONS, ...interactions.map((item) => item.purpose).filter(Boolean)]),
@@ -882,16 +1079,11 @@ export function AccountDetailClient({
       ...(CONTACT_LOG_COLUMN_BY_KEY.get(item.key) ?? CONTACT_LOG_COLUMNS[1]),
       width: item.width,
     }));
-  const logGridTemplate = `28px ${shownLogColumns
-    .map((column) => `${column.width}px`)
-    .join(" ")} minmax(84px, 1fr)`;
-  const logGridMinWidth = shownLogColumns.reduce((sum, column) => sum + column.width, 0) + 140;
+  const logGridTemplate = `${shownLogColumns.map((column) => `${column.width}px`).join(" ")} minmax(84px, 1fr)`;
+  const logGridMinWidth = shownLogColumns.reduce((sum, column) => sum + column.width, 0) + 120;
 
-  const allLogsSelected =
-    filteredLogs.length > 0 && filteredLogs.every((item) => selectedLogIds.includes(item.id));
-
-  const detailContact = detailLog
-    ? contacts.find((contact) => contact.id === detailLog.contactId) ?? null
+  const previewContact = previewLog
+    ? contacts.find((contact) => contact.id === previewLog.contactId) ?? null
     : null;
 
   // 与「客户档案管理」列表共用同一套拖动调宽逻辑，避免维护两套实现
@@ -916,14 +1108,40 @@ export function AccountDetailClient({
     }
     fields.contact_status = String(formData.get("contactStatus") ?? "");
     fields.deal_status = String(formData.get("dealStatus") ?? "");
+    fields.inquiry_content = inquiryDraft;
+    const socialLinks = normalizeSocialLinks(formData.get("socialLinks"));
+
+    // 国家 / 地区必填：历史档案为空时允许打开编辑，但保存前必须补齐
+    if (!fields.region.trim()) {
+      setEditError("请选择「国家 / 地区」后再保存");
+      return;
+    }
+    setEditError("");
 
     startTransition(async () => {
-      const result = await updateAccount({ accountId: account.id, fields });
+      const result = await updateAccount({ accountId: account.id, fields, socialLinks });
       setNotice({ kind: result.ok ? "info" : "error", text: result.message });
       if (result.ok) {
         setEditing(false);
+      } else {
+        setEditError(result.message);
       }
     });
+  }
+
+  /** 从该客户已归档的往来邮件里提取询盘要点；已有内容时追加，不覆盖人工记录 */
+  function handleExtractInquiry() {
+    setExtractingInquiry(true);
+    void (async () => {
+      const result = await extractInquiryFromMails({ accountId: account.id });
+      setExtractingInquiry(false);
+      if (!result.ok) {
+        setNotice({ kind: "error", text: result.message });
+        return;
+      }
+      setInquiryDraft((current) => (current.trim() ? `${current.trim()}\n\n${result.text}` : result.text));
+      setNotice({ kind: "info", text: `已从 ${result.count} 封归档邮件提取询盘要点，可继续修改后保存` });
+    })();
   }
 
   function handleSaveContact(formData: FormData) {
@@ -943,12 +1161,16 @@ export function AccountDetailClient({
       const result = editing
         ? await updateContact({ accountId: account.id, contactId: editing.id, ...payload })
         : await createContact({ accountId: account.id, ...payload });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setContactOpen(false);
-        setContactEditing(null);
-        router.refresh();
+      // 与「写邮件记录」保存一致：结果走全局轻提示，不在页签顶部留下占位横条
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
       }
+      setNotice(null);
+      toast(result.message);
+      setContactOpen(false);
+      setContactEditing(null);
+      router.refresh();
     });
   }
 
@@ -961,6 +1183,7 @@ export function AccountDetailClient({
 
   /** 打开快速录入弹窗：默认带出主联系人、当前时间 */
   function openLogForm() {
+    setEditingLog(null);
     setFormContactId(defaultInteractionContactId);
     setFormChannel("note");
     setFormDirection("out");
@@ -970,10 +1193,9 @@ export function AccountDetailClient({
     setNotice(null);
   }
 
-  function handleAddInteraction(formData: FormData) {
+  function handleSubmitInteraction(formData: FormData) {
     startTransition(async () => {
-      const result = await createInteraction({
-        accountId: account.id,
+      const payload = {
         contactId: formContactId,
         purpose: formPurpose,
         direction: formDirection,
@@ -986,97 +1208,61 @@ export function AccountDetailClient({
         isOpportunity: formData.get("isOpportunity") === "on",
         interestedProducts: String(formData.get("interestedProducts") ?? ""),
         category: String(formData.get("category") ?? ""),
-      });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setLogFormOpen(false);
-        setDetailLog(null);
-        setReplyDraft("");
-        router.refresh();
+      };
+      const result = editingLog
+        ? await updateInteraction({ accountId: account.id, interactionId: editingLog.id, ...payload })
+        : await createInteraction({ accountId: account.id, ...payload });
+      // 与「商品信息」新增商品一致：用轻量 toast 提示，不再占用页面空间的横条
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
       }
+      toast(result.message);
+      setLogFormOpen(false);
+      setEditingLog(null);
+      setPreviewLog(null);
+      await loadLogs(logPage);
     });
   }
 
-  /** 真实写信：把回复内容带进邮件抽屉，由用户确认后发出；没有任何可用邮箱时给出提示 */
-  function openComposeFromReply(item: InteractionRow) {
-    const content = replyDraft.trim();
-    if (!content) {
-      setNotice({ kind: "error", text: "请先填写回复内容" });
+  /** 编辑：全员可见，每次保存都写入修改历史（服务端审计） */
+  function openEditLog(item: InteractionLogRow) {
+    setEditingLog(item);
+    setFormContactId(item.contactId);
+    setFormChannel(item.channel);
+    setFormDirection(item.direction);
+    setFormPurpose(item.purpose);
+    setFormStatus(item.status);
+    setLogFormOpen(true);
+    setNotice(null);
+  }
+
+  /** 写邮件统一在新标签页打开；关联客户由写邮件页按收件人/往来邮箱自动匹配 */
+  function openComposeWindow(params: Record<string, string>) {
+    if (mailAccounts.length === 0) {
+      setNotice({ kind: "error", text: "暂无可用的发件邮箱，请先在「邮件设置」里绑定并启用邮箱。" });
       return;
     }
-    if (mailAccounts.length === 0) {
-      setNotice({
-        kind: "error",
-        text: "暂无可用的发件邮箱，请先在「邮件设置」里绑定并启用邮箱；也可以改用「仅记录」。",
-      });
+    const search = new URLSearchParams(params);
+    window.open(`/crm/mail/compose?${search.toString()}`, "_blank", "noopener,noreferrer");
+  }
+
+  function openComposeForAccount() {
+    // 与联系记录里的邮箱点击共用同一跳转封装；只带客户 ID，收件人由写邮件页侧边栏选择
+    openComposeWindow({ accountId: account.id });
+  }
+
+  /** 回复：仅邮件记录显示，新标签页写邮件并自动引用原邮件主题与正文 */
+  function replyInteraction(item: InteractionLogRow) {
+    if (item.channel === "mail" && item.mailMessageId) {
+      openComposeWindow({ replyTo: item.mailMessageId });
       return;
     }
     const contactEmail = contacts.find((contact) => contact.id === item.contactId)?.email || "";
-    setReplyPrefill({
+    openComposeWindow({
+      accountId: account.id,
       to: contactEmail || primaryContactEmail,
-      subject: item.subject.startsWith("Re:") ? item.subject : `Re: ${item.subject}`,
-      body: content,
-      crmAccountId: account.id,
-    });
-    setComposeOpen(true);
-  }
-
-  /** 仅记录：不真正发信，把回复内容存成一条「出 / 邮件」联系记录 */
-  function handleQuickReply(item: InteractionRow) {
-    const content = replyDraft.trim();
-    if (!content) {
-      setNotice({ kind: "error", text: "请先填写回复内容" });
-      return;
-    }
-    startTransition(async () => {
-      const result = await createInteraction({
-        accountId: account.id,
-        contactId: item.contactId,
-        purpose: item.purpose,
-        direction: "out",
-        channel: "mail",
-        occurredAt: localDateTimeValue(),
-        nextFollowAt: "",
-        subject: item.subject.startsWith("Re:") ? item.subject : `Re: ${item.subject}`,
-        content,
-        status: "followed",
-        isOpportunity: false,
-        interestedProducts: item.interestedProducts,
-        category: item.category,
-      });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setDetailLog(null);
-        setReplyDraft("");
-        router.refresh();
-      }
-    });
-  }
-
-  function toggleLogSelection(id: string) {
-    setSelectedLogIds((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
-    );
-  }
-
-  function handleBatchDelete() {
-    const ids = [...selectedLogIds];
-    startTransition(async () => {
-      let failed = 0;
-      // 删除接口是单条契约，这里按顺序逐条调用，避免并发与服务端事务冲突
-      for (const interactionId of ids) {
-        const result = await deleteInteraction({ accountId: account.id, interactionId });
-        if (!result.ok) {
-          failed += 1;
-        }
-      }
-      setSelectedLogIds([]);
-      setBatchDeleteOpen(false);
-      setNotice({
-        kind: failed ? "error" : "info",
-        text: failed ? `部分记录删除失败（${failed}/${ids.length}）` : `已删除 ${ids.length} 条联系记录`,
-      });
-      router.refresh();
+      subject: item.subject,
     });
   }
 
@@ -1092,15 +1278,38 @@ export function AccountDetailClient({
     }
   }
 
-  function toggleAllLogs() {
-    if (allLogsSelected) {
-      const visibleIds = new Set(filteredLogs.map((item) => item.id));
-      setSelectedLogIds((current) => current.filter((id) => !visibleIds.has(id)));
+  /** 单击选中预览；双击邮件行新标签页打开完整邮件（用定时器区分单击与双击） */
+  const logClickTimer = useRef<number | null>(null);
+  function handleLogClick(item: InteractionLogRow) {
+    if (logClickTimer.current) {
+      window.clearTimeout(logClickTimer.current);
+    }
+    logClickTimer.current = window.setTimeout(() => {
+      logClickTimer.current = null;
+      setPreviewLog(item);
+    }, 220);
+  }
+
+  function handleLogDoubleClick(item: InteractionLogRow) {
+    if (logClickTimer.current) {
+      window.clearTimeout(logClickTimer.current);
+      logClickTimer.current = null;
+    }
+    if (item.channel === "mail" && item.mailMessageId) {
+      window.open(`/crm/mail?message=${item.mailMessageId}`, "_blank", "noopener,noreferrer");
       return;
     }
-    setSelectedLogIds((current) =>
-      Array.from(new Set([...current, ...filteredLogs.map((item) => item.id)])),
-    );
+    setPreviewLog(item);
+  }
+
+  /** 手动输入页码跳转：严格钳制在 1 ~ 总页数之间，阻止越界请求 */
+  function jumpToLogPage(raw: string) {
+    const parsed = Number(raw);
+    const target = Number.isInteger(parsed) ? Math.min(totalLogPages, Math.max(1, parsed)) : 1;
+    setPageInput(String(target));
+    if (target !== logPage) {
+      void loadLogs(target);
+    }
   }
 
   /** 联系记录表格单元格：主题可点开抽屉，摘要单行截断并保留 title */
@@ -1118,9 +1327,10 @@ export function AccountDetailClient({
             type="button"
             className="block w-full truncate text-left text-[12.5px] font-medium text-zinc-900 transition-colors hover:text-apple-blue"
             title={item.subject}
-            onClick={() => {
-              setDetailLog(item);
-              setReplyDraft("");
+            onClick={(event) => {
+              // 行点击已负责选中预览，这里阻止冒泡避免重复触发
+              event.stopPropagation();
+              setPreviewLog(item);
             }}
           >
             {item.subject || "（无主题）"}
@@ -1183,10 +1393,20 @@ export function AccountDetailClient({
     }
   }
 
-  function handleDeleteInteraction(item: InteractionRow) {
+  /** 删除：仅 L1 可见且服务端只允许 L1 执行 */
+  function confirmDeleteLog() {
+    const target = deleteTargetLog;
+    if (!target) {
+      return;
+    }
     startTransition(async () => {
-      const result = await deleteInteraction({ accountId: account.id, interactionId: item.id });
+      const result = await deleteInteraction({ accountId: account.id, interactionId: target.id });
       setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      setDeleteTargetLog(null);
+      if (result.ok) {
+        setPreviewLog((current) => (current?.id === target.id ? null : current));
+        await loadLogs(logPage);
+      }
     });
   }
 
@@ -1234,18 +1454,91 @@ export function AccountDetailClient({
     });
   }
 
+  /** 打开合并弹窗：清空上一轮的对比与选择 */
+  function openMergeDialog() {
+    setMergeCandidateId("");
+    setMergeComparison(null);
+    setMergeSwapped(false);
+    setMergeChoices({});
+    setMergeError("");
+    setMergeReason("");
+    setMergeLoading(false);
+    setMergeOpen(true);
+    setNotice(null);
+  }
+
+  /** 选择对比客户后拉取双方字段快照，并按「主档案为空则自动采用被合并档案」生成默认选择 */
+  async function handleMergeCandidateChange(value: string) {
+    setMergeCandidateId(value);
+    setMergeSwapped(false);
+    setMergeComparison(null);
+    setMergeChoices({});
+    setMergeError("");
+    if (!value) {
+      return;
+    }
+    setMergeLoading(true);
+    const result = await loadMergePreview({ accountId: account.id, candidateId: value });
+    setMergeLoading(false);
+    if (!result.ok) {
+      setMergeError(result.message);
+      return;
+    }
+    setMergeComparison({ account: result.account, candidate: result.candidate });
+    const defaults: Record<string, MergeChoice> = {};
+    for (const row of buildMergeRows(result.account, result.candidate)) {
+      defaults[row.key] = defaultMergeChoice(row.mainValue, row.mergedValue);
+    }
+    setMergeChoices(defaults);
+  }
+
+  /** 互换主从：主档案与被合并档案对调，默认选择按新方向重算 */
+  function toggleMergeSwap() {
+    const next = !mergeSwapped;
+    if (mergeComparison) {
+      const main = next ? mergeComparison.candidate : mergeComparison.account;
+      const merged = next ? mergeComparison.account : mergeComparison.candidate;
+      const defaults: Record<string, MergeChoice> = {};
+      for (const row of buildMergeRows(main, merged)) {
+        defaults[row.key] = defaultMergeChoice(row.mainValue, row.mergedValue);
+      }
+      setMergeChoices(defaults);
+    }
+    setMergeSwapped(next);
+  }
+
+  function chooseMergeValue(key: string, choice: MergeChoice) {
+    setMergeChoices((current) => ({ ...current, [key]: choice }));
+  }
+
   function handleMerge() {
+    if (!mergeComparison || !mergeCandidateId || !mergeReason.trim()) {
+      return;
+    }
+    // mergeSwapped = 当前档案是被合并档案，候选客户才是主档案
+    const sourceId = mergeSwapped ? account.id : mergeCandidateId;
+    const targetId = mergeSwapped ? mergeCandidateId : account.id;
     startTransition(async () => {
       const result = await mergeAccount({
-        sourceId: account.id,
-        targetId: mergeTarget,
+        sourceId,
+        targetId,
         reason: mergeReason,
+        choices: mergeChoices,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      // 与「商品信息」新增一致：结果走全局轻提示，不在页签顶部留下占空间的横条
+      setNotice(null);
       if (result.ok) {
+        toast(result.message);
         setMergeOpen(false);
-        router.push(`/crm/archives/${mergeTarget}`);
-        router.refresh();
+        if (result.pending) {
+          // 已提交申请：留在当前档案，页面会显示「审批中」状态
+          router.refresh();
+        } else {
+          router.push(`/crm/archives/${targetId}`);
+          router.refresh();
+        }
+      } else {
+        toast(result.message, "error");
       }
     });
   }
@@ -1321,9 +1614,12 @@ export function AccountDetailClient({
       const result = isL1
         ? await claimAccount({ accountId: account.id })
         : await requestClaimAccount({ accountId: account.id });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      // 领用结果统一走全局轻提示，不再显示占位的绿色横条
       if (result.ok) {
+        toast(result.message);
         router.refresh();
+      } else {
+        toast(result.message, "error");
       }
     });
   }
@@ -1372,6 +1668,7 @@ export function AccountDetailClient({
               onClick={() => {
                 setEditing(true);
                 setNotice(null);
+                setEditError("");
               }}
               disabled={pending}
             >
@@ -1382,12 +1679,7 @@ export function AccountDetailClient({
             <button
               type="button"
               className={btnGhost}
-              onClick={() => {
-                setMergeTarget("");
-                setMergeReason("");
-                setMergeOpen(true);
-                setNotice(null);
-              }}
+              onClick={openMergeDialog}
               disabled={pending}
             >
               合并客户
@@ -1428,7 +1720,7 @@ export function AccountDetailClient({
 
       <div className={subNavScroll}>
         <div className={subNavTrack} role="tablist">
-          {TABS.map((item) => (
+          {ARCHIVE_TABS.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -1472,7 +1764,17 @@ export function AccountDetailClient({
               animated
               footer={
                 <>
-                  <button type="button" className={btnGhost} onClick={() => setEditing(false)} disabled={pending}>
+                  {editError ? (
+                    <p className="mr-auto max-w-[65%] text-[12px] leading-relaxed text-rose-600">
+                      {editError}
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => setEditing(false)}
+                    disabled={pending}
+                  >
                     取消
                   </button>
                   <button type="submit" form="account-edit-form" className={btnBlue} disabled={pending}>
@@ -1491,19 +1793,51 @@ export function AccountDetailClient({
                     <div className={formGrid}>
                 {EDIT_FIELDS.map((field) => {
                   const dictFieldOptions =
-                    field.name === "customerType" ||
-                    field.name === "source" ||
-                    field.name === "region" ||
-                    field.name === "country"
+                    field.name === "customerType" || field.name === "source"
                       ? dictOptions[field.name]
                       : [];
-                  const currentValue = account[field.name];
+                  const rawValue = account[field.name];
+                  // EDIT_FIELDS 只包含文本字段；社媒链接单独渲染，这里统一收窄成字符串
+                  const currentValue = typeof rawValue === "string" ? rawValue : "";
                   const legacyOptions =
                     dictFieldOptions.length > 0 &&
                     currentValue &&
                     !dictFieldOptions.some((item) => item.code === currentValue)
                       ? [{ value: currentValue, label: `${currentValue}（历史值）` }]
                       : [];
+
+                  if (field.name === "region") {
+                    // 国家 / 地区：可搜索下拉，支持中文名、英文名与 ISO 代码检索
+                    return (
+                      <div key={field.name}>
+                        <span className={fieldLabel}>{field.label}</span>
+                        <CountrySelect
+                          name="region"
+                          defaultValue={currentValue}
+                          variant="field"
+                          className="w-full"
+                          options={dictOptions.region}
+                          placeholder="可搜索中英文或代码"
+                          emptyOptionLabel="未指定"
+                        />
+                      </div>
+                    );
+                  }
+
+                  if (field.name === "interestedProducts") {
+                    // 多选：候选来自产品类别设置，历史文本值保留可移除
+                    return (
+                      <div key={field.name} className={field.wide ? "sm:col-span-2" : undefined}>
+                        <ProductInterestPicker
+                          name="interestedProducts"
+                          defaultValue={String(currentValue ?? "")}
+                          options={productInterestOptions}
+                          label={field.label}
+                          variant="field"
+                        />
+                      </div>
+                    );
+                  }
 
                   return (
                     <label key={field.name} className={field.wide ? "sm:col-span-2" : undefined}>
@@ -1513,6 +1847,7 @@ export function AccountDetailClient({
                           name="grade"
                           required
                           defaultValue={account.grade || ""}
+                          field
                           className="w-full"
                           options={[
                             { value: "", label: "请选择" },
@@ -1527,6 +1862,7 @@ export function AccountDetailClient({
                           name={String(field.name)}
                           required={field.name === "customerType"}
                           defaultValue={currentValue}
+                          field
                           className="w-full"
                           options={[
                             ...legacyOptions,
@@ -1540,9 +1876,15 @@ export function AccountDetailClient({
                       ) : (
                         <input
                           name={String(field.name)}
-                          type={field.name === "email" ? "email" : undefined}
+                          type={
+                            field.name === "email"
+                              ? "email"
+                              : field.name === "phone"
+                                ? "tel"
+                                : undefined
+                          }
                           defaultValue={currentValue}
-                          maxLength={field.name === "name" ? 120 : 200}
+                          maxLength={field.name === "name" ? 120 : field.name === "phone" ? 60 : 200}
                           required={
                             field.name === "name" ||
                             field.name === "email" ||
@@ -1559,6 +1901,7 @@ export function AccountDetailClient({
                   <Select
                     name="contactStatus"
                     defaultValue={account.contactStatus}
+                    field
                     className="w-full"
                     options={Object.entries(CONTACT_STATUS_LABEL).map(([value, label]) => ({
                       value,
@@ -1571,6 +1914,7 @@ export function AccountDetailClient({
                   <Select
                     name="dealStatus"
                     defaultValue={account.dealStatus}
+                    field
                     className="w-full"
                     options={Object.entries(DEAL_STATUS_LABEL).map(([value, label]) => ({
                       value,
@@ -1578,6 +1922,36 @@ export function AccountDetailClient({
                     }))}
                   />
                 </label>
+                <div className="sm:col-span-2">
+                  <div className="mb-1.5 flex items-end justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                      询盘内容
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleExtractInquiry}
+                      disabled={pending || extractingInquiry}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-apple-canvas px-2.5 text-[11px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Mail className="h-3 w-3" />
+                      {extractingInquiry ? "提取中…" : "从归档邮件提取"}
+                    </button>
+                  </div>
+                  <textarea
+                    name="inquiryContent"
+                    value={inquiryDraft}
+                    maxLength={4000}
+                    onChange={(event) => setInquiryDraft(event.target.value)}
+                    className={`${input} min-h-[96px] resize-y`}
+                    placeholder="客户询问的产品、规格、数量、目标价、交期等"
+                  />
+                  <p className={meta}>
+                    提取结果是归档邮件摘要的拼接，只填入本输入框，可继续人工修改后再保存。
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <SocialLinksEditor defaultValue={account.socialLinks} />
+                </div>
                     </div>
                 </form>
             </Drawer>
@@ -1696,14 +2070,48 @@ export function AccountDetailClient({
               </div>
 
               <div className="flex min-w-0 flex-col gap-3">
+                {mergeRequests.length > 0 ? (
+                  <section className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Clock className="h-3.5 w-3.5 text-amber-600" />
+                      <span className="text-[12.5px] font-semibold text-amber-800">合并申请审批中</span>
+                      <span className={meta}>审批通过前双方档案不做任何改动</span>
+                    </div>
+                    <ul className="mt-2 space-y-2">
+                      {mergeRequests.map((request) => (
+                        <li key={request.id} className="rounded-xl bg-white/70 px-3 py-2">
+                          <p className="text-[12px] text-zinc-700">
+                            <span className="tabular-nums">{request.sourceCode}</span>
+                            <span className="mx-1.5 text-zinc-400">→</span>
+                            <span className="tabular-nums">{request.targetCode}</span>
+                            <span className="ml-2 text-[11.5px] text-zinc-500">
+                              {request.sourceName} → {request.targetName}
+                            </span>
+                          </p>
+                          <p className={`${meta} mt-0.5`}>
+                            {request.requesterName}（{request.requesterLevel}）·{" "}
+                            {formatDateTime(request.createdAt)} · 原因：{request.reason}
+                          </p>
+                          <p className="mt-1 text-[11px] text-amber-700">
+                            {request.canDecide
+                              ? "你可以审批此申请，请到「审批中心 → 合并申请」处理。"
+                              : "等待上级（L2 / L1）审批。"}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
                 <section className={BENTO_CARD}>
                   <div className={cardHead}>
                     <h2 className={cardTitle}>基本资料</h2>
                     <span className={meta}>更新 {formatDateTime(account.updatedAt)}</span>
                   </div>
                   <div className={BENTO_FIELDS}>
-                    <Field label="区域" value={dictLabel("region", account.region)} />
-                    <Field label="国家 / 地区" value={dictLabel("country", account.country)} />
+                    <Field
+                      label="国家 / 地区"
+                      value={dictLabel("region", account.region) || dictLabel("country", account.country)}
+                    />
                     <Field label="销售区域" value={account.salesRegion} />
                     <Field label="客户来源" value={dictLabel("source", account.source)} />
                     <Field label="客户类型" value={dictLabel("customerType", account.customerType)} />
@@ -1711,11 +2119,32 @@ export function AccountDetailClient({
                     <Field label="品牌" value={account.brand} />
                     <Field label="销售渠道" value={account.salesChannel} />
                     <Field label="电子邮箱" value={account.email} />
+                    <Field label="电话" value={account.phone} />
                     <Field label="公司网址" value={account.website} />
                     <Field label="传真" value={account.fax} />
                     <Field label="邮政编码" value={account.postalCode} />
+                    {/* 社媒链接按普通字段格展示：平台名做标签、链接做正文，自然顺延换行 */}
+                    {account.socialLinks.map((link, index) => (
+                      <div key={`${link.platform}-${link.url}-${index}`} className="min-w-0">
+                        <p className="text-[10.5px] font-medium tracking-[0.02em] text-zinc-400">
+                          {link.platform}
+                        </p>
+                        <a
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={link.note ? `${link.url}（${link.note}）` : link.url}
+                          className="mt-1 block truncate text-[13px] leading-relaxed text-apple-blue hover:underline"
+                        >
+                          {link.url}
+                        </a>
+                      </div>
+                    ))}
                     <div className="col-span-2 md:col-span-3 xl:col-span-4">
                       <Field label="地址" value={account.address} multiline />
+                    </div>
+                    <div className="col-span-2 md:col-span-3 xl:col-span-4">
+                      <Field label="询盘内容" value={account.inquiryContent} multiline />
                     </div>
                   </div>
                 </section>
@@ -1726,7 +2155,25 @@ export function AccountDetailClient({
                   </div>
                   <div className={BENTO_FIELDS}>
                     <Field label="主营产品" value={account.mainProducts} multiline />
-                    <Field label="关注产品" value={account.interestedProducts} multiline />
+                    <div className="min-w-0">
+                      <p className="text-[10.5px] font-medium tracking-[0.02em] text-zinc-400">
+                        关注产品
+                      </p>
+                      {splitProductInterests(account.interestedProducts).length === 0 ? (
+                        <p className="mt-1 text-[13px] text-zinc-300">—</p>
+                      ) : (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {splitProductInterests(account.interestedProducts).map((item) => (
+                            <span
+                              key={item}
+                              className="rounded-full bg-apple-canvas px-2 py-0.5 text-[11.5px] text-zinc-700"
+                            >
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     <Field label="采购频率" value={account.purchaseFrequency} />
                     <Field label="质量要求" value={account.requiredQuality} />
                     <Field label="流量内容" value={account.trafficContent} />
@@ -1901,6 +2348,8 @@ export function AccountDetailClient({
                       dictLabel("country", account.country) || dictLabel("region", account.region),
                   },
                   { label: "来源", value: dictLabel("source", account.source) },
+                  { label: "客户类型", value: dictLabel("customerType", account.customerType) },
+                  { label: "产品", value: account.mainProducts || account.interestedProducts },
                 ]
                   .filter((item) => item.value)
                   .map((item) => (
@@ -1948,28 +2397,32 @@ export function AccountDetailClient({
                         <p className="mt-0.5 truncate text-[11px] text-zinc-400">{contact.jobTitle}</p>
                       ) : null}
                       {contact.email ? (
-                        <button
-                          type="button"
-                          onClick={() => void copyText(contact.email)}
-                          title="复制邮箱"
-                          className="group mt-1 flex w-full items-center gap-1 text-left text-[11.5px] text-zinc-600 transition-colors hover:text-apple-blue"
-                        >
-                          <span className="min-w-0 truncate">{contact.email}</span>
-                          <Copy className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-                        </button>
+                        <div className="group mt-1 flex w-full items-center gap-1">
+                          {/* 点击邮箱直接在新标签页写邮件，与「联系记录」里的邮箱入口保持一致 */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openComposeWindow({ accountId: account.id, to: contact.email })
+                            }
+                            title="写邮件（新标签页）"
+                            className="min-w-0 flex-1 truncate text-left text-[11.5px] text-zinc-600 transition-colors hover:text-apple-blue"
+                          >
+                            {contact.email}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void copyText(contact.email)}
+                            title="复制邮箱"
+                            className="shrink-0 text-zinc-400 transition-colors hover:text-apple-blue"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
                       ) : null}
                       {contact.mobile || contact.phone ? (
-                        <button
-                          type="button"
-                          onClick={() => void copyText(contact.mobile || contact.phone)}
-                          title="复制电话"
-                          className="group mt-0.5 flex w-full items-center gap-1 text-left text-[11.5px] text-zinc-600 transition-colors hover:text-apple-blue"
-                        >
-                          <span className="min-w-0 truncate tabular-nums">
-                            {contact.mobile || contact.phone}
-                          </span>
-                          <Copy className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-                        </button>
+                        <p className="mt-0.5 truncate text-[11.5px] tabular-nums text-zinc-500">
+                          {contact.mobile || contact.phone}
+                        </p>
                       ) : null}
                     </li>
                   ))}
@@ -1978,7 +2431,8 @@ export function AccountDetailClient({
             </section>
           </aside>
 
-          {/* 右侧：筛选 + 动作 + 高密度表格 */}
+          {/* 右侧：筛选 + 动作 + 高密度表格 + 独立预览板块 */}
+          <div className="min-w-0 space-y-4">
           <section className="min-w-0 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-4">
               <div className={segmented}>
@@ -2047,7 +2501,7 @@ export function AccountDetailClient({
                       }
                     }}
                     placeholder="搜索主题 / 摘要 / 联系人"
-                    className={`${inputInline} w-[212px] pl-8`}
+                    className={`${inputInline} ui-search w-[212px]`}
                   />
                 </div>
                 <button type="button" className={btnBlue} onClick={() => setLogQuery(logKeyword)}>
@@ -2071,7 +2525,7 @@ export function AccountDetailClient({
                 <button
                   type="button"
                   className={btnGhost}
-                  onClick={() => setComposeOpen(true)}
+                  onClick={openComposeForAccount}
                   disabled={pending}
                 >
                   <Mail className="h-3.5 w-3.5" />
@@ -2088,51 +2542,67 @@ export function AccountDetailClient({
                   历史邮件补拉
                 </Link>
               ) : null}
-              <div className="relative">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => setLogMenu(logMenu === "move" ? null : "move")}
-                  disabled={selectedLogIds.length === 0}
-                >
-                  移动到…
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-                {logMenu === "move" ? (
-                  <div className="absolute left-0 top-full z-20 mt-1 w-56 animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1 shadow-xl">
-                    <p className="px-2.5 py-2 text-[11px] leading-relaxed text-zinc-400">
-                      当前后端未提供联系记录分组移动接口，选中记录后可使用「更多 → 批量删除」，或逐条在详情抽屉中维护。
-                    </p>
-                  </div>
-                ) : null}
-              </div>
-              <div className="relative">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => setLogMenu(logMenu === "more" ? null : "more")}
-                >
-                  更多
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-                {logMenu === "more" ? (
-                  <div className="absolute left-0 top-full z-20 mt-1 w-48 animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1 shadow-xl">
-                    <button
-                      type="button"
-                      disabled={selectedLogIds.length === 0 || !canWrite || pending}
-                      onClick={() => {
-                        setLogMenu(null);
-                        setBatchDeleteOpen(true);
-                      }}
-                      className="w-full rounded-lg px-2.5 py-2 text-left text-[12.5px] text-rose-500 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:text-zinc-300 disabled:hover:bg-transparent"
-                    >
-                      批量删除{selectedLogIds.length ? `（${selectedLogIds.length}）` : ""}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-              <div className="ml-auto flex items-center gap-3">
-                <span className={`${meta} tabular-nums`}>共 {filteredLogs.length} 条</span>
+              <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                {logTotal > LOG_PAGE_SIZE ? (
+                  <>
+                    <div className="flex items-center gap-1">
+                      {logPageButtons(logPage, totalLogPages).map((page, index) =>
+                        page === "…" ? (
+                          <span key={`gap-${index}`} className="px-0.5 text-[11px] text-zinc-400">
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={page}
+                            type="button"
+                            disabled={logLoading}
+                            onClick={() => {
+                              if (page !== logPage) {
+                                void loadLogs(page);
+                              }
+                            }}
+                            className={`h-7 min-w-[26px] rounded-lg px-1.5 text-[11.5px] tabular-nums transition-colors disabled:opacity-50 ${
+                              page === logPage
+                                ? "bg-apple-blue text-white"
+                                : "bg-apple-canvas text-zinc-600 hover:bg-apple-hover-tint"
+                            }`}
+                          >
+                            {page}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <span className={`${meta} whitespace-nowrap tabular-nums`}>
+                      共 {logTotal} 条 · {logPage}/{totalLogPages} 页
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        value={pageInput}
+                        onChange={(event) => setPageInput(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            jumpToLogPage(pageInput);
+                          }
+                        }}
+                        inputMode="numeric"
+                        aria-label="跳转页码"
+                        placeholder="页码"
+                        className="ui-control ui-control-xs w-14 text-center tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        className={btnGhost}
+                        disabled={logLoading}
+                        onClick={() => jumpToLogPage(pageInput)}
+                      >
+                        跳转
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <span className={`${meta} tabular-nums`}>共 {logTotal} 条</span>
+                )}
                 <button type="button" className={btnGhost} onClick={() => setLogColumnsOpen(true)}>
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   列显示
@@ -2140,7 +2610,7 @@ export function AccountDetailClient({
               </div>
             </div>
 
-            {!logColumnsReady ? (
+            {!logColumnsReady || logLoading ? (
               <SkeletonGroup
                 label="正在加载联系记录"
                 className="space-y-2 border-t border-black/[0.05] px-4 py-4"
@@ -2149,9 +2619,9 @@ export function AccountDetailClient({
                   <Skeleton key={row} className="h-8 rounded-lg bg-apple-canvas" />
                 ))}
               </SkeletonGroup>
-            ) : filteredLogs.length === 0 ? (
+            ) : logRows.length === 0 ? (
               <EmptyState className="m-4">
-                {interactions.length === 0
+                {logTotal === 0
                   ? "还没有联系记录。点击「写联系记录」登记第一次沟通。"
                   : "没有符合筛选条件的联系记录。"}
               </EmptyState>
@@ -2162,13 +2632,6 @@ export function AccountDetailClient({
                     className="grid select-none items-center border-b border-black/[0.06] px-4 pb-2 pt-3 text-[11px] font-medium text-zinc-400"
                     style={{ gridTemplateColumns: logGridTemplate }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={allLogsSelected}
-                      onChange={toggleAllLogs}
-                      aria-label="全选联系记录"
-                      className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
-                    />
                     {shownLogColumns.map((column, index) => (
                       <div
                         key={column.key}
@@ -2190,67 +2653,251 @@ export function AccountDetailClient({
                     ))}
                     <span className="text-right">操作</span>
                   </div>
-                  <ul className="divide-y divide-black/[0.04]">
-                    {filteredLogs.map((item) => (
-                      <li
-                        key={item.id}
-                        className="grid items-center px-4 py-2.5 transition-colors hover:bg-apple-canvas/50"
-                        style={{ gridTemplateColumns: logGridTemplate }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedLogIds.includes(item.id)}
-                          onChange={() => toggleLogSelection(item.id)}
-                          aria-label={`选择${item.subject}`}
-                          className="h-3.5 w-3.5 rounded border-zinc-300 accent-apple-blue"
-                        />
-                        {shownLogColumns.map((column, index) => (
-                          <div
-                            key={column.key}
-                            className={`min-w-0 overflow-hidden pr-3 ${
-                              index === 0 ? "" : "pl-3"
-                            }`}
-                          >
-                            {renderLogCell(item, column.key)}
-                          </div>
-                        ))}
-                        <div className="flex items-center justify-end gap-2.5">
-                          <button
-                            type="button"
-                            className="text-[12px] text-apple-blue transition-opacity hover:underline"
-                            onClick={() => {
-                              setDetailLog(item);
-                              setReplyDraft("");
-                            }}
-                          >
-                            查看
-                          </button>
-                          {item.channel === "mail" && item.mailMessageId ? (
-                            <Link
-                              href={`/crm/mail?message=${item.mailMessageId}`}
-                              className="text-[12px] text-zinc-500 transition-colors hover:text-apple-blue hover:underline"
+                  {/* 超过 10 条时固定可视高度并内部滚动，默认只看到 10 条 */}
+                  <div className={logRows.length > LOG_VISIBLE_ROWS ? "max-h-[420px] overflow-y-auto" : ""}>
+                    <ul className="divide-y divide-black/[0.04]">
+                      {logRows.map((item) => (
+                        <li
+                          key={item.id}
+                          onClick={() => handleLogClick(item)}
+                          onDoubleClick={() => handleLogDoubleClick(item)}
+                          className={`grid cursor-pointer items-center px-4 py-2.5 transition-colors ${
+                            previewLog?.id === item.id
+                              ? "bg-apple-blue-soft/50"
+                              : "hover:bg-apple-canvas/50"
+                          }`}
+                          style={{ gridTemplateColumns: logGridTemplate }}
+                        >
+                          {shownLogColumns.map((column, index) => (
+                            <div
+                              key={column.key}
+                              className={`min-w-0 overflow-hidden pr-3 ${
+                                index === 0 ? "" : "pl-3"
+                              }`}
                             >
-                              邮件
-                            </Link>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="text-[12px] text-zinc-500 transition-colors hover:text-apple-blue hover:underline"
-                            onClick={() => {
-                              setDetailLog(item);
-                              setReplyDraft("");
-                            }}
-                          >
-                            回复
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                              {renderLogCell(item, column.key)}
+                            </div>
+                          ))}
+                          <div className="flex items-center justify-end gap-2.5">
+                            <button
+                              type="button"
+                              className="text-[12px] text-apple-blue transition-opacity hover:underline"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openEditLog(item);
+                              }}
+                            >
+                              编辑
+                            </button>
+                            {isL1 ? (
+                              <button
+                                type="button"
+                                className="text-[12px] text-rose-500 transition-colors hover:underline"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setDeleteTargetLog(item);
+                                }}
+                              >
+                                删除
+                              </button>
+                            ) : null}
+                            {item.channel === "mail" && item.mailMessageId ? (
+                              <button
+                                type="button"
+                                className="text-[12px] text-zinc-500 transition-colors hover:text-apple-blue hover:underline"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  replyInteraction(item);
+                                }}
+                              >
+                                回复
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
               </div>
             )}
           </section>
+
+          {/* 列表下方独立预览板块：未选中时展示占位提示 */}
+          <section className="rounded-2xl border border-hairline bg-white shadow-card">
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] px-4 py-3">
+              <div>
+                <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">记录预览</h2>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  单击查看完整详情；双击邮件行可在新标签页打开完整邮件
+                </p>
+              </div>
+              {previewLog ? (
+                <button type="button" className={btnGhost} onClick={() => setPreviewLog(null)}>
+                  关闭预览
+                </button>
+              ) : null}
+            </div>
+
+            {!previewLog ? (
+              <p className="px-4 py-9 text-center text-[12px] text-zinc-400">
+                在上方列表中单击任意记录，这里会展示完整内容。
+              </p>
+            ) : (
+              <div className="px-4 py-4">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={badge(
+                      previewLog.direction === "out"
+                        ? "blue"
+                        : previewLog.direction === "in"
+                          ? "ok"
+                          : "muted",
+                    )}
+                  >
+                    {previewLog.direction === "out" ? "出" : previewLog.direction === "in" ? "进" : "内部"}
+                  </span>
+                  <span className={badge("muted")}>
+                    {CHANNEL_LABEL[previewLog.channel] ?? previewLog.channel}
+                  </span>
+                  {previewLog.purpose ? <span className={badge("muted")}>{previewLog.purpose}</span> : null}
+                  <span className={badge(previewLog.status === "pending" ? "warn" : "ok")}>
+                    {previewLog.status === "pending" ? "待跟进" : "已跟进"}
+                  </span>
+                  {previewLog.isOpportunity ? <span className={badge("blue")}>商机</span> : null}
+                </div>
+                <h3 className="mt-2 break-words text-[14px] font-semibold tracking-tight text-zinc-900">
+                  {previewLog.subject || "（无主题）"}
+                </h3>
+
+                <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[12px] sm:grid-cols-2">
+                  <div className="flex gap-3">
+                    <dt className="w-[62px] shrink-0 text-zinc-400">时间</dt>
+                    <dd className="min-w-0 tabular-nums text-zinc-800">
+                      {formatDateTime(previewLog.occurredAt)}
+                    </dd>
+                  </div>
+                  {previewLog.channel === "mail" ? (
+                    <>
+                      <div className="flex gap-3">
+                        <dt className="w-[62px] shrink-0 text-zinc-400">发件人</dt>
+                        <dd className="min-w-0 break-words text-zinc-800">
+                          {previewMail
+                            ? previewMail.direction === "in"
+                              ? previewMail.fromAddr || "—"
+                              : previewMail.fromAddr || previewMail.accountEmail
+                            : previewLog.direction === "in"
+                              ? previewLog.contactName || "—"
+                              : previewLog.ownerName}
+                        </dd>
+                      </div>
+                      <div className="flex gap-3">
+                        <dt className="w-[62px] shrink-0 text-zinc-400">收件人</dt>
+                        <dd className="min-w-0 break-words text-zinc-800">
+                          {previewMail
+                            ? previewMail.toAddrs.join(", ") || "—"
+                            : previewLog.direction === "in"
+                              ? previewLog.ownerName
+                              : previewLog.contactName || "—"}
+                        </dd>
+                      </div>
+                      <div className="flex gap-3">
+                        <dt className="w-[62px] shrink-0 text-zinc-400">抄送人</dt>
+                        <dd className="min-w-0 break-words text-zinc-800">
+                          {previewMail ? previewMail.ccAddrs.join(", ") || "—" : "—"}
+                        </dd>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex gap-3">
+                        <dt className="w-[62px] shrink-0 text-zinc-400">联系人</dt>
+                        <dd className="min-w-0 break-words text-zinc-800">
+                          {previewLog.contactName || (previewContact?.email ? "" : "—")}
+                          {previewContact?.email ? (
+                            <>
+                              {previewLog.contactName ? " · " : ""}
+                              <button
+                                type="button"
+                                className="text-apple-blue transition-colors hover:underline"
+                                title="写邮件（新标签页）"
+                                onClick={() =>
+                                  openComposeWindow({ accountId: account.id, to: previewContact.email })
+                                }
+                              >
+                                {previewContact.email}
+                              </button>
+                            </>
+                          ) : null}
+                        </dd>
+                      </div>
+                      <div className="flex gap-3">
+                        <dt className="w-[62px] shrink-0 text-zinc-400">销售员</dt>
+                        <dd className="min-w-0 break-words text-zinc-800">{previewLog.ownerName}</dd>
+                      </div>
+                    </>
+                  )}
+                  {previewLog.nextFollowAt ? (
+                    <div className="flex gap-3">
+                      <dt className="w-[62px] shrink-0 text-zinc-400">下次跟进</dt>
+                      <dd className="min-w-0 tabular-nums text-apple-blue">
+                        {formatDateOnly(previewLog.nextFollowAt)}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+
+                <div className="mt-4">
+                  <h4 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
+                    {previewLog.channel === "mail" ? "邮件正文" : "沟通内容"}
+                  </h4>
+                  {previewLog.channel === "mail" && previewMailLoading ? (
+                    <p className="mt-2 text-[12px] text-zinc-400">正在加载邮件正文…</p>
+                  ) : previewLog.channel === "mail" && previewMail ? (
+                    previewMail.bodyHtml ? (
+                      <div
+                        className="mt-2 max-h-[360px] overflow-y-auto break-words text-[13px] leading-relaxed text-zinc-700 [&_a]:text-apple-blue [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-black/10 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 [&_img]:max-w-full [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:text-[12.5px] [&_ul]:list-disc [&_ul]:pl-5"
+                        dangerouslySetInnerHTML={{ __html: previewMail.bodyHtml }}
+                      />
+                    ) : (
+                      <p className="mt-2 max-h-[360px] overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700">
+                        {previewMail.bodyText || "（无正文）"}
+                      </p>
+                    )
+                  ) : (
+                    <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700">
+                      {previewLog.content || "（无内容）"}
+                    </p>
+                  )}
+                </div>
+
+                {previewMail && previewMail.attachments.length > 0 ? (
+                  <div className="mt-4">
+                    <h4 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
+                      附件（{previewMail.attachments.length}）
+                    </h4>
+                    <ul className="mt-2 flex flex-wrap gap-2">
+                      {previewMail.attachments.map((attachment) => (
+                        <li key={attachment.id}>
+                          <a
+                            href={`/api/mail/attachments/${attachment.id}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.06] bg-apple-canvas px-2.5 py-1.5 text-[11.5px] text-zinc-700 transition-colors hover:border-apple-blue/30 hover:text-apple-blue"
+                          >
+                            <Paperclip className="h-3 w-3" />
+                            <span className="max-w-[220px] truncate">{attachment.filename}</span>
+                            <span className="text-[10px] tabular-nums text-zinc-400">
+                              {formatFileSize(attachment.sizeBytes)}
+                            </span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </section>
+          </div>
         </div>
       ) : null}
 
@@ -2566,6 +3213,7 @@ export function AccountDetailClient({
           accountId={account.id}
           rows={creditInsurances}
           canWrite={canCreditPolicy}
+          canReveal={canCreditRead}
         />
       ) : null}
 
@@ -2573,9 +3221,11 @@ export function AccountDetailClient({
         <section className={`${card} mt-4`}>
           <div className={cardHead}>
             <h2 className={cardTitle}>修改历史</h2>
-            <span className={meta}>按审计权限显示，最多 50 条</span>
+            <span className={meta}>最多 50 条</span>
           </div>
-          {history.length === 0 ? (
+          {!canAuditRead ? (
+            <EmptyState>当前账号没有审计查看权限，无法查看修改历史。</EmptyState>
+          ) : history.length === 0 ? (
             <EmptyState>暂无可见的修改记录。</EmptyState>
           ) : (
             <ul className="divide-y divide-black/[0.04]">
@@ -2778,28 +3428,6 @@ export function AccountDetailClient({
         }}
       />
 
-      <ConfirmDialog
-        open={pendingInteraction !== null}
-        title="删除联系记录"
-        description={pendingInteraction ? `确认删除「${pendingInteraction.subject}」？该操作不可撤销。` : undefined}
-        confirmLabel="删除"
-        danger
-        pending={pending}
-        onConfirm={() => {
-          const target = pendingInteraction;
-          setPendingInteraction(null);
-          if (target) {
-            setDetailLog(null);
-            handleDeleteInteraction(target);
-          }
-        }}
-        onCancel={() => {
-          if (!pending) {
-            setPendingInteraction(null);
-          }
-        }}
-      />
-
       <ColumnSettingsModal
         open={logColumnsOpen}
         columns={logSettings}
@@ -2813,8 +3441,8 @@ export function AccountDetailClient({
 
       <Modal
         open={logFormOpen}
-        title="写联系记录"
-        description="默认带出主联系人与当前时间"
+        title={editingLog ? "编辑联系记录" : "写联系记录"}
+        description={editingLog ? "保存后写入修改历史（修改人、时间、变更内容）" : "默认带出主联系人与当前时间"}
         pending={pending}
         onClose={() => {
           if (!pending) {
@@ -2842,7 +3470,7 @@ export function AccountDetailClient({
           className="space-y-3.5"
           onSubmit={(event) => {
             event.preventDefault();
-            handleAddInteraction(new FormData(event.currentTarget));
+            handleSubmitInteraction(new FormData(event.currentTarget));
           }}
         >
           <div className={formGrid}>
@@ -2852,6 +3480,7 @@ export function AccountDetailClient({
                 name="subject"
                 required
                 maxLength={120}
+                defaultValue={editingLog?.subject ?? ""}
                 className={input}
                 placeholder="一句话说明本次沟通"
               />
@@ -2876,7 +3505,9 @@ export function AccountDetailClient({
               <input
                 name="occurredAt"
                 type="datetime-local"
-                defaultValue={localDateTimeValue()}
+                defaultValue={
+                  editingLog ? localDateTimeValue(new Date(editingLog.occurredAt)) : localDateTimeValue()
+                }
                 className={input}
               />
             </label>
@@ -2909,27 +3540,43 @@ export function AccountDetailClient({
           <div className={formGrid}>
             <label>
               <span className={fieldLabel}>下次跟进</span>
-              <input name="nextFollowAt" type="date" className={input} />
+              <input
+                name="nextFollowAt"
+                type="date"
+                defaultValue={editingLog?.nextFollowAt ? editingLog.nextFollowAt.slice(0, 10) : ""}
+                className={input}
+              />
             </label>
             <label>
               <span className={fieldLabel}>关注产品</span>
-              <input name="interestedProducts" maxLength={120} className={input} />
+              <input
+                name="interestedProducts"
+                maxLength={120}
+                defaultValue={editingLog?.interestedProducts ?? ""}
+                className={input}
+              />
             </label>
             <label>
               <span className={fieldLabel}>记录分类</span>
-              <input name="category" maxLength={40} className={input} />
+              <input name="category" maxLength={40} defaultValue={editingLog?.category ?? ""} className={input} />
             </label>
             <label className="flex items-end gap-2 pb-2.5">
               <input
                 name="isOpportunity"
                 type="checkbox"
+                defaultChecked={editingLog?.isOpportunity ?? false}
                 className="h-4 w-4 rounded border-zinc-300"
               />
               <span className="text-[12px] text-zinc-600">标记为商机</span>
             </label>
             <label className="sm:col-span-2">
               <span className={fieldLabel}>联系情况</span>
-              <textarea name="content" maxLength={4000} className={`${input} min-h-[120px]`} />
+              <textarea
+                name="content"
+                maxLength={4000}
+                defaultValue={editingLog?.content ?? ""}
+                className={`${input} min-h-[120px]`}
+              />
             </label>
           </div>
           <p className="text-[11px] leading-relaxed text-zinc-400">
@@ -2939,219 +3586,19 @@ export function AccountDetailClient({
       </Modal>
 
       <ConfirmDialog
-        open={batchDeleteOpen}
-        title="批量删除联系记录"
-        description={`将删除选中的 ${selectedLogIds.length} 条记录，操作不可撤销。`}
+        open={Boolean(deleteTargetLog)}
+        title="删除联系记录"
+        description={`将删除「${deleteTargetLog?.subject ?? ""}」，操作不可撤销。`}
         confirmLabel="确认删除"
         danger
         pending={pending}
-        onConfirm={handleBatchDelete}
+        onConfirm={confirmDeleteLog}
         onCancel={() => {
           if (!pending) {
-            setBatchDeleteOpen(false);
+            setDeleteTargetLog(null);
           }
         }}
       />
-
-      {detailLog ? (
-        <div className="fixed inset-0 z-drawer" role="dialog" aria-modal="true" aria-label="联系记录详情">
-          <button
-            type="button"
-            aria-label="关闭"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-            onClick={() => {
-              if (!pending) {
-                setDetailLog(null);
-              }
-            }}
-          />
-          <aside className="absolute inset-y-0 right-0 flex w-full max-w-xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-              <div className="min-w-0">
-                <h2 className="break-words text-[15px] font-semibold tracking-tight text-zinc-900">
-                  {detailLog.subject || "（无主题）"}
-                </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={badge(
-                      detailLog.direction === "out"
-                        ? "blue"
-                        : detailLog.direction === "in"
-                          ? "ok"
-                          : "muted",
-                    )}
-                  >
-                    {detailLog.direction === "out"
-                      ? "出"
-                      : detailLog.direction === "in"
-                        ? "进"
-                        : "内部"}
-                  </span>
-                  <span className={badge("muted")}>
-                    {CHANNEL_LABEL[detailLog.channel] ?? detailLog.channel}
-                  </span>
-                  {detailLog.purpose ? <span className={badge("muted")}>{detailLog.purpose}</span> : null}
-                  <span className={badge(detailLog.status === "pending" ? "warn" : "ok")}>
-                    {detailLog.status === "pending" ? "待跟进" : "已跟进"}
-                  </span>
-                  {detailLog.isOpportunity ? <span className={badge("blue")}>商机</span> : null}
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭详情"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-apple-canvas"
-                onClick={() => setDetailLog(null)}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-              <section className="rounded-xl bg-apple-canvas px-4 py-3">
-                <dl className="space-y-1.5 text-[12px]">
-                  <div className="flex gap-3">
-                    <dt className="w-14 shrink-0 text-zinc-400">跟进时间</dt>
-                    <dd className="min-w-0 tabular-nums text-zinc-800">
-                      {formatDateTime(detailLog.occurredAt)}
-                    </dd>
-                  </div>
-                  <div className="flex gap-3">
-                    <dt className="w-14 shrink-0 text-zinc-400">联系人</dt>
-                    <dd className="min-w-0 break-words text-zinc-800">
-                      {[detailLog.contactName, detailContact?.email].filter(Boolean).join(" · ") || "—"}
-                    </dd>
-                  </div>
-                  {detailLog.channel === "mail" ? (
-                    <>
-                      <div className="flex gap-3">
-                        <dt className="w-14 shrink-0 text-zinc-400">发件人</dt>
-                        <dd className="min-w-0 break-words text-zinc-800">
-                          {detailLog.direction === "in"
-                            ? [detailLog.contactName, detailContact?.email].filter(Boolean).join(" · ") ||
-                              "—"
-                            : detailLog.ownerName}
-                        </dd>
-                      </div>
-                      <div className="flex gap-3">
-                        <dt className="w-14 shrink-0 text-zinc-400">收件人</dt>
-                        <dd className="min-w-0 break-words text-zinc-800">
-                          {detailLog.direction === "in"
-                            ? detailLog.ownerName
-                            : [detailLog.contactName, detailContact?.email].filter(Boolean).join(" · ") ||
-                              "—"}
-                        </dd>
-                      </div>
-                      <div className="flex gap-3">
-                        <dt className="w-14 shrink-0 text-zinc-400">抄送人</dt>
-                        <dd className="min-w-0 break-words text-zinc-400">—</dd>
-                      </div>
-                      {detailLog.mailMessageId ? (
-                        <div className="flex gap-3">
-                          <dt className="w-14 shrink-0 text-zinc-400">原始邮件</dt>
-                          <dd className="min-w-0">
-                            <Link
-                              href={`/crm/mail?message=${detailLog.mailMessageId}`}
-                              className="text-apple-blue hover:underline"
-                            >
-                              在邮件中心查看完整内容与附件
-                            </Link>
-                          </dd>
-                        </div>
-                      ) : null}
-                    </>
-                  ) : (
-                    <div className="flex gap-3">
-                      <dt className="w-14 shrink-0 text-zinc-400">销售员</dt>
-                      <dd className="min-w-0 break-words text-zinc-800">{detailLog.ownerName}</dd>
-                    </div>
-                  )}
-                  {detailLog.nextFollowAt ? (
-                    <div className="flex gap-3">
-                      <dt className="w-14 shrink-0 text-zinc-400">下次跟进</dt>
-                      <dd className="min-w-0 tabular-nums text-apple-blue">
-                        {formatDateOnly(detailLog.nextFollowAt)}
-                      </dd>
-                    </div>
-                  ) : null}
-                </dl>
-              </section>
-
-              <section className="mt-4">
-                <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
-                  {detailLog.channel === "mail" ? "正文" : "沟通内容"}
-                </h3>
-                <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-700">
-                  {detailLog.content || "（无内容）"}
-                </p>
-              </section>
-
-              {detailLog.interestedProducts || detailLog.category ? (
-                <section className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-[12px] text-zinc-500">
-                  {detailLog.interestedProducts ? (
-                    <span>关注产品：{detailLog.interestedProducts}</span>
-                  ) : null}
-                  {detailLog.category ? <span>记录分类：{detailLog.category}</span> : null}
-                </section>
-              ) : null}
-
-              {canWrite ? (
-                <section className="mt-5 rounded-xl border border-black/[0.06] p-3.5">
-                  <h3 className="text-[12px] font-semibold text-zinc-900">快捷回复</h3>
-                  <textarea
-                    value={replyDraft}
-                    onChange={(event) => setReplyDraft(event.target.value)}
-                    maxLength={4000}
-                    placeholder="输入回复内容；可写信发送，也可只记录为联系历史"
-                    className={`${input} mt-2 min-h-[96px]`}
-                  />
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-zinc-400">
-                      「写信并发送」会打开邮件抽屉真实发信；「仅记录」只写入一条「出 / 邮件」联系记录。
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        className={btnGhost}
-                        disabled={pending || !replyDraft.trim()}
-                        onClick={() => handleQuickReply(detailLog)}
-                      >
-                        仅记录
-                      </button>
-                      <button
-                        type="button"
-                        className={btnBlue}
-                        disabled={pending || !replyDraft.trim()}
-                        onClick={() => openComposeFromReply(detailLog)}
-                      >
-                        写信并发送
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              ) : null}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-t border-black/[0.05] px-5 py-3">
-              {canWrite ? (
-                <button
-                  type="button"
-                  className="text-[12px] text-rose-500 transition-colors hover:underline disabled:opacity-40"
-                  disabled={pending}
-                  onClick={() => setPendingInteraction(detailLog)}
-                >
-                  删除记录
-                </button>
-              ) : (
-                <span />
-              )}
-              <button type="button" className={btnGhost} onClick={() => setDetailLog(null)}>
-                关闭
-              </button>
-            </div>
-          </aside>
-        </div>
-      ) : null}
 
       <ConfirmDialog
         open={releaseOpen}
@@ -3179,49 +3626,233 @@ export function AccountDetailClient({
         </label>
       </ConfirmDialog>
 
-      <ConfirmDialog
-        open={mergeOpen}
-        title="合并客户（不可撤销）"
-        description={`「${account.name}」将被并入目标客户：联系人迁移过去，源客户归档并保留编码与合并记录。此操作不可撤销，请确认目标客户无误。`}
-        confirmLabel="确认合并"
-        danger
+      <Modal
+        open={mergeOpen && canMerge}
+        title={myLevel === "L1" ? "合并客户" : "提交合并申请"}
+        description={
+          myLevel === "L1"
+            ? "L1 直接执行：确认后立即合并，不可撤销"
+            : myLevel === "L2"
+              ? "提交后由 L1 审批，审批通过前不会改动任何档案"
+              : "提交后由上级（L2 / L1）审批，审批通过前不会改动任何档案"
+        }
         pending={pending}
-        confirmDisabled={!mergeTarget || !mergeReason.trim()}
-        onConfirm={handleMerge}
-        onCancel={() => {
+        onClose={() => {
           if (!pending) {
             setMergeOpen(false);
           }
         }}
+        footer={
+          <>
+            {mergeError ? (
+              <p className="mr-auto max-w-[60%] text-[12px] leading-relaxed text-rose-600">{mergeError}</p>
+            ) : null}
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={() => setMergeOpen(false)}
+              disabled={pending}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className={btnBlue}
+              onClick={handleMerge}
+              disabled={pending || !mergeComparison || !mergeCandidateId || !mergeReason.trim()}
+            >
+              {pending ? "处理中…" : myLevel === "L1" ? "确认合并" : "提交合并申请"}
+            </button>
+          </>
+        }
       >
-        <div className="mb-4 space-y-3">
+        <div className="space-y-4">
           <label className="block">
-            <span className={fieldLabel}>合并到 *</span>
+            <span className={fieldLabel}>对比客户 *</span>
             <Select
               className="w-full"
-              value={mergeTarget}
-              onValueChange={setMergeTarget}
+              value={mergeCandidateId}
+              onValueChange={(value) => {
+                void handleMergeCandidateChange(value);
+              }}
               options={[
-                { value: "", label: "请选择目标客户" },
-                ...mergeCandidates.map((candidate) => ({
-                  value: candidate.id,
-                  label: `${candidate.name}（${candidate.code}）`,
-                })),
+                { value: "", label: "请选择另一个客户" },
+                ...mergeCandidates
+                  .filter((candidate) => candidate.id !== account.id)
+                  .map((candidate) => ({
+                    value: candidate.id,
+                    label: `${candidate.name}（${candidate.code}）`,
+                  })),
               ]}
             />
+            <span className={meta}>
+              选中后会读取双方档案做字段对比；此时尚未写入任何数据。
+            </span>
           </label>
-          <label className="block">
-            <span className={fieldLabel}>合并原因 *</span>
-            <input
-              className={input}
-              value={mergeReason}
-              onChange={(event) => setMergeReason(event.target.value)}
-              maxLength={200}
-              placeholder="如：同一集团重复建档（必填，写入合并记录）"
-            />
-          </label>
+
+          {mergeLoading ? (
+            <p className="rounded-2xl bg-apple-canvas px-3.5 py-3 text-[12px] text-zinc-500">
+              正在读取双方档案…
+            </p>
+          ) : null}
+
+          {mergeMain && mergeMerged ? (
+            <>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center">
+                <div className="rounded-2xl border border-apple-blue/30 bg-apple-blue/[0.04] p-3">
+                  <span className="rounded-full bg-apple-blue px-2 py-0.5 text-[10px] font-semibold text-white">
+                    主档案 · 最终保留
+                  </span>
+                  <p className="mt-2 truncate text-[13px] font-semibold text-zinc-900" title={mergeMain.name}>
+                    {mergeMain.name}
+                  </p>
+                  <p className="text-[11px] tabular-nums text-zinc-500">{mergeMain.code}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                    保留编号、归属与核心 ID；字段按下方逐行选择写入。
+                  </p>
+                </div>
+                <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={toggleMergeSwap}
+                    disabled={pending}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[11px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    互换主从
+                  </button>
+                </div>
+                <div className="rounded-2xl border border-black/[0.08] bg-zinc-50 p-3">
+                  <span className="rounded-full bg-zinc-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-700">
+                    被合并档案 · 合并后归档
+                  </span>
+                  <p className="mt-2 truncate text-[13px] font-semibold text-zinc-900" title={mergeMerged.name}>
+                    {mergeMerged.name}
+                  </p>
+                  <p className="text-[11px] tabular-nums text-zinc-500">{mergeMerged.code}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                    联系人、记录与社媒链接迁移到主档案；源档案保留编码与合并记录。
+                  </p>
+                </div>
+              </div>
+
+              {mergeSwapped ? (
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11.5px] leading-relaxed text-amber-700 ring-1 ring-inset ring-amber-200">
+                  已互换：当前档案（{account.code}）将作为「被合并档案」归档，{mergeMain.code} 保留。
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                <span className="text-[11px] text-zinc-500">可合并字段 {mergeVisibleRows.length} 个</span>
+                <span className={mergeConflictCount > 0 ? "text-amber-600" : undefined}>
+                  冲突 {mergeConflictCount} 个（默认保留主档案）
+                </span>
+                <span className="text-emerald-600">
+                  可补充 {mergeAutoFilledCount} 个（默认补充，可切换）
+                </span>
+              </div>
+
+              <div className="max-h-[38vh] space-y-2 overflow-y-auto pr-1">
+                {mergeVisibleRows.length === 0 ? (
+                  <EmptyState>两边都没有可合并的字段，确认主从身份后可直接提交。</EmptyState>
+                ) : (
+                  mergeVisibleRows.map((row) => {
+                    const choice = mergeChoices[row.key] ?? "target";
+                    // 主档案为空、被合并档案有值：显式标出「可补充」，由操作人决定是否采用
+                    const supplement = !row.mainValue.trim() && row.mergedValue.trim().length > 0;
+                    return (
+                      <div
+                        key={row.key}
+                        className={`rounded-xl border p-2.5 ${
+                          row.conflict ? "border-amber-200 bg-amber-50/40" : "border-black/[0.06] bg-white"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold text-zinc-800">
+                            {row.label}
+                            {row.concat ? (
+                              <span className="ml-1.5 text-[10px] font-normal text-zinc-400">长文本</span>
+                            ) : null}
+                          </span>
+                          {row.conflict ? (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">
+                              双方不一致
+                            </span>
+                          ) : supplement ? (
+                            <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                              可补充
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={() => chooseMergeValue(row.key, "target")}
+                            className={mergeCellClass(choice === "target")}
+                            title={mergeValueLabel(row.key, row.mainValue)}
+                          >
+                            <span className="block text-[10px] text-zinc-400">主档案</span>
+                            <span className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-[11.5px] text-zinc-800">
+                              {mergeValueLabel(row.key, row.mainValue) || "—"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => chooseMergeValue(row.key, "source")}
+                            disabled={!row.mergedValue.trim()}
+                            className={mergeCellClass(choice === "source")}
+                            title={mergeValueLabel(row.key, row.mergedValue)}
+                          >
+                            <span className="block text-[10px] text-zinc-400">被合并档案</span>
+                            <span className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-[11.5px] text-zinc-800">
+                              {mergeValueLabel(row.key, row.mergedValue) || "—"}
+                            </span>
+                          </button>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <MergeChoiceChip
+                            active={choice === "target"}
+                            onClick={() => chooseMergeValue(row.key, "target")}
+                          >
+                            保留主档案
+                          </MergeChoiceChip>
+                          <MergeChoiceChip
+                            active={choice === "source"}
+                            disabled={!row.mergedValue.trim()}
+                            onClick={() => chooseMergeValue(row.key, "source")}
+                          >
+                            {supplement ? "补充到主档案" : "采用被合并"}
+                          </MergeChoiceChip>
+                          {row.concat ? (
+                            <MergeChoiceChip
+                              active={choice === "concat"}
+                              disabled={!row.mainValue.trim() || !row.mergedValue.trim()}
+                              onClick={() => chooseMergeValue(row.key, "concat")}
+                            >
+                              合并拼接
+                            </MergeChoiceChip>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <label className="block">
+                <span className={fieldLabel}>合并原因 *</span>
+                <input
+                  className={input}
+                  value={mergeReason}
+                  onChange={(event) => setMergeReason(event.target.value)}
+                  maxLength={200}
+                  placeholder="如：同一集团重复建档（必填，写入合并记录与主档案修改历史）"
+                />
+              </label>
+            </>
+          ) : null}
         </div>
-      </ConfirmDialog>
+      </Modal>
 
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -3241,23 +3872,6 @@ export function AccountDetailClient({
           if (!pending) {
             setPendingDelete(null);
           }
-        }}
-      />
-
-      <MailComposeDrawer
-        open={composeOpen}
-        accounts={mailAccounts}
-        crmOptions={mailCrmOptions}
-        prefill={replyPrefill ?? { to: primaryContactEmail, crmAccountId: account.id }}
-        recipientOptions={mailRecipientOptions}
-        library={mailLibrary}
-        onClose={() => {
-          setComposeOpen(false);
-          setReplyPrefill(null);
-        }}
-        onCompleted={() => {
-          setReplyPrefill(null);
-          router.refresh();
         }}
       />
     </div>

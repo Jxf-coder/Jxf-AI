@@ -22,6 +22,7 @@ import {
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
+import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
@@ -56,9 +57,7 @@ import {
   type QuoteColumnKey,
 } from "./columns";
 import { QuoteAcceptModal } from "./QuoteAcceptModal";
-import { QuoteEditorDrawer } from "./QuoteEditorDrawer";
 import { QuoteHistoryModal } from "./QuoteHistoryModal";
-import { QuoteSendModal } from "./QuoteSendModal";
 
 export interface QuoteListFilters {
   q: string;
@@ -72,6 +71,7 @@ export interface QuoteListRow {
   validUntil: string;
   accountName: string;
   status: string;
+  approvalStatus: string;
   confirmedOn: string;
   salesName: string;
   totalAmount: string;
@@ -96,6 +96,14 @@ const STATUS_META: { value: string; label: string; tone: Tone }[] = [
 const STATUS_LABEL = new Map(STATUS_META.map((item) => [item.value, item]));
 const STATUS_TONE = new Map(STATUS_META.map((item) => [item.value, item.tone]));
 
+/** 审批状态徽标：与业务状态并列展示，便于区分「未审批 / 待重审 / 已通过」 */
+const APPROVAL_META: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: "待提交审批", tone: "muted" },
+  pending: { label: "审批中", tone: "warn" },
+  approved: { label: "审批通过", tone: "ok" },
+  rejected: { label: "已驳回", tone: "error" },
+};
+
 const CHECKBOX_COL_WIDTH = 44;
 const ACTION_COL_WIDTH = 172;
 
@@ -110,7 +118,7 @@ const rowGhost = `${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-apple-hover-t
 const rowMenuBtn =
   `${rowBtn} inline-flex items-center gap-1 bg-white text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-inset ring-black/[0.06] hover:bg-apple-canvas`;
 const barBtn =
-  "inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:opacity-40";
+  "inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:opacity-40";
 
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停/选中同底色，发丝内阴影分隔 */
@@ -151,9 +159,8 @@ export function QuotesClient({
   page,
   pageSize,
   canWrite,
-  canPrice,
-  canFx,
   canExport,
+  isL1,
 }: {
   quotes: QuoteListRow[];
   filters: QuoteListFilters;
@@ -165,15 +172,13 @@ export function QuotesClient({
   canPrice: boolean;
   canFx: boolean;
   canExport: boolean;
+  /** L1 可绕过审批直接发送；其他等级必须审批通过 */
+  isL1: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState<QuoteListFilters>(filters);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [editor, setEditor] = useState<{ open: boolean; quoteId: string | null }>({
-    open: false,
-    quoteId: null,
-  });
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<{
     quoteId: string;
@@ -182,7 +187,6 @@ export function QuotesClient({
     items: RowAction[];
   } | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [sendTarget, setSendTarget] = useState<QuoteListRow | null>(null);
   const [acceptTarget, setAcceptTarget] = useState<QuoteListRow | null>(null);
   const [historyTarget, setHistoryTarget] = useState<QuoteListRow | null>(null);
 
@@ -312,8 +316,12 @@ export function QuotesClient({
     });
   }
 
-  function openEditor(quoteId: string | null) {
-    setEditor({ open: true, quoteId });
+  function openNewQuote() {
+    router.push("/crm/quotes/new");
+  }
+
+  function openQuoteEditor(quoteId: string) {
+    router.push(`/crm/quotes/${quoteId}/edit`);
   }
 
   function openPrint(quote: QuoteListRow) {
@@ -458,6 +466,24 @@ export function QuotesClient({
     setRowMenu({ quoteId: quote.id, top, left, items });
   }
 
+  /** 未审批报价单（L1 除外）不允许直接发送邮件；通过后与编辑页一致，跳转写邮件页 */
+  function requestSend(quote: QuoteListRow) {
+    if (quote.approvalStatus !== "approved" && !isL1) {
+      toast("报价单尚未通过审批，请先提交审批并通过后再发送（L1 可直接发送）", "error");
+      return;
+    }
+    window.open(`/crm/mail/compose?quoteId=${quote.id}`, "_blank", "noopener,noreferrer");
+  }
+
+  /** 未审批时也不允许通过「标记已发送」绕过审批流程 */
+  function requestMarkSent(quote: QuoteListRow) {
+    if (quote.approvalStatus !== "approved" && !isL1) {
+      toast("报价单尚未通过审批，不能标记为已发送（L1 除外）", "error");
+      return;
+    }
+    askMarkSent(quote);
+  }
+
   function rowActions(quote: QuoteListRow): RowAction[] {
     if (!canWrite) {
       return [
@@ -470,14 +496,14 @@ export function QuotesClient({
       items.push({
         key: "send",
         label: quote.status === "draft" ? "发送报价邮件" : "重新发送邮件",
-        onSelect: () => setSendTarget(quote),
+        onSelect: () => requestSend(quote),
       });
     }
     if (quote.status === "draft") {
       items.push({
         key: "mark-sent",
         label: "标记为已发送（未发邮件）",
-        onSelect: () => askMarkSent(quote),
+        onSelect: () => requestMarkSent(quote),
       });
     }
     if (quote.status === "sent") {
@@ -495,7 +521,7 @@ export function QuotesClient({
       });
     }
     if (quote.status !== "archived") {
-      items.push({ key: "edit", label: "编辑报价", onSelect: () => openEditor(quote.id) });
+      items.push({ key: "edit", label: "编辑报价", onSelect: () => openQuoteEditor(quote.id) });
     }
     items.push({ key: "print", label: "预览 / 打印", onSelect: () => openPrint(quote) });
     if (quote.status === "sent") {
@@ -523,7 +549,7 @@ export function QuotesClient({
             {canWrite && quote.status !== "archived" ? (
               <button
                 type="button"
-                onClick={() => openEditor(quote.id)}
+                onClick={() => openQuoteEditor(quote.id)}
                 className="truncate text-left text-[13px] font-semibold text-zinc-900 transition-colors hover:text-apple-blue"
                 title={quote.code}
               >
@@ -547,9 +573,13 @@ export function QuotesClient({
         return <span title={quote.accountName}>{quote.accountName || "—"}</span>;
       case "status": {
         const metaRow = STATUS_LABEL.get(quote.status);
+        const approval = APPROVAL_META[quote.approvalStatus] ?? APPROVAL_META.draft;
         return (
-          <span className={badge(STATUS_TONE.get(quote.status) ?? "muted")}>
-            {metaRow?.label ?? quote.status}
+          <span className="flex flex-wrap items-center gap-1">
+            <span className={badge(STATUS_TONE.get(quote.status) ?? "muted")}>
+              {metaRow?.label ?? quote.status}
+            </span>
+            <span className={badge(approval.tone)}>{approval.label}</span>
           </span>
         );
       }
@@ -584,13 +614,13 @@ export function QuotesClient({
         <div>
           <h1 className={pageTitle}>出口报价单</h1>
           <p className={pageSubtitle}>
-            报价单按状态推进：草稿 → 已发送 → 客户确认 → 转合同。已发送后修改会自动留存历史版本。
+            报价单按状态推进：草稿 → 审批 → 已发送 → 客户确认 → 转合同。未审批单据（L1 除外）不能发送邮件；审批后修改会自动重置审批。
           </p>
         </div>
         <div className={actions}>
           <span className={`${badge("muted")} tabular-nums`}>共 {total} 张</span>
           {canWrite ? (
-            <button type="button" className={btnBlue} onClick={() => openEditor(null)}>
+            <button type="button" className={btnBlue} onClick={openNewQuote}>
               <FilePlus2 className="h-4 w-4" />
               新建报价
             </button>
@@ -641,7 +671,7 @@ export function QuotesClient({
           >
             <div className="relative">
               <input
-                className="w-56 rounded-xl border-0 bg-apple-canvas py-1.5 pl-2.5 pr-7 text-[12px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+                className="ui-control w-56 pr-7"
                 value={draft.q}
                 maxLength={60}
                 placeholder="报价单号 / 客户 / 询价单号"
@@ -670,7 +700,7 @@ export function QuotesClient({
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-apple-blue px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
             >
               <Search className="h-3.5 w-3.5" />
               搜索
@@ -705,7 +735,7 @@ export function QuotesClient({
                         }
                         onClick={() => {
                           if (selectedOne) {
-                            setSendTarget(selectedOne);
+                            requestSend(selectedOne);
                           }
                         }}
                       >
@@ -718,7 +748,7 @@ export function QuotesClient({
                         disabled={pending || !selectedOne || selectedOne.status !== "draft"}
                         onClick={() => {
                           if (selectedOne) {
-                            askMarkSent(selectedOne);
+                            requestMarkSent(selectedOne);
                           }
                         }}
                         title="已在系统外发送时使用，不会发出邮件"
@@ -871,7 +901,7 @@ export function QuotesClient({
                             type="button"
                             className={rowGhost}
                             disabled={!canEdit}
-                            onClick={() => openEditor(quote.id)}
+                            onClick={() => openQuoteEditor(quote.id)}
                           >
                             编辑
                           </button>
@@ -918,31 +948,13 @@ export function QuotesClient({
       </div>
 
       {rowMenu ? (
-        <div
-          data-row-menu
-          role="menu"
-          className="fixed z-[80] animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
-          style={{ top: rowMenu.top, left: rowMenu.left, width: ROW_MENU_WIDTH }}
-        >
-          {rowMenu.items.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              className={`block w-full rounded-lg px-3 py-1.5 text-left text-[12px] transition-colors ${
-                item.tone === "danger"
-                  ? "text-rose-600 hover:bg-rose-50"
-                  : "text-zinc-700 hover:bg-apple-canvas"
-              }`}
-              onClick={() => {
-                setRowMenu(null);
-                item.onSelect();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <RowActionMenu
+          top={rowMenu.top}
+          left={rowMenu.left}
+          width={ROW_MENU_WIDTH}
+          items={rowMenu.items}
+          onClose={() => setRowMenu(null)}
+        />
       ) : null}
 
       <ColumnSettingsModal
@@ -953,31 +965,6 @@ export function QuotesClient({
         onConfirm={(next) => {
           columnState.setSettings(fitColumnWidths(next, availableWidth, quoteMinWidth));
           setColumnsOpen(false);
-        }}
-      />
-
-      <QuoteEditorDrawer
-        open={editor.open}
-        quoteId={editor.quoteId}
-        canPrice={canPrice}
-        canFx={canFx}
-        onClose={() => setEditor({ open: false, quoteId: null })}
-        onSaved={() => {
-          setEditor({ open: false, quoteId: null });
-          setSelected(new Set());
-          router.refresh();
-        }}
-      />
-
-      <QuoteSendModal
-        open={sendTarget !== null}
-        quoteId={sendTarget?.id ?? ""}
-        quoteCode={sendTarget?.code ?? ""}
-        onClose={() => setSendTarget(null)}
-        onSent={() => {
-          setSendTarget(null);
-          setSelected(new Set());
-          router.refresh();
         }}
       />
 

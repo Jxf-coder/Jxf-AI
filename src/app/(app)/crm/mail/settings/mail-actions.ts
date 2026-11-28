@@ -513,8 +513,8 @@ export async function testMailAccount(input: { accountId: string }): Promise<Act
     }
 
     // 连接前重新做一次 DNS/SSRF 校验，防止保存后解析结果被篡改
-    const imapHost = await assertPublicMailHost(loaded.account.imap_host);
-    const smtpHost = await assertPublicMailHost(loaded.account.smtp_host);
+    const imapHost = await assertPublicMailHost(loaded.account.imap_host, loaded.account.imap_port);
+    const smtpHost = await assertPublicMailHost(loaded.account.smtp_host, loaded.account.smtp_port);
 
     const results = await testMailboxConnections({
       imap: {

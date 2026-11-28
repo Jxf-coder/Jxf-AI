@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+
 import { useState, useTransition } from "react";
 
 import {
@@ -18,6 +19,7 @@ import { Drawer } from "@/components/ui/drawer";
 import { Pagination } from "@/components/ui/pagination";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+
 import { MCP_CLIENT_LABELS } from "@/lib/mcp/clients";
 import type { McpTokenView } from "@/lib/mcp/tokens";
 

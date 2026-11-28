@@ -470,7 +470,7 @@ export async function syncAccountMailboxes(input: {
   limit: number;
 }): Promise<MailSyncStats> {
   const { context, account, secret, limit } = input;
-  const host = await assertPublicMailHost(account.imap_host);
+  const host = await assertPublicMailHost(account.imap_host, account.imap_port);
   const windowDays = Math.max(1, Math.min(365, Number(account.initial_window_days) || 90));
   const common = {
     host,

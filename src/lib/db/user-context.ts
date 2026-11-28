@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 import type { PoolClient } from "pg";
 
 import { getPool } from "@/lib/db/pool";
@@ -102,8 +103,10 @@ export async function listActiveMemberships(userId: string): Promise<ActiveMembe
  * - 只加载当前任用，不再合并全部部门；
  * - L1 拥有全租户数据范围，保持上帝视角；
  * - L2/L3 的作用域严格限制在当前部门（读子树、写本部门由 RLS 决定）。
+ *
+ * 注意：内部函数不做请求级缓存，导出入口见下方 resolveUserContext。
  */
-export async function resolveUserContext(userId: string, requestId?: string): Promise<UserContext> {
+async function resolveUserContextUncached(userId: string, requestId?: string): Promise<UserContext> {
   const env = loadEnv();
   const preferredDepartmentId = await readPreferredDepartmentId();
   const client = await getPool().connect();
@@ -124,6 +127,13 @@ export async function resolveUserContext(userId: string, requestId?: string): Pr
     client.release();
   }
 }
+
+/**
+ * 请求级上下文解析：layout 与页面在同一次渲染内只解析一次，
+ * 避免每个页面重复「任用列表 + 作用域 + 权限版本」3 次串行查询与一次连接借出。
+ * 非 RSC 环境（worker / 脚本 / 测试）下 React cache 自动退化为普通调用。
+ */
+export const resolveUserContext = cache(resolveUserContextUncached);
 
 /**
  * 按「指定任用」解析上下文（MCP 令牌 / 机器调用使用）。

@@ -21,11 +21,12 @@ import {
   updateCard,
 } from "../src/lib/knowledge/cards.ts";
 import { addCardEvidence, removeCardEvidence } from "../src/lib/knowledge/card-evidence.ts";
-import { mergeScannedPages, submitOcrText } from "../src/lib/knowledge/ocr.ts";
+import { mergeScannedPages, listNeedsOcrDocuments, submitOcrText } from "../src/lib/knowledge/ocr.ts";
 import { parseDocument } from "../src/lib/knowledge/parse.ts";
 import { reviewShare, setShareState } from "../src/lib/knowledge/share.ts";
 import { resolveUploadTarget } from "../src/lib/knowledge/upload-target.ts";
 import { verifyQuoteInChunk } from "../src/lib/knowledge/evidence.ts";
+import { FACT_FOLDERS } from "../src/lib/knowledge/folders.ts";
 import { answerQuestion } from "../src/lib/knowledge/qa.ts";
 import { runRegression, seedRegressionQuestions } from "../src/lib/knowledge/regression.ts";
 import {
@@ -177,6 +178,9 @@ async function cleanup(owner) {
   await owner.query("delete from assets where tenant_id = $1", [TENANT]);
   await owner.query("delete from ai_employee_grants where tenant_id = $1", [TENANT]);
   await owner.query("delete from ai_employees where tenant_id = $1", [TENANT]);
+  // 产品类别没有部门外键：先删子级再删父级，避免 on delete restrict
+  await owner.query("delete from product_categories where tenant_id = $1 and parent_id is not null", [TENANT]);
+  await owner.query("delete from product_categories where tenant_id = $1", [TENANT]);
   await owner.query("delete from memberships where tenant_id = $1", [TENANT]);
   await owner.query(
     "delete from departments where tenant_id = $1 and id in (select descendant_id from department_closure where depth >= 2)",
@@ -224,6 +228,18 @@ async function seed() {
       `insert into departments (tenant_id, parent_id, slug, name)
        values ($1, $2, 'kb-team-a1', '一组华东小队') returning id`,
       [TENANT, groupA.rows[0].id],
+    );
+
+    // 产品类别（复用 CRM 产品类别设置）：两级，用于目录树与上传目标校验
+    const categoryPaint = await owner.query(
+      `insert into product_categories (tenant_id, code, name, sort)
+       values ($1, 'kb-cat-paint', '涂料', 10) returning id`,
+      [TENANT],
+    );
+    const categoryAuto = await owner.query(
+      `insert into product_categories (tenant_id, parent_id, code, name, sort)
+       values ($1, $2, 'kb-cat-auto', '汽车漆', 10) returning id`,
+      [TENANT, categoryPaint.rows[0].id],
     );
 
     const memberships = await owner.query(
@@ -373,6 +389,10 @@ async function seed() {
         groupA: groupA.rows[0].id,
         groupB: groupB.rows[0].id,
         teamA1: teamA1.rows[0].id,
+      },
+      categories: {
+        paint: categoryPaint.rows[0].id,
+        auto: categoryAuto.rows[0].id,
       },
       sha,
       docA,
@@ -574,11 +594,11 @@ async function main() {
     `ids=${sharedCardHits.rows.map((row) => row.card_id).join(",")}`,
   );
 
-  // 12b. 目录白名单：事实问答排除 05/08，经验通道只取 05
+  // 12b. 目录白名单：事实问答排除 05，经验通道只取 05；08 复盘已纳入事实问答
   const factFolderHits = await runAs(memberA, (client) =>
     client.query("select * from app.hybrid_search_cards($1, null, 10, 60, $2::text[])", [
       "迁移量",
-      ["02-cards", "03-standards", "04-cases", "06-templates", "07-training"],
+      [...FACT_FOLDERS],
     ]),
   );
   check(
@@ -596,6 +616,37 @@ async function main() {
     "经验目录白名单不召回普通卡片",
     !experienceFolderHits.rows.some((row) => row.card_id === fx.cardConfirmed),
     `ids=${experienceFolderHits.rows.map((row) => row.card_id).join(",")}`,
+  );
+  check(
+    "事实问答白名单：排除 05-经验蒸馏",
+    !FACT_FOLDERS.includes("05-distill"),
+    FACT_FOLDERS.join(","),
+  );
+
+  const retroCard = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query(
+      `insert into knowledge_cards
+         (tenant_id, department_id, kind, title, body, status, origin, folder_key, human_edited)
+       values ($1, $2, 'fact', '复盘结论卡片', '复盘结论同样可以作为可核对事实被问答召回。', 'confirmed', 'manual', '08-retro', true)
+       returning id`,
+      [TENANT, fx.departments.groupA],
+    );
+    return rows[0].id;
+  });
+  const retroHits = await runAs(memberA, (client) =>
+    client.query("select * from app.hybrid_search_cards($1, null, 10, 60, $2::text[])", [
+      "复盘结论",
+      [...FACT_FOLDERS],
+    ]),
+  );
+  check(
+    "事实问答白名单：08-复盘归档纳入召回",
+    FACT_FOLDERS.includes("08-retro") && retroHits.rows.some((row) => row.card_id === retroCard),
+    `ids=${retroHits.rows.map((row) => row.card_id).join(",")}`,
+  );
+  // 断言后移除，避免影响后续「回归基线题数量」等固定计数
+  await withClient(OWNER_URL, (owner) =>
+    owner.query("delete from knowledge_cards where id = $1", [retroCard]),
   );
 
   // 13. 卡片向量通道：切片 → 证据 → 卡片
@@ -890,7 +941,7 @@ async function main() {
   );
   check("卡片共享：收回后跨部门不可见", afterRevoke.rowCount === 0, `rowCount=${afterRevoke.rowCount}`);
 
-  // 23b. 目录预填隔离：L1 任意，L2/普通成员只能本部门；共享区需 L1 审批
+  // 23b. 目录预填：上传不再选择部门，统一按公司共享建档（L1 直接生效，其余走审批）
   const leadAContext = {
     userId: fx.uid["a2@kb.test"],
     tenantId: TENANT,
@@ -907,71 +958,64 @@ async function main() {
     requestId: "kb-test",
   };
 
-  const crossPrefill = await resolveUploadTarget(leadAContext, {
-    dept: fx.departments.groupB,
-    folder: "03-standards",
-  });
-  check(
-    "目录预填：L2 跨部门被拦截",
-    crossPrefill.ok === false && crossPrefill.message.includes("无权限"),
-    JSON.stringify(crossPrefill),
-  );
-
   const ownPrefill = await resolveUploadTarget(leadAContext, {
-    dept: fx.departments.groupA,
     folder: "03-standards",
   });
   check(
-    "目录预填：本部门空目录也可选中",
+    "目录预填：部门固定为当前任用部门且默认公司共享",
     ownPrefill.ok === true &&
+      ownPrefill.departmentId === fx.departments.groupA &&
       ownPrefill.folderKey === "03-standards" &&
-      ownPrefill.needsApproval === false,
+      ownPrefill.isShared === true &&
+      ownPrefill.needsApproval === true,
     JSON.stringify(ownPrefill),
   );
 
-  const sharedPrefill = await resolveUploadTarget(leadAContext, {
-    folder: "04-cases",
-    scope: "shared",
-  });
-  check(
-    "目录预填：共享区需要 L1 审批",
-    sharedPrefill.ok === true && sharedPrefill.isShared === true && sharedPrefill.needsApproval === true,
-    JSON.stringify(sharedPrefill),
-  );
-
   const l1Prefill = await resolveUploadTarget(bossContext, {
-    dept: fx.departments.groupB,
     folder: "03-standards",
   });
   check(
-    "目录预填：L1 可跨部门选择",
-    l1Prefill.ok === true && l1Prefill.departmentId === fx.departments.groupB,
+    "目录预填：L1 直接进入共享区",
+    l1Prefill.ok === true && l1Prefill.isShared === true && l1Prefill.needsApproval === false,
     JSON.stringify(l1Prefill),
   );
 
-  const fakeRolePrefill = await resolveUploadTarget(leadAContext, {
-    dept: fx.departments.groupA,
-    role: "不存在的岗位",
+  const trashPrefill = await resolveUploadTarget(leadAContext, {
+    folder: "99-trash",
   });
   check(
-    "目录预填：虚构岗位被拒绝",
-    fakeRolePrefill.ok === false,
-    JSON.stringify(fakeRolePrefill),
+    "目录预填：回收站不能作为上传目标",
+    trashPrefill.ok === false,
+    JSON.stringify(trashPrefill),
   );
 
-  await withClient(OWNER_URL, async (owner) => {
-    await owner.query(`update memberships set position = '一组经理' where id = $1`, [
-      fx.membershipOf("a2@kb.test"),
-    ]);
-  });
-  const rolePrefill = await resolveUploadTarget(leadAContext, {
-    dept: fx.departments.groupA,
-    role: "一组经理",
+  const fakeCategoryPrefill = await resolveUploadTarget(leadAContext, {
+    category: randomUUID(),
   });
   check(
-    "目录预填：在职岗位可预填",
-    rolePrefill.ok === true && rolePrefill.roleKey === "一组经理",
-    JSON.stringify(rolePrefill),
+    "目录预填：不存在的产品类别被拒绝",
+    fakeCategoryPrefill.ok === false,
+    JSON.stringify(fakeCategoryPrefill),
+  );
+
+  const invalidCategoryPrefill = await resolveUploadTarget(leadAContext, {
+    category: "not-a-uuid",
+  });
+  check(
+    "目录预填：非法产品类别参数被拒绝",
+    invalidCategoryPrefill.ok === false,
+    JSON.stringify(invalidCategoryPrefill),
+  );
+
+  const categoryPrefill = await resolveUploadTarget(leadAContext, {
+    category: fx.categories.auto,
+  });
+  check(
+    "目录预填：产品类别可预填并返回完整路径",
+    categoryPrefill.ok === true &&
+      categoryPrefill.categoryId === fx.categories.auto &&
+      categoryPrefill.categoryName === "涂料 / 汽车漆",
+    JSON.stringify(categoryPrefill),
   );
 
   // 23b. 卡片归档：人工建卡按语义路由，文档来源继承目录，批量可改目录
@@ -1152,6 +1196,47 @@ async function main() {
   );
 
 
+  // 23d. 新建内容默认公司共享：L1 直接 approved，其他人先待审批并保持部门隔离
+  const l2Card = await createManualCard(leadAContext, {
+    kind: "fact",
+    title: "默认共享口径（L2）",
+    body: "新建卡片默认按公司共享建档，审批通过前只有本部门可见。",
+  });
+  const l2CardShareRow = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query(
+      "select visibility, share_status, share_requested_by from knowledge_cards where id = $1",
+      [l2Card.id],
+    );
+    return rows[0];
+  });
+  check(
+    "默认共享：L2 建卡先待审批并部门隔离",
+    l2CardShareRow.visibility === "department" &&
+      l2CardShareRow.share_status === "pending_approval" &&
+      l2CardShareRow.share_requested_by === fx.uid["a2@kb.test"],
+    JSON.stringify(l2CardShareRow),
+  );
+
+  const l1Card = await createManualCard(bossContext, {
+    kind: "fact",
+    title: "默认共享口径（L1）",
+    body: "L1 新建卡片直接进入公司共享。",
+  });
+  const l1CardShareRow = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query(
+      "select visibility, share_status, share_reviewed_by from knowledge_cards where id = $1",
+      [l1Card.id],
+    );
+    return rows[0];
+  });
+  check(
+    "默认共享：L1 建卡直接进入共享",
+    l1CardShareRow.visibility === "shared" &&
+      l1CardShareRow.share_status === "approved" &&
+      l1CardShareRow.share_reviewed_by === fx.uid["boss@kb.test"],
+    JSON.stringify(l1CardShareRow),
+  );
+
   // 24. 软删进 99-回收站：退出检索、树中移位、可恢复
   const beforeTrash = await runAs(memberA, (client) =>
     client.query("select * from app.hybrid_search($1, null, 10, 60)", ["迁移量"]),
@@ -1174,13 +1259,7 @@ async function main() {
   );
 
   const trashedTree = await loadWorkspaceTree(bossContext);
-  const folders = [
-    ...trashedTree.shared.folders,
-    ...trashedTree.departments.flatMap((department) => [
-      ...department.folders,
-      ...department.roles.flatMap((role) => role.folders),
-    ]),
-  ];
+  const folders = trashedTree.sections.flatMap((section) => section.folders);
   const trashIds = folders
     .filter((folder) => folder.key === "99-trash")
     .flatMap((folder) => folder.items.map((item) => item.id));
@@ -1189,6 +1268,22 @@ async function main() {
     .flatMap((folder) => folder.items.map((item) => item.id));
   check("软删后：树中移入 99-回收站", trashIds.includes(fx.docA), `trash=${trashIds.join(",")}`);
   check("软删后：原目录不再出现", !liveIds.includes(fx.docA), `live=${liveIds.join(",")}`);
+
+  // 扁平目录树：顶层只有「公司资料（共享）」+ 一级产品类别，子类别不再单独成节点
+  const sectionNames = trashedTree.sections.map((section) => section.name);
+  check(
+    "目录树：顶层只有公司资料与一级类别",
+    sectionNames[0] === "公司资料（共享）" &&
+      sectionNames.includes("涂料") &&
+      !sectionNames.includes("涂料 / 汽车漆") &&
+      !sectionNames.some((name) => name.startsWith("知识库")),
+    `sections=${sectionNames.join(",")}`,
+  );
+  check(
+    "目录树：每个顶层节点都常驻 10 个标准目录",
+    trashedTree.sections.every((section) => section.folders.length === 10),
+    `lens=${trashedTree.sections.map((section) => section.folders.length).join(",")}`,
+  );
 
   await restoreDocument(bossContext, fx.docA);
 
@@ -1232,6 +1327,25 @@ async function main() {
     `hits=${crossSearch.map((item) => item.id).join(",")}`,
   );
   check("目录树：未达上限时不提示截断", trashedTree.totals.truncated === false);
+
+  // 25e. 待 OCR 清单：跨部门共享扫描件可见但只读（可写部门内才可补录）
+  const sharedScanDoc = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query(
+      `insert into documents
+         (tenant_id, department_id, title, mime, sha256, status, folder_key, visibility, share_status)
+       values ($1, $2, '二组共享扫描件', 'application/pdf', $3, 'needs_ocr', '01-original', 'shared', 'approved')
+       returning id`,
+      [TENANT, fx.departments.groupB, "9".repeat(64)],
+    );
+    return rows[0].id;
+  });
+  const ocrList = await listNeedsOcrDocuments(memberAContext);
+  const sharedOcr = ocrList.find((doc) => doc.id === sharedScanDoc);
+  check(
+    "待 OCR：跨部门共享扫描件进入清单且只读",
+    Boolean(sharedOcr) && sharedOcr.editable === false,
+    JSON.stringify(sharedOcr ?? {}),
+  );
 
   // 25b. 并发编辑：乐观锁拒绝静默覆盖，版本历史逐次留痕
   const concurrencyDoc = await withClient(OWNER_URL, async (owner) => {
@@ -1349,9 +1463,20 @@ async function main() {
     ]),
   );
   check(
-    "版本历史：兄弟部门不可见",
-    crossVersions.rows[0]?.count === 0,
+    "版本历史：共享卡片的版本随卡片跨部门可读",
+    crossVersions.rows[0]?.count === 2,
     `count=${crossVersions.rows[0]?.count}`,
+  );
+
+  const isolatedVersions = await runAs(memberB, (client) =>
+    client.query("select count(*)::int as count from knowledge_card_versions where card_id = $1", [
+      l2Card.id,
+    ]),
+  );
+  check(
+    "版本历史：部门隔离卡片的版本不跨部门",
+    isolatedVersions.rows[0]?.count === 0,
+    `count=${isolatedVersions.rows[0]?.count}`,
   );
 
   // 25c. 证据链编辑：逐字命中才落库，跨部门不可写
@@ -1631,13 +1756,8 @@ async function main() {
 
   // 26. 卡片回收站：作废进 99-回收站、可恢复、可彻底删除
   const collectTrashIds = (workspace) =>
-    [
-      ...workspace.shared.folders,
-      ...workspace.departments.flatMap((department) => [
-        ...department.folders,
-        ...department.roles.flatMap((role) => role.folders),
-      ]),
-    ]
+    workspace.sections
+      .flatMap((section) => section.folders)
       .filter((folder) => folder.key === "99-trash")
       .flatMap((folder) => folder.items.map((item) => item.id));
 
@@ -1685,7 +1805,7 @@ async function main() {
   await withClient(OWNER_URL, (owner) =>
     owner.query("update knowledge_cards set status = 'dropped' where id = $1", [fx.cardHuman]),
   );
-  const emptied = await emptyTrash(bossContext, fx.departments.groupA);
+  const emptied = await emptyTrash(bossContext);
   check(
     "清空回收站：文档与卡片一并删除",
     emptied.documents >= 1 && emptied.cards >= 1,
@@ -1706,11 +1826,39 @@ async function main() {
     bossContext,
     [{ name: "knowledge-sample.doc", mime: "application/msword", bytes: docBytes }],
     "doc 解析回归",
+    { categoryId: fx.categories.auto },
   );
   check(
     "DOC 入库：扩展名在白名单内并切出切片",
     docIngest.files[0]?.decision === "rule_keep" && (docIngest.files[0]?.chunkCount ?? 0) >= 1,
     JSON.stringify(docIngest.files[0] ?? {}),
+  );
+
+  const ingestedCategory = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query("select product_category_id from documents where id = $1", [
+      docIngest.files[0]?.documentId,
+    ]);
+    return rows[0]?.product_category_id ?? null;
+  });
+  check(
+    "DOC 入库：产品类别写入文档第二层维度",
+    ingestedCategory === fx.categories.auto,
+    String(ingestedCategory),
+  );
+
+  const ingestedShare = await withClient(OWNER_URL, async (owner) => {
+    const { rows } = await owner.query(
+      "select visibility, share_status, share_reviewed_by from documents where id = $1",
+      [docIngest.files[0]?.documentId],
+    );
+    return rows[0] ?? {};
+  });
+  check(
+    "DOC 入库：L1 上传直接进入公司共享",
+    ingestedShare.visibility === "shared" &&
+      ingestedShare.share_status === "approved" &&
+      ingestedShare.share_reviewed_by === fx.uid["boss@kb.test"],
+    JSON.stringify(ingestedShare),
   );
 
   const sizeLimit = maxFileBytes();

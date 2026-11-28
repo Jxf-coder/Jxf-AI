@@ -1,12 +1,11 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { QuotesClient, type QuoteListFilters, type QuoteListRow } from "./QuotesClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +19,7 @@ interface QuoteRowQuery {
   valid_until: string | null;
   account_name: string | null;
   status: string;
+  approval_status: string;
   confirmed_on: string | null;
   sales_name: string | null;
   total_amount: string;
@@ -52,7 +52,7 @@ export default async function CrmQuotesPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看报价。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看报价。</div>
       </section>
     );
   }
@@ -83,7 +83,8 @@ export default async function CrmQuotesPage({
     const where = conditions.join(" and ");
     const rows = await client.query<QuoteRowQuery>(
       `select q.id, q.code, q.quote_date::text as quote_date, q.valid_until::text as valid_until,
-              a.name as account_name, q.status, q.confirmed_on::text as confirmed_on,
+              a.name as account_name, q.status, q.approval_status,
+              q.confirmed_on::text as confirmed_on,
               u.name as sales_name, q.total_amount::text as total_amount, q.currency,
               q.revision_no, q.inquiry_ref, q.contract_code, q.contract_id, q.sent_to
          from quotes q
@@ -117,7 +118,7 @@ export default async function CrmQuotesPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看报价」权限，无法查看报价单。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看报价」权限，无法查看报价单。</div>
       </section>
     );
   }
@@ -129,6 +130,7 @@ export default async function CrmQuotesPage({
     validUntil: row.valid_until ?? "",
     accountName: row.account_name ?? "",
     status: row.status,
+    approvalStatus: row.approval_status,
     confirmedOn: row.confirmed_on ?? "",
     salesName: row.sales_name ?? "",
     totalAmount: row.total_amount,
@@ -157,6 +159,7 @@ export default async function CrmQuotesPage({
       canPrice={data.canPrice}
       canFx={data.canFx}
       canExport={data.canExport}
+      isL1={context.accessLevel === "L1"}
     />
   );
 }

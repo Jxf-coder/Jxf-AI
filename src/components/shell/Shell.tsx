@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { usePermission } from "@/components/permissions/usePermission";
 import { BrandMark } from "@/components/brand/BrandMark";
-import { AiIcon, BellIcon, ChatIcon, CloseIcon, KnowledgeIcon, LayersIcon, MenuIcon, PlugIcon, SearchIcon, SkillIcon, UserIcon } from "@/components/ui/icons";
+import { AiIcon, ChatIcon, ChevronRightIcon, CloseIcon, KnowledgeIcon, LayersIcon, MenuIcon, PlugIcon, SearchIcon, SkillIcon, UserIcon } from "@/components/ui/icons";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { DepartmentSwitcher, type DepartmentOption } from "@/components/shell/DepartmentSwitcher";
+import { NavProgress } from "@/components/shell/NavProgress";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
+import { SIDEBAR_COLLAPSED_COOKIE } from "@/lib/shell/sidebar-state";
 
 interface ShellProps {
   email: string;
@@ -18,10 +20,11 @@ interface ShellProps {
   accessLevel: string | null;
   activeDepartmentId: string | null;
   memberships: DepartmentOption[];
-  pendingApprovals: number;
-  pendingClaimApprovals: number;
-  pendingReminders: number;
   pendingWorkReviews: number;
+  /** 服务端从 Cookie 读取的折叠偏好：首屏直接渲染对应状态，避免挂载后再切换 */
+  initialSidebarCollapsed: boolean;
+  /** 顶栏铃铛：由服务端在 Suspense 内流式补齐，避免阻塞外壳渲染 */
+  bellSlot?: ReactNode;
   children: ReactNode;
 }
 
@@ -32,24 +35,57 @@ export function Shell({
   accessLevel,
   activeDepartmentId,
   memberships,
-  pendingApprovals,
-  pendingClaimApprovals,
-  pendingReminders,
   pendingWorkReviews,
+  initialSidebarCollapsed,
+  bellSlot,
   children,
 }: ShellProps) {
   const { can } = usePermission();
   const pathname = usePathname();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [bellOpen, setBellOpen] = useState(false);
-  const bellRef = useRef<HTMLDivElement | null>(null);
+  /** 桌面端主导航手工折叠：收起后仅保留图标窄条，与移动端抽屉互不影响 */
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarCollapsed);
+  /** 点击后立刻高亮目标菜单，不等整次 RSC 往返（高延迟链路下尤其明显） */
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function toggleSidebar() {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    // 写入 Cookie 而非仅在客户端记忆：服务端 layout 首屏即可读到，刷新/新标签页无闪烁
+    document.cookie = `${SIDEBAR_COLLAPSED_COOKIE}=${next ? "1" : "0"}; path=/; max-age=${
+      60 * 60 * 24 * 365
+    }; samesite=lax`;
+  }
+
+  useEffect(() => {
+    setPendingHref(null);
+    if (pendingTimer.current) {
+      clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
+    }
+  }, [pathname]);
+
+  function markPending(href: string) {
+    setPendingHref(href);
+    if (pendingTimer.current) {
+      clearTimeout(pendingTimer.current);
+    }
+    // 导航失败兜底：15s 后恢复真实路由高亮
+    pendingTimer.current = setTimeout(() => setPendingHref(null), 15_000);
+  }
+
+  const currentPath = pendingHref ?? pathname;
+  const isActive = (prefix: string) => currentPath.startsWith(prefix);
 
   const chatLink = can("skill:use") ? (
     <Link
       href="/chat"
-      className={`nav-item nav-item-primary${pathname.startsWith("/chat") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/chat") ? "page" : undefined}
+      onClick={() => markPending("/chat")}
+      title="Agent"
+      className={`nav-item nav-item-primary${isActive("/chat") ? " is-active" : ""}`}
+      aria-current={isActive("/chat") ? "page" : undefined}
     >
       <span className="nav-icon">
         <ChatIcon size={18} />
@@ -61,8 +97,10 @@ export function Shell({
   const mcpLink = can("token:issue") ? (
     <Link
       href="/settings/mcp"
-      className={`nav-item${pathname.startsWith("/settings/mcp") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/settings/mcp") ? "page" : undefined}
+      onClick={() => markPending("/settings/mcp")}
+      title="MCP 连接"
+      className={`nav-item${isActive("/settings/mcp") ? " is-active" : ""}`}
+      aria-current={isActive("/settings/mcp") ? "page" : undefined}
     >
       <span className="nav-icon">
         <PlugIcon size={18} />
@@ -74,8 +112,10 @@ export function Shell({
   const knowledgeLink = can("knowledge:read") ? (
     <Link
       href="/knowledge"
-      className={`nav-item${pathname.startsWith("/knowledge") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/knowledge") ? "page" : undefined}
+      onClick={() => markPending("/knowledge")}
+      title="知识库"
+      className={`nav-item${isActive("/knowledge") ? " is-active" : ""}`}
+      aria-current={isActive("/knowledge") ? "page" : undefined}
     >
       <span className="nav-icon">
         <KnowledgeIcon size={18} />
@@ -87,8 +127,10 @@ export function Shell({
   const crmLink = can("crm:read") ? (
     <Link
       href="/crm"
-      className={`nav-item${pathname.startsWith("/crm") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/crm") ? "page" : undefined}
+      onClick={() => markPending("/crm")}
+      title="外贸CRM"
+      className={`nav-item${isActive("/crm") ? " is-active" : ""}`}
+      aria-current={isActive("/crm") ? "page" : undefined}
     >
       <span className="nav-icon">
         <UserIcon size={18} />
@@ -100,8 +142,10 @@ export function Shell({
   const pipelinesLink = can("pipeline:use") ? (
     <Link
       href="/pipelines"
-      className={`nav-item${pathname.startsWith("/pipelines") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/pipelines") ? "page" : undefined}
+      onClick={() => markPending("/pipelines")}
+      title="自动化"
+      className={`nav-item${isActive("/pipelines") ? " is-active" : ""}`}
+      aria-current={isActive("/pipelines") ? "page" : undefined}
     >
       <span className="nav-icon">
         <LayersIcon size={18} />
@@ -113,8 +157,10 @@ export function Shell({
   const skillsLink = can("skill:use") ? (
     <Link
       href="/skills"
-      className={`nav-item${pathname.startsWith("/skills") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/skills") ? "page" : undefined}
+      onClick={() => markPending("/skills")}
+      title="Skill"
+      className={`nav-item${isActive("/skills") ? " is-active" : ""}`}
+      aria-current={isActive("/skills") ? "page" : undefined}
     >
       <span className="nav-icon">
         <SkillIcon size={18} />
@@ -126,8 +172,10 @@ export function Shell({
   const aiEmployeesLink = (
     <Link
       href="/ai-employees"
-      className={`nav-item${pathname.startsWith("/ai-employees") ? " is-active" : ""}`}
-      aria-current={pathname.startsWith("/ai-employees") ? "page" : undefined}
+      onClick={() => markPending("/ai-employees")}
+      title="AI 员工"
+      className={`nav-item${isActive("/ai-employees") ? " is-active" : ""}`}
+      aria-current={isActive("/ai-employees") ? "page" : undefined}
     >
       <span className="nav-icon">
         <AiIcon size={18} />
@@ -137,31 +185,6 @@ export function Shell({
         <span className="nav-badge">{pendingWorkReviews > 99 ? "99+" : pendingWorkReviews}</span>
       ) : null}
     </Link>
-  );
-
-  const canReminder = can("crm:reminder_read");
-  const approvalTotal = pendingApprovals + pendingClaimApprovals;
-  const reminderTotal = canReminder ? pendingReminders : 0;
-  const bellTotal = approvalTotal + reminderTotal;
-  const showBell = can("member:manage") || pendingClaimApprovals > 0 || reminderTotal > 0;
-
-  const bellItems = [
-    can("member:manage") || pendingApprovals > 0
-      ? { key: "approvals", label: "交接审批", count: pendingApprovals, href: "/me/approvals" }
-      : null,
-    can("member:manage") || pendingClaimApprovals > 0
-      ? {
-          key: "claims",
-          label: "客户领用申请",
-          count: pendingClaimApprovals,
-          href: "/me/approvals",
-        }
-      : null,
-    canReminder
-      ? { key: "reminders", label: "提醒中心", count: pendingReminders, href: "/crm/reminders" }
-      : null,
-  ].filter(
-    (item): item is { key: string; label: string; count: number; href: string } => item !== null,
   );
 
   const navContent = (
@@ -195,26 +218,12 @@ export function Shell({
       }
       if (event.key === "Escape") {
         setDrawerOpen(false);
-        setBellOpen(false);
       }
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  useEffect(() => {
-    if (!bellOpen) {
-      return;
-    }
-    function onMouseDown(event: MouseEvent) {
-      if (bellRef.current && !bellRef.current.contains(event.target as Node)) {
-        setBellOpen(false);
-      }
-    }
-    window.addEventListener("mousedown", onMouseDown);
-    return () => window.removeEventListener("mousedown", onMouseDown);
-  }, [bellOpen]);
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -229,9 +238,23 @@ export function Shell({
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      <Suspense fallback={null}>
+        <NavProgress />
+      </Suspense>
+
+      <aside className={`sidebar${sidebarCollapsed ? " is-collapsed" : ""}`}>
         <div className="sidebar-header">
           <BrandMark size="md" label={siteName} />
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={toggleSidebar}
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+            title={sidebarCollapsed ? "展开导航栏" : "收起导航栏"}
+          >
+            <ChevronRightIcon className="sidebar-toggle-icon" size={15} strokeWidth={1.8} />
+          </button>
         </div>
 
         {/* 主侧边栏只承载主业务（Agent / 知识库）；管理入口收敛到顶栏与个人菜单 */}
@@ -269,53 +292,7 @@ export function Shell({
               </kbd>
             </button>
 
-            {showBell ? (
-              <div className="relative" ref={bellRef}>
-                <button
-                  type="button"
-                  className="topbar-bell"
-                  aria-haspopup="menu"
-                  aria-expanded={bellOpen}
-                  aria-label={bellTotal > 0 ? `待办提醒，${bellTotal} 条待处理` : "待办中心"}
-                  title={bellTotal > 0 ? `待办提醒 · ${bellTotal} 条待处理` : "待办中心"}
-                  onClick={() => setBellOpen((current) => !current)}
-                >
-                  <BellIcon size={18} />
-                  {bellTotal > 0 ? (
-                    <span className="topbar-bell-count">
-                      {bellTotal > 99 ? "99+" : bellTotal}
-                    </span>
-                  ) : null}
-                </button>
-
-                {bellOpen ? (
-                  <div
-                    role="menu"
-                    className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
-                  >
-                    <p className="px-3 py-1.5 text-[11px] font-semibold text-zinc-400">待办</p>
-                    {bellItems.map((item) => (
-                      <Link
-                        key={item.key}
-                        href={item.href}
-                        role="menuitem"
-                        onClick={() => setBellOpen(false)}
-                        className="flex items-center justify-between rounded-lg px-3 py-2 text-[13px] text-zinc-700 transition-colors hover:bg-apple-canvas hover:text-zinc-900"
-                      >
-                        <span>{item.label}</span>
-                        <span
-                          className={`text-[11px] tabular-nums ${
-                            item.count > 0 ? "font-semibold text-rose-600" : "text-zinc-400"
-                          }`}
-                        >
-                          {item.count > 99 ? "99+" : item.count}
-                        </span>
-                      </Link>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            {bellSlot}
 
             <button
               type="button"

@@ -63,6 +63,6 @@ export async function POST(request: Request) {
       files: inputs.map((input) => input.name),
       error: errorMessage(error),
     });
-    return Response.json({ ok: false, error: errorMessage(error) }, { status: 500 });
+    return Response.json({ ok: false, error: "入库失败，请稍后重试" }, { status: 500 });
   }
 }

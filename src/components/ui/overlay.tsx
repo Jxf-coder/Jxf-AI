@@ -72,9 +72,30 @@ export function useOverlaySession(open: boolean, onEscape: () => void, escapeEna
   }, [open]);
 }
 
+/** 当前打开的弹层容器栈（用于焦点陷阱只作用于最上层） */
+const focusStack: HTMLElement[] = [];
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+function focusableIn(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute("data-overlay-backdrop") && el.getClientRects().length > 0,
+  );
+}
+
 /**
  * 共享遮罩层：固定全屏 + 可定制背景，负责点击遮罩关闭（pending 时忽略）。
  * 只承载遮罩与定位，弹层内容由调用方传入，Modal 与 Drawer 共用同一套层级与关闭语义。
+ *
+ * 焦点管理：打开时把焦点移入弹层，Tab / Shift+Tab 在弹层内循环，
+ * 关闭后把焦点还给打开前的元素；嵌套弹层只有最上层参与陷阱。
  */
 export function Overlay({
   onClose,
@@ -93,16 +114,67 @@ export function Overlay({
   ariaLabel?: string;
   children: ReactNode;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    focusStack.push(container);
+
+    const initial = focusableIn(container)[0];
+    if (initial) {
+      initial.focus({ preventScroll: true });
+    } else {
+      container.focus({ preventScroll: true });
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Tab" || focusStack[focusStack.length - 1] !== container) return;
+      const focusables = focusableIn(container);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      const inside = active instanceof HTMLElement && container.contains(active);
+      if (event.shiftKey) {
+        if (!inside || active === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!inside || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      const index = focusStack.indexOf(container);
+      if (index >= 0) focusStack.splice(index, 1);
+      if (previous && document.contains(previous)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   return (
     <div
+      ref={containerRef}
       className={`fixed inset-0 ${zClassName} ${layoutClassName}`}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
+      tabIndex={-1}
     >
       <button
         type="button"
         aria-label="关闭"
+        data-overlay-backdrop=""
         className={`absolute inset-0 ${backdropClassName}`}
         onClick={() => {
           if (!pending) {

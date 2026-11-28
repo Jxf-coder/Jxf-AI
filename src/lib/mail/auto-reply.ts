@@ -177,6 +177,8 @@ interface PreparedAccount {
   config: ConfigRow;
   secret: string;
   smtpHost: string;
+  /** 发信端口：SSRF 校验必须带端口，测试白名单按 host:port 精确匹配 */
+  smtpPort: number;
   signatureText: string;
   signatureImageKey: string | null;
   /** 公网图片地址：填了就按远程图片引用，邮件里不带图片部件 */
@@ -363,6 +365,7 @@ async function prepareAccount(
     },
     secret: prepared.secret,
     smtpHost: prepared.smtpHost,
+    smtpPort: prepared.smtpPort,
     signatureText: prepared.signatureText,
     signatureImageKey: prepared.signatureImageKey,
     signatureImageUrl: prepared.signatureImageUrl,
@@ -378,7 +381,7 @@ async function claimAndSend(prepared: PreparedAccount, ownerUserId: string): Pro
   skipped: number;
   failed: number;
 }> {
-  const smtpHost = await assertPublicMailHost(prepared.smtpHost);
+  const smtpHost = await assertPublicMailHost(prepared.smtpHost, prepared.smtpPort);
   // 公网图片地址优先：邮件里不带图片部件，收件端不会把签名图列成附件
   const signatureUrl = normalizeSignatureImageUrl(prepared.signatureImageUrl);
   const signatureImage =

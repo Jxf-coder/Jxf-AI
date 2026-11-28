@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import { invalidateShellBellCounts } from "@/lib/bell-counts";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -129,6 +130,7 @@ async function applyTransition(
 
     revalidatePath("/crm/reminders");
     revalidatePath("/crm/workbench");
+    invalidateShellBellCounts();
     return { ok: true, message: TRANSITION_META[kind].message };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
@@ -213,6 +215,7 @@ export async function stopEscalation(reminderId: string): Promise<ActionResult> 
 
     revalidatePath("/crm/reminders");
     revalidatePath("/crm/workbench");
+    invalidateShellBellCounts();
     return { ok: true, message: "已终止升级" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };

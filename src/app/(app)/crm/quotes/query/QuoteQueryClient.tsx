@@ -6,8 +6,8 @@ import { useEffect, useState } from "react";
 
 import { Download, Eye, Search, SlidersHorizontal } from "lucide-react";
 
-import { Pagination } from "@/components/ui/pagination";
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";

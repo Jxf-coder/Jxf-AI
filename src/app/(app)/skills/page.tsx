@@ -5,10 +5,9 @@ import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import { listSkillRuns, listSkills } from "@/lib/skills";
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 
 import { SkillsClient } from "./SkillsClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +19,7 @@ export default async function SkillsPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法使用技能台。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法使用技能台。</div>
       </section>
     );
   }
@@ -39,7 +38,7 @@ export default async function SkillsPage() {
   if (!canUse) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前等级没有「使用技能」权限。</EmptyState>
+        <div className={emptyState}>当前等级没有「使用技能」权限。</div>
       </section>
     );
   }

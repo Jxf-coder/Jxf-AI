@@ -2,7 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
-import { headerRow, pageSubtitle, pageTitle, pageWrap, tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
+import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap, tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -72,7 +72,7 @@ export default async function SalesStatsPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看销售统计。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看销售统计。</div>
       </section>
     );
   }
@@ -182,7 +182,7 @@ export default async function SalesStatsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看合同」权限，无法查看销售统计。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看合同」权限，无法查看销售统计。</div>
       </section>
     );
   }

@@ -86,6 +86,68 @@ export function CategoriesClient({
     return ordered.length === children.length ? ordered : children;
   }, [reorderMode, draftOrder, children]);
 
+  const isAllView = selectedParent === "";
+
+  /**
+   * 「所有类别」视图：整棵树拍平展示（父在前、子在后），并保留层级深度。
+   * 之前这里只列根级类别，导致新建的子类别在主列表里看不到、也无法编辑删除。
+   */
+  const flattened = useMemo(() => {
+    const byParent = new Map<string, CategoryRow[]>();
+    for (const category of categories) {
+      const key = category.parentId ?? "";
+      const bucket = byParent.get(key);
+      if (bucket) {
+        bucket.push(category);
+      } else {
+        byParent.set(key, [category]);
+      }
+    }
+    const compare = (a: CategoryRow, b: CategoryRow) =>
+      a.sort - b.sort || a.code.localeCompare(b.code);
+    for (const bucket of byParent.values()) {
+      bucket.sort(compare);
+    }
+    const rows: { row: CategoryRow; depth: number }[] = [];
+    const visited = new Set<string>();
+    const walk = (parentId: string, depth: number) => {
+      for (const row of byParent.get(parentId) ?? []) {
+        visited.add(row.id);
+        rows.push({ row, depth });
+        walk(row.id, depth + 1);
+      }
+    };
+    walk("", 0);
+    for (const category of categories) {
+      if (!visited.has(category.id)) {
+        rows.push({ row: category, depth: 0 });
+      }
+    }
+    return rows;
+  }, [categories]);
+
+  const rows = isAllView ? flattened : displayRows.map((row) => ({ row, depth: 0 }));
+
+  /** 编辑时不允许把上级指向自己或自己的后代，避免形成环 */
+  const blockedParentIds = useMemo(() => {
+    const blocked = new Set<string>();
+    if (!editingId) {
+      return blocked;
+    }
+    blocked.add(editingId);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const category of categories) {
+        if (category.parentId && blocked.has(category.parentId) && !blocked.has(category.id)) {
+          blocked.add(category.id);
+          changed = true;
+        }
+      }
+    }
+    return blocked;
+  }, [categories, editingId]);
+
   const parentName = selectedParent
     ? categories.find((category) => category.id === selectedParent)?.name ?? "未命名类别"
     : "所有类别";
@@ -207,7 +269,7 @@ export function CategoriesClient({
               </button>
             </>
           ) : null}
-          {canWrite && !reorderMode && children.length > 1 ? (
+          {canWrite && !reorderMode && !isAllView && children.length > 1 ? (
             <button type="button" className={btnGhost} onClick={enterReorder}>
               <ArrowUpDown className="h-4 w-4" />
               调整顺序
@@ -239,7 +301,7 @@ export function CategoriesClient({
             <h2 className={`${cardTitle} text-[13px]`}>
               {parentName}
               <span className="ml-2 text-[11px] font-normal tabular-nums text-zinc-500">
-                {children.length} 个直接下级
+                {isAllView ? `共 ${rows.length} 个类别（含子类）` : `${children.length} 个直接下级`}
               </span>
             </h2>
             {reorderMode ? (
@@ -247,11 +309,11 @@ export function CategoriesClient({
             ) : null}
           </div>
 
-          {children.length === 0 ? (
+          {rows.length === 0 ? (
             <EmptyState>该类别下还没有子类别。</EmptyState>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse">
+              <table className="w-full min-w-[640px] border-collapse">
                 <thead>
                   <tr className="border-b border-black/[0.06]">
                     <th className={TH}>排序</th>
@@ -263,7 +325,7 @@ export function CategoriesClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {displayRows.map((row, index) => (
+                  {rows.map(({ row, depth }, index) => (
                     <tr
                       key={row.id}
                       className={`group border-b border-black/[0.04] last:border-0 transition-colors ${
@@ -273,7 +335,23 @@ export function CategoriesClient({
                       <td className={TD}>{index + 1}</td>
                       <td className={TD}>{row.code}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-[12px] font-medium text-zinc-900">
-                        {row.name}
+                        <span
+                          className="inline-flex items-center gap-1.5"
+                          style={{ paddingLeft: `${depth * 14}px` }}
+                          title={
+                            depth > 0
+                              ? `${categories.find((item) => item.id === row.parentId)?.name ?? "上级"} / ${row.name}`
+                              : row.name
+                          }
+                        >
+                          {depth > 0 ? <span className="text-zinc-300" aria-hidden>└</span> : null}
+                          {row.name}
+                          {depth > 0 ? (
+                            <span className="rounded-full bg-apple-canvas px-1.5 py-0.5 text-[10px] font-normal text-zinc-500">
+                              子类
+                            </span>
+                          ) : null}
+                        </span>
                       </td>
                       <td className={TD}>{row.shortCode || "—"}</td>
                       <td className="px-3 py-2.5">
@@ -306,24 +384,28 @@ export function CategoriesClient({
                             </>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                className={rowAction}
-                                title="上移"
-                                disabled={!canWrite || pending || index === 0}
-                                onClick={() => move(row, "up")}
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                className={rowAction}
-                                title="下移"
-                                disabled={!canWrite || pending || index === displayRows.length - 1}
-                                onClick={() => move(row, "down")}
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" />
-                              </button>
+                              {!isAllView ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={rowAction}
+                                    title="上移"
+                                    disabled={!canWrite || pending || index === 0}
+                                    onClick={() => move(row, "up")}
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={rowAction}
+                                    title="下移"
+                                    disabled={!canWrite || pending || index === displayRows.length - 1}
+                                    onClick={() => move(row, "down")}
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              ) : null}
                               {canWrite ? (
                                 <>
                                   <button
@@ -404,11 +486,11 @@ export function CategoriesClient({
               onValueChange={setParentId}
               options={[
                 { value: "", label: "（根级）" },
-                ...categories
-                  .filter((category) => category.id !== editingId)
-                  .map((category) => ({
-                    value: category.id,
-                    label: `${category.code} ${category.name}`,
+                ...flattened
+                  .filter(({ row }) => !blockedParentIds.has(row.id))
+                  .map(({ row, depth }) => ({
+                    value: row.id,
+                    label: `${"— ".repeat(depth)}${row.code} ${row.name}`,
                   })),
               ]}
             />

@@ -1,6 +1,6 @@
 import { getPool } from "@/lib/db/pool";
 import { loadEnv } from "@/lib/env";
-import { errorMessage } from "@/lib/logger";
+import { errorMessage, log } from "@/lib/logger";
 
 export type CheckStatus = "ok" | "error";
 
@@ -59,11 +59,13 @@ async function checkDatabase(): Promise<CheckResult> {
       detail: REQUIRED_EXTENSIONS.map((name) => `${name}@${installed.get(name)}`).join(" · "),
     };
   } catch (error) {
+    // 健康端点对外公开：原始异常只写日志，响应里不回显主机/账号等内部信息
+    log("error", "health_db_check_failed", { error: errorMessage(error) });
     return {
       name: "postgres",
       status: "error",
       latency_ms: Date.now() - startedAt,
-      detail: errorMessage(error),
+      detail: "数据库连接失败（详见服务端日志）",
     };
   }
 }

@@ -2,21 +2,24 @@ import { revalidatePath } from "next/cache";
 
 import { auth } from "@/auth";
 import { auditInTx } from "@/lib/audit";
+import {
+  PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_IMAGE_MIME_EXTENSION,
+  isProductImageStagingKey,
+  productImageStagingKey,
+  productImageStagingPrefix,
+} from "@/lib/crm/product-image";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { PermissionDeniedError, toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
-import { deleteObject, putObject, uploadKey } from "@/lib/storage/local";
+import { deleteObject, putObject } from "@/lib/storage/local";
+import { productImageKey } from "@/lib/storage/layout";
+import { scheduleStagingPurge } from "@/lib/storage/staging";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MIME_EXTENSION: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** 上传产品图片：multipart/form-data（productId, file） */
 export async function POST(request: Request) {
@@ -30,6 +33,25 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, error: "没有有效任用" }, { status: 403 });
   }
 
+  // 顺带清理超过 24 小时未绑定的暂存图片（进程内每小时最多一次，失败不影响本次上传）。
+  // 只清理当前用户自己的暂存目录，并跳过数据库中仍被产品引用的 key。
+  scheduleStagingPurge({
+    tenantId: context.tenantId,
+    userId: context.userId,
+    loadProtectedKeys: async () => {
+      const prefix = productImageStagingPrefix(context.tenantId, context.userId);
+      return withUserContext(context, async (client) => {
+        const { rows } = await client.query<{ image_key: string }>(
+          `select image_key
+             from products
+            where tenant_id = $1 and image_key is not null and image_key like $2`,
+          [context.tenantId, `${prefix}%`],
+        );
+        return rows.map((row) => row.image_key);
+      });
+    },
+  });
+
   let form: FormData;
   try {
     form = await request.formData();
@@ -41,23 +63,44 @@ export async function POST(request: Request) {
   }
 
   const productId = String(form.get("productId") ?? "").trim();
-  const file = form.get("file");
-  if (!productId) {
-    return Response.json({ ok: false, error: "缺少产品标识" }, { status: 400 });
+  if (productId && !UUID_PATTERN.test(productId)) {
+    return Response.json({ ok: false, error: "产品标识格式不正确" }, { status: 400 });
   }
+  const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) {
     return Response.json({ ok: false, error: "请选择要上传的图片" }, { status: 400 });
   }
-  if (file.size > MAX_IMAGE_BYTES) {
+  if (file.size > PRODUCT_IMAGE_MAX_BYTES) {
     return Response.json({ ok: false, error: "图片不超过 5 MB" }, { status: 413 });
   }
-  const extension = MIME_EXTENSION[file.type];
+  const extension = PRODUCT_IMAGE_MIME_EXTENSION[file.type];
   if (!extension) {
     return Response.json({ ok: false, error: "仅支持 PNG / JPG / WEBP / GIF" }, { status: 415 });
   }
   const upload = file;
   const name = (upload.name.trim() || `product.${extension}`).slice(0, 160);
   const bytes = new Uint8Array(await upload.arrayBuffer());
+
+  // 新产品还没有 productId：先把图片落到当前用户的暂存目录，返回 key 供保存时绑定
+  if (!productId) {
+    try {
+      await withUserContext(context, async (client) => {
+        await requireContextPermission(client, context, "trade:product_write", {
+          kind: "department",
+          id: context.activeDepartmentId ?? undefined,
+          departmentId: context.activeDepartmentId,
+        });
+      });
+      const key = productImageStagingKey(context.tenantId, context.userId, name);
+      await putObject(key, bytes);
+      return Response.json({
+        ok: true,
+        staging: { key, mime: upload.type, name, size: bytes.byteLength },
+      });
+    } catch (error) {
+      return Response.json({ ok: false, error: toPermissionMessage(error) }, { status: 400 });
+    }
+  }
 
   try {
     const result = await withUserContext(context, async (client) => {
@@ -81,11 +124,10 @@ export async function POST(request: Request) {
         departmentId: product.department_id,
       });
 
-      const key = uploadKey({
-        department: product.department_id,
-        role: productId,
-        folder: "image",
-        filename: `${Date.now()}-${name}`,
+      const key = productImageKey({
+        departmentId: product.department_id,
+        productId,
+        filename: name,
       });
 
       await putObject(key, bytes);
@@ -147,9 +189,23 @@ export async function DELETE(request: Request) {
     return Response.json({ ok: false, error: "没有有效任用" }, { status: 403 });
   }
 
-  const productId = new URL(request.url).searchParams.get("productId")?.trim() ?? "";
+  const url = new URL(request.url);
+  // 新产品取消/替换/关闭时清理个人暂存图片
+  const stagingKey = url.searchParams.get("stagingKey")?.trim() ?? "";
+  if (stagingKey) {
+    if (!isProductImageStagingKey(stagingKey, context.tenantId, context.userId)) {
+      return Response.json({ ok: false, error: "暂存图片标识无效" }, { status: 400 });
+    }
+    await deleteObject(stagingKey).catch(() => undefined);
+    return Response.json({ ok: true });
+  }
+
+  const productId = url.searchParams.get("productId")?.trim() ?? "";
   if (!productId) {
     return Response.json({ ok: false, error: "缺少产品标识" }, { status: 400 });
+  }
+  if (!UUID_PATTERN.test(productId)) {
+    return Response.json({ ok: false, error: "产品标识格式不正确" }, { status: 400 });
   }
 
   try {
@@ -191,6 +247,10 @@ export async function DELETE(request: Request) {
     revalidatePath("/crm/products");
     return Response.json({ ok: true });
   } catch (error) {
-    return Response.json({ ok: false, error: toPermissionMessage(error) }, { status: 400 });
+    const denied = error instanceof PermissionDeniedError;
+    return Response.json(
+      { ok: false, error: toPermissionMessage(error) },
+      { status: denied ? 403 : 400 },
+    );
   }
 }

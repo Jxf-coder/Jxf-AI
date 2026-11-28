@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+
 import { useState, useTransition } from "react";
 
 import { Drawer } from "@/components/ui/drawer";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
-
 import {
   actions,
   badge,
@@ -24,6 +24,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { toast } from "@/components/ui/toast";
+
 import type { McpToolApprovalView } from "@/lib/mcp/approvals";
 import type {
   McpServerCallView,

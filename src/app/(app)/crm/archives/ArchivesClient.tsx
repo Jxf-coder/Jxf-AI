@@ -2,17 +2,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+
 import { useEffect, useState, useTransition, type ChangeEvent } from "react";
 
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
-import { Pagination } from "@/components/ui/pagination";
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { CountrySelect } from "@/components/crm/CountrySelect";
+import { ProductInterestPicker } from "@/components/crm/ProductInterestPicker";
+import { SocialLinksEditor } from "@/components/crm/SocialLinksEditor";
 import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
+
 import { ColumnSettingsModal, type ColumnSettingItem } from "../accounts/ColumnSettingsModal";
+
 import {
   actions,
   badge,
@@ -34,7 +40,9 @@ import {
   tableStickyCell,
 } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
+
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
+import { normalizeSocialLinks } from "@/lib/crm/social-links";
 
 import {
   commitAccountImport,
@@ -398,19 +406,29 @@ export function ArchivesClient({
   });
 
   function handleCreate(formData: FormData) {
+    // 国家 / 地区必填：先做前端拦截，错误直接显示在弹窗底部
+    const region = String(formData.get("region") ?? "");
+    if (!region.trim()) {
+      setCreateError("请选择「国家 / 地区」");
+      setNotice(null);
+      return;
+    }
     startTransition(async () => {
       const result = await createAccount({
         name: String(formData.get("name") ?? ""),
         companyName: String(formData.get("companyName") ?? ""),
-        region: String(formData.get("region") ?? ""),
-        country: String(formData.get("country") ?? ""),
+        // 国家 / 地区：customer_region 字典编码，服务端同时写 region 与 country
+        region,
         source: String(formData.get("source") ?? ""),
         grade: String(formData.get("grade") ?? ""),
         customerType: String(formData.get("customerType") ?? ""),
         email: String(formData.get("email") ?? ""),
         website: String(formData.get("website") ?? ""),
-        phoneNote: String(formData.get("phoneNote") ?? ""),
+        phone: String(formData.get("phone") ?? ""),
+        analysis: String(formData.get("analysis") ?? ""),
+        inquiryContent: String(formData.get("inquiryContent") ?? ""),
         product: String(formData.get("product") ?? ""),
+        socialLinks: normalizeSocialLinks(formData.get("socialLinks")),
       });
       setNotice({ kind: result.ok ? "info" : "error", text: result.message });
       if (result.ok) {
@@ -920,7 +938,7 @@ export function ArchivesClient({
         }
       >
         <p className={`${cardDesc} mb-3`}>
-          名称、邮箱、等级、类型为必填；编码由系统按「C + 年月 + 序号」自动生成，名称会做一次查重。
+          名称、邮箱、国家 / 地区、客户来源、客户类型、客户等级与询盘内容为必填；编码由系统按「C + 年月 + 序号」自动生成，名称会做一次查重。国家 / 地区可搜索，电话会同时记入客户档案与默认联系人。
         </p>
         <form
           id="archive-create-form"
@@ -935,24 +953,26 @@ export function ArchivesClient({
             <input name="name" required maxLength={120} className={input} />
           </label>
           <label>
-            <span className={fieldLabel}>电子邮箱 *</span>
-            <input name="email" type="email" required maxLength={120} className={input} />
+            <span className={fieldLabel}>客户来源 *</span>
+            {dictOptions.source.length > 0 ? (
+              <Select
+                name="source"
+                required
+                defaultValue=""
+                field
+                className="w-full"
+                options={[
+                  { value: "", label: "请选择" },
+                  ...dictOptions.source.map((item) => ({ value: item.code, label: item.label })),
+                ]}
+              />
+            ) : (
+              <input name="source" required maxLength={40} className={input} placeholder="如：展会" />
+            )}
           </label>
           <label>
-            <span className={fieldLabel}>客户等级 *</span>
-            <Select
-              name="grade"
-              required
-              defaultValue=""
-              className="w-full"
-              options={[
-                { value: "", label: "请选择" },
-                { value: "A", label: "A 级" },
-                { value: "B", label: "B 级" },
-                { value: "C", label: "C 级" },
-                { value: "D", label: "D 级" },
-              ]}
-            />
+            <span className={fieldLabel}>电子邮箱 *</span>
+            <input name="email" type="email" required maxLength={120} className={input} />
           </label>
           <label>
             <span className={fieldLabel}>客户类型 *</span>
@@ -961,6 +981,7 @@ export function ArchivesClient({
                 name="customerType"
                 required
                 defaultValue=""
+                field
                 className="w-full"
                 options={[
                   { value: "", label: "请选择" },
@@ -975,82 +996,78 @@ export function ArchivesClient({
             )}
           </label>
           <label>
+            <span className={fieldLabel}>客户等级 *</span>
+            <Select
+              name="grade"
+              required
+              defaultValue=""
+              field
+              className="w-full"
+              options={[
+                { value: "", label: "请选择" },
+                { value: "A", label: "A 级" },
+                { value: "B", label: "B 级" },
+                { value: "C", label: "C 级" },
+                { value: "D", label: "D 级" },
+              ]}
+            />
+          </label>
+          <div>
+            <span className={fieldLabel}>国家 / 地区 *</span>
+            <CountrySelect
+              name="region"
+              defaultValue=""
+              variant="field"
+              className="w-full"
+              options={dictOptions.region}
+              placeholder="可搜索中英文或代码"
+              emptyOptionLabel="未指定"
+            />
+          </div>
+          <label>
+            <span className={fieldLabel}>电话</span>
+            <input
+              name="phone"
+              type="tel"
+              maxLength={60}
+              className={input}
+              placeholder="座机 / 手机，可含区号、分机、空格或短横线"
+            />
+          </label>
+          <label>
             <span className={fieldLabel}>公司名称</span>
             <input name="companyName" maxLength={120} className={input} />
-          </label>
-          <label>
-            <span className={fieldLabel}>客户来源</span>
-            {dictOptions.source.length > 0 ? (
-              <Select
-                name="source"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.source.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="source" maxLength={40} className={input} placeholder="如：展会" />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>区域</span>
-            {dictOptions.region.length > 0 ? (
-              <Select
-                name="region"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.region.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="region" maxLength={40} className={input} placeholder="如：北美" />
-            )}
-          </label>
-          <label>
-            <span className={fieldLabel}>国家 / 地区</span>
-            {dictOptions.country.length > 0 ? (
-              <Select
-                name="country"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  ...dictOptions.country.map((item) => ({ value: item.code, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="country" maxLength={40} className={input} />
-            )}
           </label>
           <label>
             <span className={fieldLabel}>公司网址</span>
             <input name="website" maxLength={200} className={input} />
           </label>
-          <label>
-            <span className={fieldLabel}>感兴趣产品</span>
-            {dictOptions.product.length > 0 ? (
-              <Select
-                name="product"
-                defaultValue=""
-                className="w-full"
-                options={[
-                  { value: "", label: "未指定" },
-                  // 客户档案里产品按名称存文本，选项直接写入显示名称
-                  ...dictOptions.product.map((item) => ({ value: item.label, label: item.label })),
-                ]}
-              />
-            ) : (
-              <input name="product" maxLength={200} className={input} placeholder="如：涂料、油墨" />
-            )}
+          <label className="sm:col-span-2">
+            <span className={fieldLabel}>客户分析与备注</span>
+            <textarea
+              name="analysis"
+              maxLength={2000}
+              className={`${input} min-h-[84px] resize-y`}
+              placeholder="客户背景、关注点、跟进提醒等"
+            />
           </label>
-          <label>
-            <span className={fieldLabel}>备注</span>
-            <input name="phoneNote" maxLength={200} className={input} placeholder="可先记录联系方式等" />
+          <label className="sm:col-span-2">
+            <span className={fieldLabel}>询盘内容 *</span>
+            <textarea
+              name="inquiryContent"
+              required
+              maxLength={4000}
+              className={`${input} min-h-[96px] resize-y`}
+              placeholder="客户询问的产品、规格、数量、目标价、交期等"
+            />
           </label>
+          <div className="sm:col-span-2">
+            <SocialLinksEditor name="socialLinks" />
+          </div>
+          <div className="sm:col-span-2">
+            {/* 候选来自「产品类别设置」，支持多选；历史文本值保留为可移除标签 */}
+            <ProductInterestPicker name="product" options={productOptions} defaultValue="" variant="field" />
+          </div>
         </form>
       </Modal>
 

@@ -6,6 +6,7 @@
  */
 
 import type { PoolClient } from "pg";
+import { cache } from "react";
 
 import type { UserContext } from "@/lib/db/user-context";
 import { log } from "@/lib/logger";
@@ -19,7 +20,7 @@ import type { PermissionKey } from "./catalog";
 import { PermissionDeniedError, requirePermission } from "./guard";
 import { loadGrantRules, resolveEffectivePermissions } from "./resolve";
 
-export async function resolveContextPermissions(
+async function resolveContextPermissionsUncached(
   client: PoolClient,
   context: UserContext,
 ): Promise<ResolvedPermissions> {
@@ -52,6 +53,31 @@ export async function resolveContextPermissions(
     version: loaded.version,
     allowBeyondCeiling: loaded.beyondCeiling,
   });
+}
+
+/**
+ * 请求级授权缓存：同一请求内的多个调用点（外壳 layout 与各业务页面）共享第一次解析结果，
+ * 避免每个页面重复 5 次串行授权查询（成员模板 / 模板授权 / 用户授权 / 版本 / 上限）。
+ *
+ * 首次解析仍使用调用方传入的连接与事务，保持"单连接串行 await"约定；
+ * 后续调用直接复用同一份纯数据结构（RLS 上下文一致，结果等价）。
+ * 非 RSC 环境（worker / 脚本 / 测试）下 React cache 自动退化为普通调用。
+ */
+const actorRequestCache = cache(async (_context: UserContext) => ({
+  value: null as ResolvedPermissions | null,
+}));
+
+export async function resolveContextPermissions(
+  client: PoolClient,
+  context: UserContext,
+): Promise<ResolvedPermissions> {
+  const holder = await actorRequestCache(context);
+  if (holder.value) {
+    return holder.value;
+  }
+  const resolved = await resolveContextPermissionsUncached(client, context);
+  holder.value = resolved;
+  return resolved;
 }
 
 function shadowMode(): boolean {

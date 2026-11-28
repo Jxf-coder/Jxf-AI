@@ -418,7 +418,7 @@ async function writeCards(
         const inserted = await client.query<{ id: string }>(
           `insert into knowledge_cards
              (tenant_id, department_id, kind, title, body, status, origin, human_edited,
-              conflict_with, ingest_run_id, rev, role_key,
+              conflict_with, ingest_run_id, rev, product_category_id,
               folder_key, source_channel, source_ref, route_reason, route_confidence,
               suggested_folder, route_pending, dedupe_key, source_job_id)
            values ($1, $2, $3, $4, $5, 'pending', 'distill', false, $6::uuid[], null, 1, null,

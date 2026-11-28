@@ -1,22 +1,15 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import { getDefaultCompanyLetterhead } from "@/lib/crm/letterheads";
+import { websiteDisplay, websiteHref } from "@/lib/crm/website";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
 
+import { LetterheadLogo } from "./LetterheadLogo";
 import { PrintBar } from "./PrintBar";
 
 export const dynamic = "force-dynamic";
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: "草稿",
-  sent: "已发送",
-  accepted: "客户已确认",
-  rejected: "客户拒绝",
-  expired: "已过期",
-  converted: "已转合同",
-  archived: "已作废",
-};
 
 function money(value: string, currency: string): string {
   const parsed = Number(value);
@@ -24,6 +17,57 @@ function money(value: string, currency: string): string {
     ? parsed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : "0.00";
   return `${currency} ${text}`;
+}
+
+/** jsonb → 客户信息（六字段，缺失一律空串） */
+function mapCustomerInfo(raw: unknown): {
+  companyName: string;
+  address: string;
+  country: string;
+  contactName: string;
+  email: string;
+  phone: string;
+} {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  const pick = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  return {
+    companyName: pick("companyName"),
+    address: pick("address"),
+    country: pick("country"),
+    contactName: pick("contactName"),
+    email: pick("email"),
+    phone: pick("phone"),
+  };
+}
+
+/** jsonb → 抬头快照；结构不完整时返回 null，交由默认抬头兜底 */
+function mapLetterheadSnapshot(raw: unknown): {
+  companyName: string;
+  address: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  website: string;
+  logoKey: string | null;
+} | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  const companyName = text("companyName");
+  if (!companyName && !text("letterheadId")) {
+    return null;
+  }
+  return {
+    companyName,
+    address: text("address"),
+    contactName: text("contactName"),
+    contactEmail: text("contactEmail"),
+    contactPhone: text("contactPhone"),
+    website: text("website"),
+    logoKey: typeof source.logoKey === "string" && source.logoKey ? source.logoKey : null,
+  };
 }
 
 export default async function QuotePrintPage({ params }: { params: Promise<{ id: string }> }) {
@@ -47,6 +91,8 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
       confirmed_on: string | null;
       currency: string;
       total_amount: string;
+      additional_label: string | null;
+      additional_amount: string;
       price_term: string | null;
       price_term_note: string | null;
       payment_term: string | null;
@@ -71,13 +117,17 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
       contact_phone: string | null;
       contact_mobile: string | null;
       sales_name: string | null;
+      letterhead_snapshot: Record<string, unknown> | null;
+      customer_info: Record<string, unknown> | null;
     }>(
       `select q.id, q.code, q.status, q.revision_no, q.quote_date::text as quote_date,
               q.valid_until::text as valid_until, q.confirmed_on::text as confirmed_on,
               q.currency, q.total_amount::text as total_amount, q.price_term,
+              q.additional_label, q.additional_amount::text as additional_amount,
               q.price_term_note, q.payment_term, q.port_loading, q.port_destination,
               q.bank_account, q.bank_name, q.exporter, q.brand, q.inquiry_ref, q.remark,
               q.contract_code, q.sent_to, q.department_id, q.sales_user_id,
+              q.letterhead_snapshot, q.customer_info,
               a.name as account_name, a.company_name as account_company,
               a.address as account_address, a.country as account_country,
               c.name as contact_name, c.email as contact_email,
@@ -130,122 +180,178 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
       [quote.id, context.tenantId],
     );
 
-    return { quote, items: items.rows };
+    // 抬头：优先单据快照，历史单据为空时回退当前默认抬头
+    let letterhead = mapLetterheadSnapshot(quote.letterhead_snapshot);
+    if (!letterhead) {
+      const fallback = await getDefaultCompanyLetterhead(client, context.tenantId);
+      letterhead = fallback
+        ? {
+            companyName: fallback.companyName,
+            address: fallback.address,
+            contactName: "",
+            contactEmail: "",
+            contactPhone: "",
+            website: fallback.website,
+            logoKey: fallback.logoKey,
+          }
+        : null;
+    }
+
+    return { quote, items: items.rows, letterhead };
   });
 
   if (!data) {
     return (
       <main className="mx-auto max-w-[900px] px-8 py-16">
         <p className="rounded-2xl bg-zinc-100 px-4 py-8 text-center text-[13px] text-zinc-500">
-          报价单不存在或你无权查看。
+          Quotation not found or you do not have access.
         </p>
       </main>
     );
   }
 
-  const { quote, items } = data;
-  const contact = [quote.contact_name, quote.contact_phone || quote.contact_mobile, quote.contact_email]
-    .filter(Boolean)
-    .join(" · ");
+  const { quote, items, letterhead } = data;
+
+  // 客户信息：单据 customer_info 优先，空字段回退客户 / 联系人档案
+  const customerInfo = mapCustomerInfo(quote.customer_info);
+  const customer = {
+    companyName: customerInfo.companyName || quote.account_company || quote.account_name || "",
+    address: customerInfo.address || quote.account_address || "",
+    country: customerInfo.country || quote.account_country || "",
+    contactName: customerInfo.contactName || quote.contact_name || "",
+    email: customerInfo.email || quote.contact_email || "",
+    phone: customerInfo.phone || quote.contact_phone || quote.contact_mobile || "",
+  };
+
+  const companyName = letterhead?.companyName || quote.exporter || "";
+  const websiteLink = letterhead ? websiteHref(letterhead.website) : null;
+  const websiteText = letterhead ? websiteDisplay(letterhead.website) : "";
+  const subtotalAmount = items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const additionalAmount = Number(quote.additional_amount || 0);
 
   return (
     <main className="mx-auto max-w-[900px] bg-white px-8 pb-10 print:max-w-none print:px-0 print:pb-0">
       <PrintBar />
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-zinc-900 pb-4">
-        <div>
-          <h1 className="text-[24px] font-semibold tracking-tight text-zinc-900">
-            {quote.exporter || "报 价 单"}
-          </h1>
-          <p className="mt-1 text-[12px] text-zinc-500">QUOTATION</p>
+
+      <header className="border-b-2 border-zinc-900 pb-5">
+        <div className="flex items-start justify-between gap-8">
+          <div className="flex min-w-0 items-start gap-4">
+            {letterhead?.logoKey ? (
+              <LetterheadLogo
+                src={`/api/crm/quotes/letterhead-logo?key=${encodeURIComponent(letterhead.logoKey)}`}
+                alt={companyName || "Company logo"}
+              />
+            ) : null}
+            <div className="min-w-0">
+              {companyName ? (
+                <p className="text-[16px] font-semibold tracking-tight text-zinc-900">{companyName}</p>
+              ) : null}
+              {letterhead?.address ? (
+                <p className="mt-0.5 whitespace-pre-line text-[11px] leading-4 text-zinc-600">
+                  {letterhead.address}
+                </p>
+              ) : null}
+              {letterhead?.contactName || letterhead?.contactPhone || letterhead?.contactEmail ? (
+                <p className="mt-0.5 text-[11px] text-zinc-600">
+                  {[
+                    letterhead?.contactName ? `Contact: ${letterhead.contactName}` : "",
+                    letterhead?.contactPhone ? `Tel: ${letterhead.contactPhone}` : "",
+                    letterhead?.contactEmail ? `Email: ${letterhead.contactEmail}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join("  ·  ")}
+                </p>
+              ) : null}
+              {websiteLink ? (
+                <p className="mt-0.5 text-[11px]">
+                  <a href={websiteLink} className="text-apple-blue hover:underline">
+                    {websiteText}
+                  </a>
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="shrink-0 text-right">
+            <h1 className="text-[26px] font-semibold tracking-[0.18em] text-zinc-900">QUOTATION</h1>
+            <dl className="mt-2 grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-[12px]">
+              <dt className="text-zinc-500">Quotation No.</dt>
+              <dd className="text-right font-semibold tabular-nums text-zinc-900">{quote.code}</dd>
+              <dt className="text-zinc-500">Date</dt>
+              <dd className="text-right tabular-nums text-zinc-900">{quote.quote_date}</dd>
+              <dt className="text-zinc-500">Valid Until</dt>
+              <dd className="text-right tabular-nums text-zinc-900">{quote.valid_until || "—"}</dd>
+              <dt className="text-zinc-500">Sales Rep.</dt>
+              <dd className="text-right text-zinc-900">{quote.sales_name || "—"}</dd>
+              {quote.contract_code ? (
+                <>
+                  <dt className="text-zinc-500">Contract No.</dt>
+                  <dd className="text-right font-semibold tabular-nums text-zinc-900">
+                    {quote.contract_code}
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+          </div>
         </div>
-        <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-1 text-[12px]">
-          <dt className="text-zinc-500">报价单号</dt>
-          <dd className="text-right font-semibold tabular-nums text-zinc-900">{quote.code}</dd>
-          <dt className="text-zinc-500">报价日期</dt>
-          <dd className="text-right tabular-nums text-zinc-900">{quote.quote_date}</dd>
-          <dt className="text-zinc-500">有效期至</dt>
-          <dd className="text-right tabular-nums text-zinc-900">{quote.valid_until || "—"}</dd>
-          <dt className="text-zinc-500">状态</dt>
-          <dd className="text-right text-zinc-900">
-            {STATUS_LABEL[quote.status] ?? quote.status} · 第 {quote.revision_no} 版
-          </dd>
-          <dt className="text-zinc-500">业务员</dt>
-          <dd className="text-right text-zinc-900">{quote.sales_name || "—"}</dd>
-          {quote.contract_code ? (
-            <>
-              <dt className="text-zinc-500">合同号</dt>
-              <dd className="text-right font-semibold tabular-nums text-zinc-900">{quote.contract_code}</dd>
-            </>
-          ) : null}
-          {quote.sent_to ? (
-            <>
-              <dt className="text-zinc-500">发送至</dt>
-              <dd className="max-w-[240px] truncate text-right text-zinc-900" title={quote.sent_to}>
-                {quote.sent_to}
-              </dd>
-            </>
-          ) : null}
-        </dl>
       </header>
 
-      <section className="mt-5 grid gap-x-8 gap-y-1 text-[12px] sm:grid-cols-2">
+      <section className="mt-5 grid gap-x-10 gap-y-2 text-[12px] sm:grid-cols-2">
         <div>
-          <p className="text-zinc-500">客户</p>
-          <p className="mt-0.5 text-[14px] font-semibold text-zinc-900">
-            {quote.account_name || "—"}
-          </p>
-          {quote.account_company && quote.account_company !== quote.account_name ? (
-            <p className="text-zinc-600">{quote.account_company}</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Customer</p>
+          <p className="mt-0.5 text-[14px] font-semibold text-zinc-900">{customer.companyName || "—"}</p>
+          {customer.address ? (
+            <p className="mt-0.5 whitespace-pre-line text-zinc-600">{customer.address}</p>
           ) : null}
+          {customer.country ? <p className="text-zinc-600">{customer.country}</p> : null}
         </div>
         <div>
-          <p className="text-zinc-500">联系人</p>
-          <p className="mt-0.5 text-zinc-900">{contact || "—"}</p>
-          <p className="text-zinc-600">
-            {[quote.account_country, quote.account_address].filter(Boolean).join(" · ") || ""}
-          </p>
-        </div>
-        <div>
-          <p className="text-zinc-500">客户询价单号</p>
-          <p className="mt-0.5 text-zinc-900">{quote.inquiry_ref || "—"}</p>
-        </div>
-        <div>
-          <p className="text-zinc-500">品牌</p>
-          <p className="mt-0.5 text-zinc-900">{quote.brand || "—"}</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Contact</p>
+          <p className="mt-0.5 text-[14px] text-zinc-900">{customer.contactName || "—"}</p>
+          {customer.email ? <p className="text-zinc-600">Email: {customer.email}</p> : null}
+          {customer.phone ? <p className="text-zinc-600">Tel: {customer.phone}</p> : null}
+          {quote.inquiry_ref ? (
+            <p className="mt-1 text-zinc-600">Inquiry Ref.: {quote.inquiry_ref}</p>
+          ) : null}
+          {quote.brand ? <p className="text-zinc-600">Brand: {quote.brand}</p> : null}
         </div>
       </section>
 
       <table className="mt-5 w-full table-fixed border-collapse text-[11.5px]">
         <colgroup>
-          <col style={{ width: 36 }} />
-          <col style={{ width: 92 }} />
-          <col />
+          <col style={{ width: 30 }} />
           <col style={{ width: 96 }} />
+          <col />
+          <col style={{ width: 56 }} />
           <col style={{ width: 48 }} />
-          <col style={{ width: 64 }} />
-          <col style={{ width: 82 }} />
-          <col style={{ width: 90 }} />
+          <col style={{ width: 78 }} />
+          <col style={{ width: 88 }} />
         </colgroup>
         <thead>
           <tr className="border-y border-zinc-300 bg-zinc-50">
             <th className="px-1.5 py-2 text-center font-semibold">#</th>
-            <th className="px-1.5 py-2 text-left font-semibold">产品代码</th>
-            <th className="px-1.5 py-2 text-left font-semibold">品名 / 规格</th>
-            <th className="px-1.5 py-2 text-left font-semibold">客户货号</th>
-            <th className="px-1.5 py-2 text-center font-semibold">单位</th>
-            <th className="px-1.5 py-2 text-right font-semibold">数量</th>
-            <th className="px-1.5 py-2 text-right font-semibold">单价</th>
-            <th className="px-1.5 py-2 text-right font-semibold">金额</th>
+            <th className="px-1.5 py-2 text-left font-semibold">Item No.</th>
+            <th className="px-1.5 py-2 text-left font-semibold">Description</th>
+            <th className="px-1.5 py-2 text-right font-semibold">Qty</th>
+            <th className="px-1.5 py-2 text-center font-semibold">Unit</th>
+            <th className="px-1.5 py-2 text-right font-semibold">Unit Price</th>
+            <th className="px-1.5 py-2 text-right font-semibold">Amount</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => (
             <tr key={item.line_no} className="border-b border-zinc-200 align-top">
               <td className="px-1.5 py-2 text-center tabular-nums text-zinc-500">{item.line_no}</td>
-              <td className="break-words px-1.5 py-2">{item.product_code || "—"}</td>
+              <td className="break-words px-1.5 py-2">
+                {item.product_code || "—"}
+                {item.customer_sku ? (
+                  <span className="block text-zinc-400">SKU {item.customer_sku}</span>
+                ) : null}
+                {item.hs_code ? <span className="block text-zinc-400">HS {item.hs_code}</span> : null}
+              </td>
               <td className="px-1.5 py-2">
                 <p className="break-words font-medium text-zinc-900">
-                  {item.name_cn || item.name_en || "—"}
+                  {item.name_en || item.name_cn || "—"}
                 </p>
                 {item.spec_cn ? <p className="break-words text-zinc-500">{item.spec_cn}</p> : null}
                 {[item.model, item.material, item.brand].filter(Boolean).length > 0 ? (
@@ -256,9 +362,9 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
                 {item.lead_time || item.moq || item.carton_spec ? (
                   <p className="break-words text-zinc-400">
                     {[
-                      item.lead_time ? `交货期 ${item.lead_time}` : "",
-                      item.moq ? `起订量 ${item.moq}` : "",
-                      item.carton_spec ? `箱规 ${item.carton_spec}` : "",
+                      item.lead_time ? `Lead time ${item.lead_time}` : "",
+                      item.moq ? `MOQ ${item.moq}` : "",
+                      item.carton_spec ? `Carton ${item.carton_spec}` : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -266,30 +372,42 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
                 ) : null}
                 {item.remark ? <p className="break-words text-zinc-400">{item.remark}</p> : null}
               </td>
-              <td className="break-words px-1.5 py-2">
-                {item.customer_sku || "—"}
-                {item.hs_code ? (
-                  <span className="block text-zinc-400">HS {item.hs_code}</span>
-                ) : null}
-              </td>
-              <td className="px-1.5 py-2 text-center">{item.unit || "—"}</td>
               <td className="px-1.5 py-2 text-right tabular-nums">{item.qty}</td>
+              <td className="px-1.5 py-2 text-center">{item.unit || "—"}</td>
               <td className="px-1.5 py-2 text-right tabular-nums">{item.unit_price}</td>
               <td className="px-1.5 py-2 text-right tabular-nums">{item.amount}</td>
             </tr>
           ))}
           {items.length === 0 ? (
             <tr>
-              <td colSpan={8} className="px-2 py-6 text-center text-zinc-400">
-                暂无产品明细
+              <td colSpan={7} className="px-2 py-6 text-center text-zinc-400">
+                No items.
               </td>
             </tr>
           ) : null}
         </tbody>
         <tfoot>
+          <tr className="border-t border-zinc-300">
+            <td colSpan={6} className="px-1.5 py-1.5 text-right text-zinc-600">
+              Subtotal
+            </td>
+            <td className="px-1.5 py-1.5 text-right tabular-nums text-zinc-700">
+              {money(String(subtotalAmount), quote.currency)}
+            </td>
+          </tr>
+          {additionalAmount !== 0 ? (
+            <tr>
+              <td colSpan={6} className="px-1.5 py-1.5 text-right text-zinc-600">
+                {quote.additional_label ? `Additional (${quote.additional_label})` : "Additional Charges"}
+              </td>
+              <td className="px-1.5 py-1.5 text-right tabular-nums text-zinc-700">
+                {money(String(additionalAmount), quote.currency)}
+              </td>
+            </tr>
+          ) : null}
           <tr className="border-y-2 border-zinc-900">
-            <td colSpan={7} className="px-1.5 py-2 text-right font-semibold">
-              合计
+            <td colSpan={6} className="px-1.5 py-2 text-right font-semibold">
+              Total
             </td>
             <td className="px-1.5 py-2 text-right font-semibold tabular-nums">
               {money(quote.total_amount, quote.currency)}
@@ -298,43 +416,47 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
         </tfoot>
       </table>
 
-      <section className="mt-5 grid gap-x-8 gap-y-2 text-[12px] sm:grid-cols-2">
+      <section className="mt-5 grid gap-x-10 gap-y-2 text-[12px] sm:grid-cols-2">
         <div>
-          <p className="text-zinc-500">价格条款</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Price Term</p>
           <p className="mt-0.5 text-zinc-900">
             {[quote.price_term, quote.price_term_note].filter(Boolean).join(" · ") || "—"}
           </p>
         </div>
         <div>
-          <p className="text-zinc-500">付款方式</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Payment Term</p>
           <p className="mt-0.5 text-zinc-900">{quote.payment_term || "—"}</p>
         </div>
         <div>
-          <p className="text-zinc-500">装运港 / 目的港</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
+            Port of Loading / Destination
+          </p>
           <p className="mt-0.5 text-zinc-900">
             {[quote.port_loading, quote.port_destination].filter(Boolean).join(" → ") || "—"}
           </p>
         </div>
         <div>
-          <p className="text-zinc-500">有效期</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Validity</p>
           <p className="mt-0.5 tabular-nums text-zinc-900">{quote.valid_until || "—"}</p>
         </div>
         <div className="sm:col-span-2">
-          <p className="text-zinc-500">银行信息</p>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
+            Bank Information
+          </p>
           <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-900">
             {[quote.bank_name, quote.bank_account].filter(Boolean).join(" · ") || "—"}
           </p>
         </div>
         {quote.remark ? (
           <div className="sm:col-span-2">
-            <p className="text-zinc-500">备注</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Remarks</p>
             <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-900">{quote.remark}</p>
           </div>
         ) : null}
       </section>
 
       <footer className="mt-8 border-t border-zinc-200 pt-4 text-[11px] text-zinc-400">
-        本报价单由系统生成，金额以双方书面确认为准。
+        This quotation is system generated. Amounts are subject to written confirmation by both parties.
       </footer>
     </main>
   );

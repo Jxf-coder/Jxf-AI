@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useColumnSettings as useSharedColumnSettings } from "@/components/ui/use-column-settings";
 
 /**
  * 产品档案与产品查询的列定义与列配置状态。
@@ -42,92 +42,7 @@ function definitionsOf<K extends string>(columns: ColumnDef<K>[]): ColumnDefinit
 }
 
 function useColumnSettings<K extends string>(storageKey: string, columns: ColumnDef<K>[]) {
-  const defaults = useMemo(
-    () =>
-      columns.map((column) => ({
-        key: column.key,
-        visible: true,
-        width: column.width,
-      })),
-    // 列定义为模块级常量，按存储键区分即可
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [storageKey],
-  );
-  const [settings, setSettings] = useState<ColumnSetting<K>[]>(defaults);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    let next: ColumnSetting<K>[] = defaults;
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
-          order?: string[];
-          visible?: Partial<Record<K, boolean>>;
-          widths?: Partial<Record<K, number>>;
-        };
-        const base = new Map(defaults.map((item) => [item.key, item]));
-        const ordered: ColumnSetting<K>[] = [];
-        for (const key of parsed.order ?? []) {
-          const item = base.get(key as K);
-          if (item && !ordered.some((entry) => entry.key === item.key)) {
-            ordered.push(item);
-          }
-        }
-        for (const item of defaults) {
-          if (!ordered.some((entry) => entry.key === item.key)) {
-            ordered.push(item);
-          }
-        }
-        next = ordered.map((item) => {
-          const definition = columns.find((column) => column.key === item.key);
-          const width = parsed.widths?.[item.key] ?? item.width;
-          return {
-            key: item.key,
-            visible: definition?.required ? true : (parsed.visible?.[item.key] ?? item.visible),
-            width: Math.max(
-              definition?.minWidth ?? 60,
-              Math.min(definition?.maxWidth ?? 480, Math.round(width)),
-            ),
-          };
-        });
-      }
-    } catch {
-      // 本机配置损坏时回落默认
-    }
-    setSettings(next);
-    setReady(true);
-    // defaults 与存储键绑定，不参与依赖
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (!ready) {
-      return;
-    }
-    try {
-      window.localStorage.setItem(
-        storageKey,
-        JSON.stringify({
-          order: settings.map((item) => item.key),
-          visible: Object.fromEntries(settings.map((item) => [item.key, item.visible])),
-          widths: Object.fromEntries(settings.map((item) => [item.key, item.width])),
-        }),
-      );
-    } catch {
-      // 隐私模式下写入失败不影响使用
-    }
-  }, [storageKey, ready, settings]);
-
-  function clampWidth(key: K, width: number): number {
-    const definition = columns.find((column) => column.key === key);
-    if (!definition) {
-      return Math.round(width);
-    }
-    return Math.max(definition.minWidth, Math.min(definition.maxWidth, Math.round(width)));
-  }
-
-  return { settings, setSettings, ready, clampWidth };
+  return useSharedColumnSettings(storageKey, columns);
 }
 
 export type ProductColumnKey =

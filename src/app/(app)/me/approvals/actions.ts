@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import { invalidateShellBellCounts } from "@/lib/bell-counts";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { getAdapter } from "@/lib/handover/registry";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -141,6 +142,7 @@ async function runDecision(
     revalidatePath("/me/approvals");
     revalidatePath("/admin/organization");
     revalidatePath("/", "layout");
+    invalidateShellBellCounts();
 
     const message =
       decision === "approve"

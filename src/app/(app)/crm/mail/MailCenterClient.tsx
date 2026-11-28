@@ -5,28 +5,30 @@ import { useRouter } from "next/navigation";
 
 import {
   AlertCircle,
+  Archive,
   Clock,
   Download,
   FileText,
   Forward,
   History,
   Inbox,
+  MailOpen,
   Paperclip,
   PenLine,
   RefreshCw,
+  ReplyAll,
   Reply,
   Search,
   Send,
-  Settings2,
   Trash2,
-  X,
 } from "lucide-react";
 
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SkeletonGroup } from "@/components/ui/skeleton";
 import { Pagination } from "@/components/ui/pagination";
-import { useColumnResize } from "@/components/ui/use-column-resize";
+import { MailSplitLayout } from "@/components/mail/MailSplitLayout";
 import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { createContact } from "@/app/(app)/crm/accounts/actions";
@@ -46,7 +48,6 @@ import type {
   MailBackfillStatus,
   MailBackfillTaskItem,
   MailComposeLibrary,
-  MailComposePrefill,
   MailCrmOption,
   MailFolderCounts,
   MailFolderKey,
@@ -71,26 +72,10 @@ import {
   undoMailArchive,
   type MailContactOption,
 } from "./actions";
-import { MailComposeDrawer, type MailComposeDrawerHandle } from "./MailComposeDrawer";
 
-const COLUMN_STORAGE_KEY = "crm_mail_columns_config";
 /** 进入邮件中心时的自动增量同步：同一标签页与账号最近同步过就跳过 */
 const AUTO_SYNC_INTERVAL_MS = 2 * 60 * 1000;
 const AUTO_SYNC_STAMP_KEY = "crm_mail_auto_sync_at";
-/** 与服务端 sendMail 的限制保持一致 */
-const COMPOSE_MAX_ATTACHMENTS = 10;
-const COMPOSE_MAX_FILE_BYTES = 25 * 1024 * 1024;
-const COMPOSE_MAX_TOTAL_BYTES = 40 * 1024 * 1024;
-
-type ColumnKey = "counterparty" | "date" | "status" | "size" | "account";
-
-const COLUMN_OPTIONS: { key: ColumnKey; label: string }[] = [
-  { key: "counterparty", label: "发件人 / 收件人" },
-  { key: "date", label: "日期" },
-  { key: "status", label: "状态" },
-  { key: "size", label: "大小" },
-  { key: "account", label: "邮箱账号" },
-];
 
 const FOLDER_ITEMS: { key: MailFolderKey; label: string; icon: typeof Inbox }[] = [
   { key: "inbox", label: "收件箱", icon: Inbox },
@@ -103,11 +88,31 @@ const FOLDER_ITEMS: { key: MailFolderKey; label: string; icon: typeof Inbox }[] 
 
 const BACKFILL_STATUS: Record<MailBackfillStatus, { label: string; tone: string }> = {
   pending: { label: "排队中", tone: "bg-black/[0.05] text-zinc-500" },
-  running: { label: "执行中", tone: "bg-blue-50 text-blue-600" },
-  completed: { label: "已完成", tone: "bg-emerald-50 text-emerald-700" },
+  running: { label: "执行中", tone: "bg-apple-blue-soft text-apple-blue" },
+  completed: { label: "已完成", tone: "bg-black/[0.05] text-zinc-600" },
   failed: { label: "失败", tone: "bg-rose-50 text-rose-600" },
   cancelled: { label: "已取消", tone: "bg-black/[0.05] text-zinc-500" },
 };
+
+/* 统一面板 + 发丝线：以下为邮件页内复用的安静控件与容器样式 */
+const panel = "rounded-2xl border border-hairline bg-white shadow-card";
+/** 工具栏 / 列表内的紧凑次级按钮：不带底色，悬停才提亮 */
+const quietBtn =
+  "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-40";
+/** 阅读区工具条按钮：比 quietBtn 略大的点击面 */
+const toolBtn =
+  "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-40";
+const toolDangerBtn =
+  "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-zinc-600 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:pointer-events-none disabled:opacity-40";
+/** 搜索动作：浅蓝实心按钮，与白底搜索框一眼区分（与左栏「写邮件」同高 36px） */
+const searchBtn =
+  "inline-flex h-9 shrink-0 items-center justify-center rounded-xl bg-apple-blue-soft px-3.5 text-[12px] font-semibold text-apple-blue transition-all duration-200 hover:bg-apple-blue/15 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40";
+/** 列表搜索框：走统一控件规格，与左栏「写邮件」按钮对齐 */
+const searchInput = "ui-control ui-search w-full pr-2.5";
+const sideLabel = "px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400";
+/** 左栏次级操作：一行一个、比主按钮更轻的灰底控件 */
+const sideBtn =
+  "inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-apple-canvas text-[12px] font-medium text-zinc-700 transition-all duration-200 hover:bg-apple-hover-strong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100";
 
 function folderCount(counts: MailFolderCounts, key: MailFolderKey): number {
   if (key === "inbox") return counts.inbox;
@@ -166,33 +171,7 @@ function mailFolderLabel(folder: string): string {
   return "收件箱";
 }
 
-/** 回执状态：送达与已读合并展示，未请求回执或非发件邮件显示 — */
-function receiptStatus(message: MailListItem): { text: string; tone: string } {
-  if (message.folder !== "sent" || message.direction !== "out") {
-    return { text: "—", tone: "text-zinc-300" };
-  }
-  const read = message.mdnStatus === "read";
-  const delivered = message.dsnStatus === "delivered";
-  if (read && delivered) {
-    return { text: "已送达 · 已读", tone: "text-emerald-600" };
-  }
-  if (read) {
-    return { text: "已读", tone: "text-emerald-600" };
-  }
-  if (message.dsnStatus === "failed") {
-    return { text: "投递失败", tone: "text-rose-600" };
-  }
-  if (message.dsnStatus === "delayed") {
-    return { text: "延迟", tone: "text-amber-600" };
-  }
-  if (delivered) {
-    return { text: "已送达", tone: "text-emerald-600" };
-  }
-  if (message.dsnRequested || message.mdnRequested) {
-    return { text: "待送达", tone: "text-zinc-400" };
-  }
-  return { text: "—", tone: "text-zinc-300" };
-}
+/** 分页页码窗口已收敛到共享 Pagination 的 pageWindow */
 
 function counterparty(message: MailListItem): string {
   if (message.folder === "sent" || message.folder === "draft" || message.folder === "outbox") {
@@ -222,21 +201,21 @@ function buildQuery(input: {
   return query ? `/crm/mail?${query}` : "/crm/mail";
 }
 
-/** 邮件列表可拖动列：主题列保持自适应，其余列可调宽 */
-const MAIL_COLUMN_DEFAULT_WIDTHS: Record<ColumnKey, number> = {
-  counterparty: 160,
-  date: 112,
-  status: 110,
-  size: 76,
-  account: 180,
-};
-const MAIL_COLUMN_MIN_WIDTHS: Record<ColumnKey, number> = {
-  counterparty: 120,
-  date: 96,
-  status: 90,
-  size: 64,
-  account: 120,
-};
+/** 邮件列表回执状态文案：用于右栏头部的投递信息 */
+function detailReceiptStatus(detail: MailMessageDetail): { text: string; tone: string } {
+  if (detail.direction !== "out") {
+    return { text: "—", tone: "text-zinc-400" };
+  }
+  const read = detail.mdnStatus === "read";
+  const delivered = detail.dsnStatus === "delivered";
+  if (read && delivered) return { text: "已送达 · 已读", tone: "text-zinc-500" };
+  if (read) return { text: "已读", tone: "text-zinc-500" };
+  if (detail.dsnStatus === "failed") return { text: "投递失败", tone: "text-rose-600" };
+  if (detail.dsnStatus === "delayed") return { text: "延迟", tone: "text-amber-600" };
+  if (delivered) return { text: "已送达", tone: "text-zinc-500" };
+  if (detail.dsnRequested || detail.mdnRequested) return { text: "待送达", tone: "text-zinc-500" };
+  return { text: "—", tone: "text-zinc-400" };
+}
 
 export function MailCenterClient({
   accounts,
@@ -254,7 +233,6 @@ export function MailCenterClient({
   focusMessageId,
   initialBackfillCrmAccountId,
   crmOptions,
-  library,
   canOrganize,
   canSuppressionManage,
   canSend,
@@ -286,11 +264,21 @@ export function MailCenterClient({
   const [pending, startTransition] = useTransition();
   const [syncing, setSyncing] = useState(false);
   const autoSyncStarted = useRef(false);
+  /** 详情请求序号：快速切换邮件时丢弃过期响应 */
+  const detailRequestRef = useRef(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState(query);
+  /** 最近一次已提交的关键词：避免输入防抖与回车提交重复跳转 */
+  const lastSearchRef = useRef(query);
 
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  /** 右栏邮件头「详情」是否展开：收件人/抄送/投递状态默认收起 */
+  const [metaOpen, setMetaOpen] = useState(false);
+  /** 当前选中的邮件：右栏固定阅读区始终跟随该 id */
+  const [selectedMailId, setSelectedMailId] = useState("");
+  /** 客户归档/关联面板是否展开 */
+  const [claimPanelOpen, setClaimPanelOpen] = useState(false);
   const [blockTarget, setBlockTarget] = useState<{
     address: string;
     messageId: string;
@@ -304,36 +292,8 @@ export function MailCenterClient({
     run: () => void;
   } | null>(null);
 
-  const [composeOpen, setComposeOpen] = useState(false);
-  const [composePrefill, setComposePrefill] = useState<MailComposePrefill | null>(null);
-  const [composePreferredAccountId, setComposePreferredAccountId] = useState("");
-  const composeRef = useRef<MailComposeDrawerHandle | null>(null);
+  const [composeOpening, setComposeOpening] = useState(false);
 
-  const [columns, setColumns] = useState<Record<ColumnKey, boolean>>({
-    counterparty: true,
-    date: true,
-    status: true,
-    size: true,
-    account: true,
-  });
-  const [columnsOpen, setColumnsOpen] = useState(false);
-  const [mailColumnWidths, setMailColumnWidths] = useState<{ key: ColumnKey; width: number; visible: boolean }[]>(
-    () =>
-      (Object.keys(MAIL_COLUMN_DEFAULT_WIDTHS) as ColumnKey[]).map((key) => ({
-        key,
-        width: MAIL_COLUMN_DEFAULT_WIDTHS[key],
-        visible: true,
-      })),
-  );
-  const startColumnResize = useColumnResize<
-    ColumnKey,
-    { key: ColumnKey; width: number; visible: boolean }
-  >(
-    mailColumnWidths,
-    setMailColumnWidths,
-    (key, width) => Math.max(MAIL_COLUMN_MIN_WIDTHS[key], Math.round(width)),
-    { compensateNeighbor: false },
-  );
   const [claimAccountId, setClaimAccountId] = useState("");
   const [claimContactId, setClaimContactId] = useState("");
   const [claimContacts, setClaimContacts] = useState<MailContactOption[]>([]);
@@ -348,7 +308,6 @@ export function MailCenterClient({
   const [backfillTasks, setBackfillTasks] = useState<MailBackfillTaskItem[]>([]);
   const [backfillLoading, setBackfillLoading] = useState(false);
 
-  const sendAccounts = useMemo(() => accounts.filter((account) => account.canSend), [accounts]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   // 顶部同步状态：单个邮箱取自身摘要；「全部邮箱」按可见账号汇总
@@ -392,36 +351,95 @@ export function MailCenterClient({
       return message ? (accounts.find((item) => item.id === message.accountId)?.canManage ?? false) : false;
     });
 
+  /** 中栏顶部邮箱筛选：与左栏账号列表同源，保持「全部邮箱」在前 */
+  const accountFilterOptions = [
+    { value: "", label: "全部邮箱" },
+    ...accounts.map((account) => ({ value: account.id, label: account.email })),
+  ];
+
   useEffect(() => {
     setSearch(query);
+    lastSearchRef.current = query;
   }, [query]);
 
-  // 深链（如 CRM 客户时间线的「邮件」入口）进入时自动打开对应邮件
-  const focusOpened = useRef(false);
+  // 输入即过滤：停止输入 450ms 后按关键词刷新列表；回车立即搜索
   useEffect(() => {
-    if (!focusMessageId || focusOpened.current) {
+    const next = search.trim();
+    if (next === query || next === lastSearchRef.current) {
       return;
     }
-    focusOpened.current = true;
-    openDetail(focusMessageId);
-  }, [focusMessageId]);
+    const timer = window.setTimeout(() => {
+      lastSearchRef.current = next;
+      navigate({ q: next, page: 1 });
+    }, 450);
+    return () => window.clearTimeout(timer);
+    // navigate 为组件内函数，仅依赖关键词即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, query]);
 
+  // 自动选中：深链指定邮件优先，否则列表第一封；切换文件夹/筛选时同步重选
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(COLUMN_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<Record<ColumnKey, boolean>>;
-      setColumns((current) => ({
-        counterparty: parsed.counterparty ?? current.counterparty,
-        date: parsed.date ?? current.date,
-        status: parsed.status ?? current.status,
-        size: parsed.size ?? current.size,
-        account: parsed.account ?? current.account,
-      }));
-    } catch {
-      // 配置损坏时静默回退默认列
+    if (messages.length === 0) {
+      setSelectedMailId("");
+      setDetail(null);
+      setDetailLoading(false);
+      return;
     }
-  }, []);
+    if (selectedMailId && messages.some((message) => message.id === selectedMailId)) {
+      return;
+    }
+    const preferred =
+      focusMessageId && messages.some((message) => message.id === focusMessageId)
+        ? focusMessageId
+        : messages[0].id;
+    selectMessage(preferred, { markRead: Boolean(focusMessageId), force: true });
+    // selectMessage 为组件内函数，不参与依赖，避免列表刷新时重复拉取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, focusMessageId, selectedMailId]);
+
+  // 上下方向键切换当前邮件；输入框/弹窗内不拦截
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (dangerConfirm || backfillOpen || blockTarget || newContactOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (messages.length === 0) return;
+      event.preventDefault();
+      const currentIndex = messages.findIndex((message) => message.id === selectedMailId);
+      const nextIndex =
+        event.key === "ArrowDown"
+          ? Math.min(messages.length - 1, currentIndex < 0 ? 0 : currentIndex + 1)
+          : Math.max(0, currentIndex < 0 ? 0 : currentIndex - 1);
+      const next = messages[nextIndex];
+      if (!next || next.id === selectedMailId) return;
+      if (next.folder === "draft" || next.folder === "outbox") {
+        openDraft(next);
+        return;
+      }
+      selectMessage(next.id, { markRead: true });
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, selectedMailId, dangerConfirm, backfillOpen, blockTarget, newContactOpen]);
+
+  // 键盘切换后把选中项滚入可视区域
+  useEffect(() => {
+    if (!selectedMailId) return;
+    document
+      .querySelector<HTMLElement>(`[data-mail-id="${selectedMailId}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedMailId]);
 
   useEffect(() => {
     setClaimContactId("");
@@ -502,18 +520,19 @@ export function MailCenterClient({
     })();
   }, [accountId, accounts, canSyncCurrent, router]);
 
+  // 只有存在待处理补拉任务时才轮询；依赖用派生布尔，避免每次响应换数组引用重建定时器
+  const hasPendingBackfill = backfillTasks.some(
+    (task) => task.status === "pending" || task.status === "running",
+  );
   useEffect(() => {
-    if (!backfillOpen) {
-      return;
-    }
-    if (!backfillTasks.some((task) => task.status === "pending" || task.status === "running")) {
+    if (!backfillOpen || !hasPendingBackfill) {
       return;
     }
     const timer = window.setInterval(() => {
       void loadBackfillTasks(true);
     }, 5_000);
     return () => window.clearInterval(timer);
-  }, [backfillOpen, backfillTasks]);
+  }, [backfillOpen, hasPendingBackfill]);
 
   useEffect(() => {
     if (!initialBackfillCrmAccountId) {
@@ -521,24 +540,6 @@ export function MailCenterClient({
     }
     void loadBackfillTasks();
   }, [initialBackfillCrmAccountId]);
-
-  useEffect(() => {
-    if (!detail) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [detail]);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || pending || !detail) return;
-      setDetail(null);
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [detail, pending]);
 
   function navigate(next: {
     folder?: MailFolderKey;
@@ -610,18 +611,6 @@ export function MailCenterClient({
     });
   }
 
-  function toggleColumn(key: ColumnKey) {
-    setColumns((current) => {
-      const next = { ...current, [key]: !current[key] };
-      try {
-        window.localStorage.setItem(COLUMN_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // 忽略本地存储失败
-      }
-      return next;
-    });
-  }
-
   function toggleSelect(id: string) {
     setSelected((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
@@ -655,71 +644,71 @@ export function MailCenterClient({
     runBulk(() => moveMailMessages({ ids: selected, folder: target }));
   }
 
-  function openDetail(id: string) {
+  /**
+   * 切换当前邮件：右栏固定阅读区实时加载详情。
+   * markRead=false 用于自动选中第一封时只预览、不改变未读状态。
+   */
+  function selectMessage(id: string, options: { markRead?: boolean; force?: boolean } = {}) {
+    if (!options.force && id === selectedMailId && detail?.id === id) {
+      return;
+    }
+    const requestId = detailRequestRef.current + 1;
+    detailRequestRef.current = requestId;
+    setSelectedMailId(id);
     setDetailLoading(true);
     setDetail(null);
+    setClaimPanelOpen(false);
+    setMetaOpen(false);
     setClaimAccountId("");
     setClaimContactId("");
     setClaimContacts([]);
     setNewContactOpen(false);
     setNewContactName("");
     setNewContactEmail("");
+    const markRead = options.markRead ?? true;
     startTransition(async () => {
-      const result = await openMailMessage({ id });
+      const result = await openMailMessage({ id, markRead });
+      if (requestId !== detailRequestRef.current) {
+        return;
+      }
       setDetailLoading(false);
       if (!result.ok) {
         toast(result.message, "error");
         return;
       }
       setDetail(result.detail);
-      router.refresh();
+      if (markRead) {
+        router.refresh();
+      }
     });
   }
 
-  function openCompose(prefill?: MailComposePrefill) {
+  /** 写邮件统一在独立标签页打开；关联客户由写邮件页按来源与收件人邮箱自动匹配 */
+  function openComposeWindow(params: Record<string, string>) {
     if (!canSend) {
       toast("当前没有可发信的邮箱，请先在邮件设置中绑定并启用", "error");
       return;
     }
-    setComposePreferredAccountId(accountId);
-    setComposePrefill(
-      prefill ?? (detail?.crmAccountId ? { crmAccountId: detail.crmAccountId } : null),
-    );
-    setComposeOpen(true);
+    setComposeOpening(true);
+    const search = new URLSearchParams(params);
+    if (accountId) {
+      search.set("account", accountId);
+    }
+    window.open(`/crm/mail/compose?${search.toString()}`, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => setComposeOpening(false), 400);
   }
 
-  /** 草稿不是只读详情：直接拉回写邮件抽屉继续编辑或发送 */
+  function openCompose() {
+    openComposeWindow({});
+  }
+
+  /** 草稿不是只读详情：直接到独立写邮件页继续编辑或发送 */
   function openDraft(message: MailListItem) {
     if (!canSend) {
       toast("当前没有可发信的邮箱，请先在邮件设置中绑定并启用", "error");
       return;
     }
-    startTransition(async () => {
-      const result = await openMailMessage({ id: message.id });
-      if (!result.ok) {
-        toast(result.message, "error");
-        return;
-      }
-      const draft = result.detail;
-      const preferred =
-        sendAccounts.find((account) => account.id === draft.accountId) ??
-        sendAccounts.find((account) => account.id === accountId) ??
-        sendAccounts[0];
-      setComposePreferredAccountId(preferred?.id ?? accountId);
-      setComposePrefill({
-        draftId: draft.id,
-        threadKey: draft.threadKey,
-        to: draft.toAddrs.join(", "),
-        cc: draft.ccAddrs.join(", "),
-        bcc: draft.bccAddrs.join(", "),
-        subject: draft.subject === "(无主题)" ? "" : draft.subject,
-        body: draft.bodyText,
-        crmAccountId: draft.crmAccountId ?? "",
-        dsnRequested: draft.dsnRequested,
-        mdnRequested: draft.mdnRequested,
-      });
-      setComposeOpen(true);
-    });
+    openComposeWindow({ draftId: message.id });
   }
 
   function handleOpen(message: MailListItem) {
@@ -727,86 +716,31 @@ export function MailCenterClient({
       openDraft(message);
       return;
     }
-    openDetail(message.id);
+    selectMessage(message.id, { markRead: true });
   }
 
-  /** 生成纯文本引用块：注明来源、收件人与时间，避免正文脱敏后无法追溯 */
-  function quotedOriginal(detail: MailMessageDetail, label: string): string {
-    const at = detail.sentAt ?? detail.receivedAt;
-    const lines = [
-      `--- ${label} ---`,
-      `发件人：${detail.fromAddr}`,
-      detail.toAddrs.length > 0 ? `收件人：${detail.toAddrs.join(", ")}` : "",
-      at ? `时间：${formatDateTime(at)}` : "",
-      `主题：${detail.subject}`,
-      "",
-      detail.bodyText,
-    ];
-    return lines.filter((line, index) => line !== "" || index === 5).join("\n");
-  }
-
-  /** 回复/转发时把原邮件附件下载成 File，随写邮件一起重新上传 */
-  async function carryOverAttachments(detail: MailMessageDetail): Promise<void> {
-    if (detail.attachments.length === 0) {
-      return;
-    }
-    const files: File[] = [];
-    let total = 0;
-    for (const item of detail.attachments) {
-      if (files.length >= COMPOSE_MAX_ATTACHMENTS) break;
-      if (item.sizeBytes > COMPOSE_MAX_FILE_BYTES) continue;
-      if (total + item.sizeBytes > COMPOSE_MAX_TOTAL_BYTES) break;
-      try {
-        const response = await fetch(`/api/mail/attachments/${item.id}`);
-        if (!response.ok) continue;
-        const blob = await response.blob();
-        total += blob.size;
-        files.push(
-          new File([blob], item.filename, {
-            type: item.mime || blob.type || "application/octet-stream",
-          }),
-        );
-      } catch {
-        // 单个附件读取失败时跳过
-      }
-    }
-    if (files.length === 0) {
-      return;
-    }
-    composeRef.current?.addFiles(files);
-    if (files.length < detail.attachments.length) {
-      toast(`已带入 ${files.length} 个附件，其余超过大小限制或读取失败`, "info");
-    }
-  }
-
+  /** 回复发件人：新标签页写邮件，自动引用原邮件主题与正文 */
   function replyCurrent() {
-    if (!detail) return;
-    const source = detail;
-    const to = source.direction === "in" ? source.fromAddr : source.toAddrs[0] ?? "";
-    openCompose({
-      to,
-      subject: /^re:/i.test(source.subject) ? source.subject : `Re: ${source.subject}`,
-      body: `\n\n${quotedOriginal(source, "原邮件")}`,
-      threadKey: source.threadKey,
-    });
-    setDetail(null);
-    startTransition(async () => {
-      await carryOverAttachments(source);
-    });
+    if (!detail) {
+      return;
+    }
+    openComposeWindow({ replyTo: detail.id });
   }
 
+  /** 回复发件人及抄送人 */
+  function replyAllCurrent() {
+    if (!detail) {
+      return;
+    }
+    openComposeWindow({ replyTo: detail.id, mode: "replyAll" });
+  }
+
+  /** 转发：新标签页写邮件，带上原邮件正文与附件 */
   function forwardCurrent() {
-    if (!detail) return;
-    const source = detail;
-    openCompose({
-      subject: /^fwd:/i.test(source.subject) ? source.subject : `Fwd: ${source.subject}`,
-      body: `\n\n${quotedOriginal(source, "转发邮件")}`,
-      threadKey: source.threadKey,
-    });
-    setDetail(null);
-    startTransition(async () => {
-      await carryOverAttachments(source);
-    });
+    if (!detail) {
+      return;
+    }
+    openComposeWindow({ forwardOf: detail.id });
   }
 
   function syncMailbox() {
@@ -825,11 +759,12 @@ export function MailCenterClient({
 
   function markCurrentUnread() {
     if (!detail) return;
+    const id = detail.id;
     startTransition(async () => {
-      const result = await setMailRead({ ids: [detail.id], read: false });
+      const result = await setMailRead({ ids: [id], read: false });
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
-        setDetail(null);
+        setDetail((current) => (current && current.id === id ? { ...current, isRead: false } : current));
         router.refresh();
       }
     });
@@ -837,10 +772,12 @@ export function MailCenterClient({
 
   function trashCurrent() {
     if (!detail) return;
+    const id = detail.id;
     startTransition(async () => {
-      const result = await moveMailMessages({ ids: [detail.id], folder: "trash" });
+      const result = await moveMailMessages({ ids: [id], folder: "trash" });
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
+        setSelectedMailId("");
         setDetail(null);
         router.refresh();
       }
@@ -849,10 +786,12 @@ export function MailCenterClient({
 
   function restoreCurrent() {
     if (!detail) return;
+    const id = detail.id;
     startTransition(async () => {
-      const result = await moveMailMessages({ ids: [detail.id], folder: "inbox" });
+      const result = await moveMailMessages({ ids: [id], folder: "inbox" });
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
+        setSelectedMailId("");
         setDetail(null);
         router.refresh();
       }
@@ -872,6 +811,7 @@ export function MailCenterClient({
           toast(result.message, result.ok ? "success" : "error");
           setDangerConfirm(null);
           if (result.ok) {
+            setSelectedMailId("");
             setDetail(null);
             router.refresh();
           }
@@ -920,7 +860,6 @@ export function MailCenterClient({
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setBlockTarget(null);
-        setDetail(null);
         router.refresh();
       }
     });
@@ -966,18 +905,19 @@ export function MailCenterClient({
 
   function claimCurrent() {
     if (!detail || !claimAccountId) return;
+    const messageId = detail.id;
     startTransition(async () => {
       const result = await claimMailMessage({
-        messageId: detail.id,
+        messageId,
         crmAccountId: claimAccountId,
         crmContactId: claimContactId || undefined,
       });
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
-        setDetail(null);
         setClaimAccountId("");
         setClaimContactId("");
         setClaimContacts([]);
+        selectMessage(messageId, { markRead: false, force: true });
         router.refresh();
       }
     });
@@ -998,7 +938,7 @@ export function MailCenterClient({
           toast(result.message, result.ok ? "success" : "error");
           setDangerConfirm(null);
           if (result.ok) {
-            setDetail(null);
+            selectMessage(messageId, { markRead: false, force: true });
             router.refresh();
           }
         });
@@ -1006,159 +946,113 @@ export function MailCenterClient({
     });
   }
 
-  // 送达状态只在「已发送」里展示，收件箱等其他文件夹不额外占一列
-  const showStatusColumn = columns.status && folder === "sent";
-
-  const mailColumnWidth = (key: ColumnKey): string =>
-    `${mailColumnWidths.find((item) => item.key === key)?.width ?? MAIL_COLUMN_DEFAULT_WIDTHS[key]}px`;
-
-  /** 表头分隔线拖动调宽：只改本列，不挤压相邻列 */
-  function resizeHandle(key: ColumnKey, label: string) {
-    return (
-      <button
-        type="button"
-        aria-label={`调整${label}列宽`}
-        title="拖动调整列宽"
-        onMouseDown={(event) => startColumnResize(key, event)}
-        onClick={(event) => event.stopPropagation()}
-        className="absolute -right-1.5 top-1/2 h-4 w-1.5 -translate-y-1/2 cursor-col-resize rounded-full bg-black/10 transition-colors hover:bg-apple-blue/40"
-      />
-    );
-  }
-
-  const gridTemplate = [
-    "34px",
-    columns.counterparty ? mailColumnWidth("counterparty") : null,
-    "minmax(240px, 1fr)",
-    columns.date ? mailColumnWidth("date") : null,
-    showStatusColumn ? mailColumnWidth("status") : null,
-    columns.size ? mailColumnWidth("size") : null,
-    columns.account ? mailColumnWidth("account") : null,
-    "64px",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const accountFilterOptions = [
-    { value: "", label: "全部邮箱" },
-    ...accounts.map((account) => ({
-      value: account.id,
-      label: account.displayName ? `${account.email} · ${account.displayName}` : account.email,
-    })),
-  ];
-
   return (
     <div className="w-full">
       <div className={headerRow}>
         <div>
-          <h1 className={pageTitle}>邮件管理</h1>
-          <p className={pageSubtitle}>
-            按邮箱与文件夹集中处理来信；点击邮件从右侧查看完整正文、附件与客户归档。
-            进入页面会自动补一次同步（2 分钟内不重复），也可随时手动同步收件箱与已发送。
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            CRM · 邮件
+          </p>
+          <h1 className={`${pageTitle} mt-1.5`}>邮件管理</h1>
+          <p className={`${pageSubtitle} mt-2`}>
+            左侧切换邮箱与文件夹，中栏浏览列表，右侧阅读正文与附件；↑ ↓ 可快速切换邮件。
           </p>
         </div>
       </div>
 
-      {counts.unreplied > 0 && folder !== "unreplied" ? (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-50 px-4 py-2.5 text-[11px] text-amber-700">
-          <span className="min-w-0">
-            有 <span className="font-semibold tabular-nums">{counts.unreplied}</span>{" "}
-            个客户会话超过 24 小时未回复
-          </span>
-          <button
-            type="button"
-            className="shrink-0 whitespace-nowrap rounded-xl bg-white/70 px-2.5 py-1 font-medium text-amber-700 transition-colors hover:bg-white"
-            onClick={() => navigate({ folder: "unreplied", page: 1 })}
-          >
-            查看待回复
-          </button>
-        </div>
-      ) : null}
-
       {syncStatus ? (
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-hairline bg-white px-4 py-3 shadow-card">
-          <p className="min-w-0 truncate text-[11px] font-medium text-zinc-400">
-            上次收信 · {formatDate(syncStatus.at)} ·{" "}
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] text-zinc-400">
+          <span className="min-w-0 truncate">
+            上次收信
+            <span className="ml-1.5 tabular-nums text-zinc-600">{formatDate(syncStatus.at)}</span>
+            <span className="px-1.5 text-zinc-300">·</span>
             {accountId
               ? accounts.find((item) => item.id === accountId)?.email ?? "当前邮箱"
               : `全部邮箱（${syncStatus.accountCount} 个）`}
-          </p>
-          <dl className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <dt className="text-[11px] text-zinc-400">新增</dt>
-              <dd className="text-[12px] font-semibold tabular-nums text-zinc-800">
-                {syncStatus.inserted}
-              </dd>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <dt className="text-[11px] text-zinc-400">跳过</dt>
-              <dd className="text-[12px] font-semibold tabular-nums text-amber-600">
-                {syncStatus.skipped}
-              </dd>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <dt className="text-[11px] text-zinc-400">黑名单</dt>
-              <dd className="text-[12px] font-semibold tabular-nums text-rose-600">
-                {syncStatus.blocked}
-              </dd>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <dt className="text-[11px] text-zinc-400">归档</dt>
-              <dd className="text-[12px] font-semibold tabular-nums text-emerald-600">
-                {syncStatus.archived}
-              </dd>
-            </div>
-          </dl>
+          </span>
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+            {[
+              { label: "新增", value: syncStatus.inserted, tone: "text-zinc-700" },
+              {
+                label: "跳过",
+                value: syncStatus.skipped,
+                tone: syncStatus.skipped > 0 ? "text-amber-600" : "text-zinc-700",
+              },
+              {
+                label: "黑名单",
+                value: syncStatus.blocked,
+                tone: syncStatus.blocked > 0 ? "text-rose-600" : "text-zinc-700",
+              },
+              { label: "归档", value: syncStatus.archived, tone: "text-zinc-700" },
+            ].map((item) => (
+              <span key={item.label} className="flex items-center gap-1 whitespace-nowrap">
+                <span className="text-zinc-400">{item.label}</span>
+                <span className={`font-semibold ${item.tone}`}>{item.value}</span>
+              </span>
+            ))}
+          </span>
           {syncStatus.hasMore ? (
-            <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-amber-600">
               还有更多待拉取
             </span>
           ) : null}
         </div>
       ) : null}
 
+      {counts.unreplied > 0 && folder !== "unreplied" ? (
+        <div className={`${panel} mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5`}>
+          <span className="flex min-w-0 items-center gap-2 text-[12px] text-zinc-600">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
+            有
+            <span className="font-semibold tabular-nums text-zinc-900">{counts.unreplied}</span>
+            个客户会话超过 24 小时未回复
+          </span>
+          <button
+            type="button"
+            className="shrink-0 whitespace-nowrap text-[12px] font-medium text-apple-blue transition-opacity hover:opacity-70"
+            onClick={() => navigate({ folder: "unreplied", page: 1 })}
+          >
+            查看待回复 →
+          </button>
+        </div>
+      ) : null}
+
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-[228px_minmax(0,1fr)]">
-        <aside className="rounded-2xl border border-hairline bg-white p-3 shadow-card">
-          <div className="flex flex-col gap-2">
+        <aside className={`${panel} p-2.5`}>
+          <button
+            type="button"
+            className={`${btnBlue} w-full justify-center`}
+            onClick={() => openCompose()}
+            disabled={pending || !canSend}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <PenLine className="h-3.5 w-3.5" />
+              写邮件
+            </span>
+          </button>
+          <div className="mt-1.5 flex flex-col gap-1.5">
             <button
               type="button"
-              className={`${btnBlue} w-full justify-center`}
-              onClick={() => openCompose()}
-              disabled={pending || !canSend}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <PenLine className="h-3.5 w-3.5" />
-                写邮件
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`${btnGhost} w-full justify-center`}
+              className={sideBtn}
               onClick={syncMailbox}
               disabled={pending || syncing || !canSyncCurrent}
               title={canSyncCurrent ? "立即收信并同步当前邮箱" : "当前邮箱只读，无法同步"}
             >
-              <span className="inline-flex items-center gap-1.5">
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "同步中…" : "收邮件 / 同步"}
-              </span>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin motion-reduce:animate-none" : ""}`} />
+              {syncing ? "同步中…" : "收邮件 / 同步"}
             </button>
             <button
               type="button"
-              className={`${btnGhost} w-full justify-center`}
+              className={sideBtn}
               onClick={openBackfill}
               disabled={pending || !canBackfill}
             >
-              <span className="inline-flex items-center gap-1.5">
-                <History className="h-3.5 w-3.5" />
-                历史补拉
-              </span>
+              <History className="h-3.5 w-3.5" />
+              历史补拉
             </button>
           </div>
 
-          <p className="px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-            文件夹
-          </p>
+          <p className={sideLabel}>文件夹</p>
           <div className="flex flex-col gap-0.5">
             {FOLDER_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -1169,7 +1063,7 @@ export function MailCenterClient({
                   key={item.key}
                   type="button"
                   onClick={() => navigate({ folder: item.key, page: 1 })}
-                  className={`flex items-center justify-between gap-2 rounded-full px-2.5 py-2 text-[12px] transition-colors ${
+                  className={`flex items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-[12px] transition-colors ${
                     active
                       ? "bg-apple-blue-soft font-semibold text-apple-blue"
                       : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
@@ -1183,174 +1077,122 @@ export function MailCenterClient({
                     {item.key === "inbox" && counts.inboxUnread > 0 ? (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                          active ? "bg-white/70 text-apple-blue" : "bg-blue-50 text-blue-600"
+                          active ? "bg-white/80 text-apple-blue" : "bg-apple-blue-soft text-apple-blue"
                         }`}
                       >
                         {counts.inboxUnread}
                       </span>
                     ) : null}
-                    <span className="text-[11px] tabular-nums opacity-70">{count}</span>
+                    <span className="text-[10px] tabular-nums text-zinc-400">{count}</span>
                   </span>
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-4 border-t border-black/[0.05] pt-3">
-            <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-              邮箱账号
-            </p>
-            <div className="flex flex-col gap-0.5">
-              <button
-                type="button"
-                onClick={() => navigate({ account: "", page: 1 })}
-                className={`flex items-center justify-between rounded-full px-2.5 py-2 text-[12px] transition-colors ${
-                  accountId === ""
-                    ? "bg-apple-blue-soft font-semibold text-apple-blue"
-                    : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
-                }`}
-              >
-                <span className="truncate">全部邮箱</span>
-              </button>
-              {accounts.map((account) => (
-                <button
-                  key={account.id}
-                  type="button"
-                  onClick={() => navigate({ account: account.id, page: 1 })}
-                  className={`flex min-w-0 items-center justify-between gap-2 rounded-full px-2.5 py-2 text-[12px] transition-colors ${
-                    accountId === account.id
-                      ? "bg-apple-blue-soft font-semibold text-apple-blue"
-                      : "text-zinc-600 hover:bg-apple-canvas hover:text-zinc-900"
-                  }`}
-                  title={account.email}
-                >
-                  <span className="min-w-0 truncate">{account.email}</span>
-                  {account.canSend ? (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-label="可发信" />
-                  ) : null}
-                </button>
-              ))}
-            </div>
+          <div className="mt-3 border-t border-black/[0.05] pt-1">
+            <p className={sideLabel}>邮箱账号</p>
+            <Select
+              className="w-full"
+              value={accountId}
+              onValueChange={(value) => navigate({ account: value, page: 1 })}
+              options={accountFilterOptions}
+              aria-label="选择邮箱账号"
+            />
             {accounts.length === 0 ? (
-              <p className="mt-2 rounded-xl bg-apple-canvas px-2.5 py-2 text-[11px] leading-relaxed text-zinc-500">
+              <p className="mt-2 rounded-lg bg-apple-canvas px-2.5 py-2 text-[11px] leading-relaxed text-zinc-500">
                 还没有绑定邮箱，请先到「邮件设置」绑定。
               </p>
             ) : null}
           </div>
         </aside>
 
-        <section className="min-w-0">
-          <div className="rounded-2xl border border-hairline bg-white p-3 shadow-card">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-[200px] shrink-0">
-                <Select
-                  className="w-full"
-                  value={accountId}
-                  onValueChange={(value) => navigate({ account: value, page: 1 })}
-                  options={accountFilterOptions}
-                />
-              </div>
+        <MailSplitLayout
+          list={
+            <>
+            <div className="flex flex-col gap-2 border-b border-black/[0.05] px-3 py-2.5">
               <form
-                className="flex min-w-[200px] flex-1 items-center gap-2"
+                className="flex min-w-0 items-center gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
+                  lastSearchRef.current = search.trim();
                   navigate({ q: search.trim(), page: 1 });
                 }}
               >
                 <div className="relative min-w-0 flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400" />
                   <input
-                    className={`${input} pl-9`}
+                    className={searchInput}
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="搜索主题、发件人或正文"
+                    placeholder="搜索邮件"
+                    aria-label="搜索邮件"
                   />
                 </div>
-                <button type="submit" className={btnGhost} disabled={pending}>
+                <button type="submit" className={searchBtn} disabled={pending}>
                   搜索
                 </button>
               </form>
-              <button
-                type="button"
-                className={
-                  unreadOnly
-                    ? "shrink-0 rounded-xl bg-apple-blue-soft px-3 py-2 text-[12px] font-semibold text-apple-blue"
-                    : btnGhost
-                }
-                onClick={() => navigate({ unread: !unreadOnly, page: 1 })}
-                disabled={pending}
-              >
-                仅未读
-              </button>
-              <button
-                type="button"
-                className={
-                  attachmentsOnly
-                    ? "shrink-0 rounded-xl bg-apple-blue-soft px-3 py-2 text-[12px] font-semibold text-apple-blue"
-                    : btnGhost
-                }
-                onClick={() => navigate({ attachment: !attachmentsOnly, page: 1 })}
-                disabled={pending}
-              >
-                仅附件
-              </button>
-              <div className="w-[116px] shrink-0">
-                <Select
-                  className="w-full"
-                  value={range}
-                  onValueChange={(value) => navigate({ range: value, page: 1 })}
-                  options={[
-                    { value: "", label: "全部时间" },
-                    { value: "7d", label: "近 7 天" },
-                    { value: "30d", label: "近 30 天" },
-                    { value: "90d", label: "近 90 天" },
-                  ]}
-                />
-              </div>
-              <span className="shrink-0 text-[11px] tabular-nums text-zinc-500">共 {total} 封</span>
-              <div className="relative shrink-0">
-                <button
-                  type="button"
-                  className={btnGhost}
-                  onClick={() => setColumnsOpen((current) => !current)}
-                  aria-haspopup="menu"
-                  aria-expanded={columnsOpen}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Settings2 className="h-3.5 w-3.5" />
-                    列显示
-                  </span>
-                </button>
-                {columnsOpen ? (
-                  <div className="absolute right-0 top-full z-30 mt-2 w-48 rounded-xl border border-black/[0.06] bg-white p-2 shadow-xl">
-                    {COLUMN_OPTIONS.map((option) => (
-                      <label
-                        key={option.key}
-                        className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] text-zinc-700 hover:bg-apple-canvas"
-                      >
-                        <input
-                          type="checkbox"
-                          className="h-3.5 w-3.5 rounded border-zinc-300"
-                          checked={columns[option.key]}
-                          onChange={() => toggleColumn(option.key)}
-                        />
-                        {option.label}
-                      </label>
-                    ))}
-                  </div>
-                ) : null}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-apple-canvas p-0.5">
+                  <button
+                    type="button"
+                    className={
+                      unreadOnly
+                        ? "whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-pill"
+                        : "whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+                    }
+                    onClick={() => navigate({ unread: !unreadOnly, page: 1 })}
+                    disabled={pending}
+                    aria-pressed={unreadOnly}
+                    title="只看未读邮件"
+                  >
+                    未读
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      attachmentsOnly
+                        ? "whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-900 shadow-pill"
+                        : "whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+                    }
+                    onClick={() => navigate({ attachment: !attachmentsOnly, page: 1 })}
+                    disabled={pending}
+                    aria-pressed={attachmentsOnly}
+                    title="只看带附件的邮件"
+                  >
+                    附件
+                  </button>
+                </div>
+                <div className="ml-auto w-[112px] shrink-0">
+                  <Select
+                    className="w-full"
+                    value={range}
+                    onValueChange={(value) => navigate({ range: value, page: 1 })}
+                    options={[
+                      { value: "", label: "全部时间" },
+                      { value: "7d", label: "近 7 天" },
+                      { value: "30d", label: "近 30 天" },
+                      { value: "90d", label: "近 90 天" },
+                    ]}
+                  />
+                </div>
               </div>
             </div>
 
             {selected.length > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-apple-canvas px-3 py-2">
-                <span className="text-[12px] font-medium tabular-nums text-zinc-700">
+              <div className="flex flex-wrap items-center gap-1.5 bg-apple-blue-soft/40 px-3 py-2">
+                <span className="mr-0.5 shrink-0 text-[11px] font-semibold tabular-nums text-apple-blue">
                   已选 {selected.length} 封
                 </span>
-                <button type="button" className={btnGhost} onClick={() => bulkRead(true)} disabled={pending}>
+                <button type="button" className={quietBtn} onClick={selectAll} disabled={pending}>
+                  {selected.length === messages.length ? "取消全选" : "全选本页"}
+                </button>
+                <span className="mx-0.5 h-3 w-px shrink-0 bg-black/[0.08]" aria-hidden />
+                <button type="button" className={quietBtn} onClick={() => bulkRead(true)} disabled={pending}>
                   设为已读
                 </button>
-                <button type="button" className={btnGhost} onClick={() => bulkRead(false)} disabled={pending}>
+                <button type="button" className={quietBtn} onClick={() => bulkRead(false)} disabled={pending}>
                   设为未读
                 </button>
                 {canOrganizeSelection ? (
@@ -1358,18 +1200,18 @@ export function MailCenterClient({
                     {folder === "trash" ? (
                       <button
                         type="button"
-                        className="rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-40"
+                        className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-2 text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-40"
                         onClick={bulkDelete}
                         disabled={pending}
                       >
                         彻底删除
                       </button>
                     ) : (
-                      <button type="button" className={btnGhost} onClick={() => bulkMove("trash")} disabled={pending}>
+                      <button type="button" className={quietBtn} onClick={() => bulkMove("trash")} disabled={pending}>
                         移到垃圾箱
                       </button>
                     )}
-                    <div className="w-[140px] shrink-0">
+                    <div className="w-[120px] shrink-0">
                       <Select
                         value=""
                         onValueChange={(value) => {
@@ -1389,301 +1231,320 @@ export function MailCenterClient({
                 ) : null}
                 <button
                   type="button"
-                  className="ml-auto rounded-lg px-2 py-1 text-[11px] text-zinc-500 hover:bg-white hover:text-zinc-800"
+                  className="ml-auto shrink-0 rounded-full px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-white hover:text-zinc-800"
                   onClick={() => setSelected([])}
                 >
                   取消选择
                 </button>
               </div>
             ) : null}
-          </div>
 
-          <div className="mt-3 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card">
-            <div className="overflow-x-auto">
-              <div className="min-w-[760px]">
-                <div
-                  className="grid items-center gap-2 border-b border-black/[0.05] bg-apple-canvas/60 px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400"
-                  style={{ gridTemplateColumns: gridTemplate }}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-3.5 w-3.5 rounded border-zinc-300"
-                    checked={messages.length > 0 && selected.length === messages.length}
-                    onChange={selectAll}
-                    aria-label="全选当前页"
-                  />
-                  {columns.counterparty ? (
-                    <span className="relative inline-flex items-center">
-                      发件人 / 收件人
-                      {resizeHandle("counterparty", "发件人")}
-                    </span>
-                  ) : null}
-                  <span>主题</span>
-                  {columns.date ? (
-                    <span className="relative inline-flex items-center">
-                      日期
-                      {resizeHandle("date", "日期")}
-                    </span>
-                  ) : null}
-                  {showStatusColumn ? (
-                    <span className="relative inline-flex items-center">
-                      状态
-                      {resizeHandle("status", "状态")}
-                    </span>
-                  ) : null}
-                  {columns.size ? (
-                    <span className="relative inline-flex items-center tabular-nums">
-                      大小
-                      {resizeHandle("size", "大小")}
-                    </span>
-                  ) : null}
-                  {columns.account ? (
-                    <span className="relative inline-flex items-center">
-                      邮箱账号
-                      {resizeHandle("account", "邮箱")}
-                    </span>
-                  ) : null}
-                  <span className="sticky right-0 z-[2] bg-inherit text-right shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]">
-                    操作
-                  </span>
-                </div>
-
-                {messages.length === 0 ? (
-                  <EmptyState className="m-3">
-                    {query || unreadOnly || attachmentsOnly || range ? (
-                      <span className="inline-flex flex-col items-center gap-2">
-                        <span>没有匹配的邮件，换个关键词或调整筛选条件试试。</span>
-                        <button
-                          type="button"
-                          className={btnGhost}
-                          onClick={() => {
-                            setSearch("");
-                            navigate({ q: "", unread: false, attachment: false, range: "", page: 1 });
-                          }}
-                        >
-                          清空筛选
-                        </button>
-                      </span>
-                    ) : folder === "inbox" ? (
-                      "收件箱还没有邮件；收信同步接入后，来信会自动出现在这里。"
-                    ) : folder === "unclaimed" ? (
-                      "没有待认领的来信。"
-                    ) : folder === "unreplied" ? (
-                      "没有超过 24 小时未回复的客户邮件。"
-                    ) : (
-                      "这个文件夹暂时是空的。"
-                    )}
-                  </EmptyState>
-                ) : (
-                  messages.map((message) => (
-                    <div
-                      key={message.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleOpen(message)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          handleOpen(message);
-                        }
+            {messages.length === 0 ? (
+              <EmptyState className="m-3">
+                {query || unreadOnly || attachmentsOnly || range ? (
+                  <span className="inline-flex flex-col items-center gap-2">
+                    <span>没有匹配的邮件，换个关键词或调整筛选条件试试。</span>
+                    <button
+                      type="button"
+                      className={btnGhost}
+                      onClick={() => {
+                        setSearch("");
+                        navigate({ q: "", unread: false, attachment: false, range: "", page: 1 });
                       }}
-                      className={`grid cursor-pointer items-center gap-2 border-b border-black/[0.04] px-3 py-2.5 text-[12px] transition-colors hover:bg-apple-hover-tint ${
-                        message.isRead ? "bg-white" : "bg-apple-blue-soft/40"
-                      }`}
-                      style={{ gridTemplateColumns: gridTemplate }}
                     >
-                      <input
-                        type="checkbox"
-                        className="h-3.5 w-3.5 rounded border-zinc-300"
-                        checked={selected.includes(message.id)}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={() => toggleSelect(message.id)}
-                        aria-label={`选择 ${message.subject}`}
-                      />
-                      {columns.counterparty ? (
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-zinc-800">{counterparty(message)}</p>
-                          {message.crmAccountName ? (
-                            <p className="mt-0.5 truncate text-[10px] text-emerald-600">
-                              {message.crmAccountCode ? `${message.crmAccountCode} · ` : ""}
-                              {message.crmAccountName}
-                            </p>
-                          ) : message.folder === "inbox" ? (
+                      清空筛选
+                    </button>
+                  </span>
+                ) : folder === "inbox" ? (
+                  "收件箱还没有邮件；收信同步接入后，来信会自动出现在这里。"
+                ) : folder === "unclaimed" ? (
+                  "没有待认领的来信。"
+                ) : folder === "unreplied" ? (
+                  "没有超过 24 小时未回复的客户邮件。"
+                ) : (
+                  "这个文件夹暂时是空的。"
+                )}
+              </EmptyState>
+            ) : (
+              <ul className="max-h-[52vh] min-h-0 flex-1 divide-y divide-black/[0.04] overflow-y-auto border-t border-black/[0.05] lg:max-h-[600px]">
+                {messages.map((message) => {
+                  const active = selectedMailId === message.id;
+                  return (
+                    <li key={message.id} className="group relative">
+                      <div
+                        data-mail-id={message.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-current={active}
+                        onClick={() => handleOpen(message)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            handleOpen(message);
+                          }
+                        }}
+                        className={`flex cursor-pointer items-start gap-2 px-3 py-2.5 text-[12px] transition-colors ${
+                          active ? "bg-apple-blue-soft" : "bg-white hover:bg-apple-hover-tint"
+                        }`}
+                      >
+                        <span
+                          className={`mt-[3px] shrink-0 transition-opacity ${
+                            selected.includes(message.id)
+                              ? "opacity-100"
+                              : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 rounded border-zinc-300"
+                            checked={selected.includes(message.id)}
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={() => toggleSelect(message.id)}
+                            aria-label={`选择 ${message.subject}`}
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-2">
                             <p
-                              className={`mt-0.5 truncate text-[10px] ${
-                                message.claimed ? "text-zinc-400" : "text-amber-600"
+                              className={`min-w-0 flex-1 truncate ${
+                                message.isRead ? "text-zinc-600" : "font-semibold text-zinc-900"
                               }`}
                             >
-                              {message.claimed ? "已归档" : "待认领"}
+                              {!message.isRead ? (
+                                <span
+                                  className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-apple-blue align-middle"
+                                  aria-label="未读"
+                                />
+                              ) : null}
+                              {counterparty(message)}
                             </p>
-                          ) : null}
+                            <span
+                              className={`shrink-0 text-[10px] tabular-nums ${
+                                message.isRead ? "text-zinc-400" : "font-medium text-zinc-500"
+                              }`}
+                            >
+                              {formatDate(message.date)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <p
+                              className={`min-w-0 flex-1 truncate text-[12px] tracking-[-0.01em] ${
+                                message.isRead ? "text-zinc-700" : "font-semibold text-zinc-900"
+                              }`}
+                            >
+                              {message.subject}
+                            </p>
+                            {message.hasAttachments ? (
+                              <Paperclip
+                                className="h-3 w-3 shrink-0 text-zinc-400"
+                                aria-label="含附件"
+                              />
+                            ) : null}
+                          </div>
                         </div>
-                      ) : null}
-                      <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          {!message.isRead ? (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-label="未读" />
-                          ) : null}
-                          {message.hasAttachments ? (
-                            <Paperclip className="h-3 w-3 shrink-0 text-zinc-400" />
-                          ) : null}
-                          <p
-                            className={`truncate ${
-                              message.isRead ? "text-zinc-700" : "font-semibold text-zinc-900"
-                            }`}
-                          >
-                            {message.subject}
-                          </p>
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">
-                          {message.snippet || "（无正文摘要）"}
-                        </p>
                       </div>
-                      {columns.date ? (
-                        <span className="whitespace-nowrap text-[11px] tabular-nums text-zinc-500">
-                          {formatDate(message.date)}
-                        </span>
-                      ) : null}
-                      {showStatusColumn ? (
-                        <span
-                          className={`whitespace-nowrap text-[11px] ${receiptStatus(message).tone}`}
-                        >
-                          {receiptStatus(message).text}
-                        </span>
-                      ) : null}
-                      {columns.size ? (
-                        <span className="text-[11px] tabular-nums text-zinc-500">
-                          {formatMailSize(message.sizeBytes)}
-                        </span>
-                      ) : null}
-                      {columns.account ? (
-                        <span className="truncate text-[11px] text-zinc-500" title={message.accountEmail}>
-                          {message.accountEmail}
-                        </span>
-                      ) : null}
-                      <div className="sticky right-0 z-[2] flex justify-end bg-inherit shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]">
-                        <button
-                          type="button"
-                          className="rounded-lg px-2 py-1 text-[11px] font-medium text-apple-blue transition-colors hover:bg-apple-blue-soft"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleOpen(message);
-                          }}
-                        >
-                          查看
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div className="mt-auto border-t border-black/[0.05] px-3 py-1.5">
+              {total > 30 ? (
+                <Pagination
+                  variant="numbered"
+                  page={page}
+                  pageCount={totalPages}
+                  summary={`当前页 ${messages.length} 封`}
+                  jump
+                  pending={pending}
+                  onPageChange={(next) => navigate({ page: next })}
+                />
+              ) : (
+                <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
+                  当前页 {messages.length} 封
+                </span>
+              )}
             </div>
-
-            <Pagination
-              page={page}
-              pageCount={totalPages}
-              summary={`共 ${total} 封`}
-              onPrev={() => navigate({ page: page - 1 })}
-              onNext={() => navigate({ page: page + 1 })}
-              pending={pending}
-              className="border-t border-black/[0.05] px-3 py-2.5"
-            />
-          </div>
-        </section>
-      </div>
-
-      {detailLoading || detail ? (
-        <div className="fixed inset-0 z-dialog" role="dialog" aria-modal="true" aria-label="邮件详情">
-          <button
-            type="button"
-            aria-label="关闭邮件详情"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-            onClick={() => {
-              if (!pending) setDetail(null);
-            }}
-          />
-          <aside className="absolute inset-y-0 right-0 flex w-full max-w-2xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
-            {detailLoading || !detail ? (
-              <div className="flex flex-1 items-center justify-center px-6 text-[12px] text-zinc-500">
-                正在读取邮件…
+            </>
+          }
+          detail={
+            <>
+            {detailLoading ? (
+              <div className="flex-1 px-6 py-5" aria-busy="true">
+                <SkeletonGroup label="正在读取邮件" className="motion-reduce:animate-none">
+                  <div className="h-3.5 w-2/3 rounded-full bg-black/[0.06]" />
+                  <div className="mt-2.5 h-2.5 w-1/3 rounded-full bg-black/[0.04]" />
+                  <div className="mt-6 space-y-2.5">
+                    <div className="h-2.5 w-full rounded-full bg-black/[0.04]" />
+                    <div className="h-2.5 w-11/12 rounded-full bg-black/[0.04]" />
+                    <div className="h-2.5 w-full rounded-full bg-black/[0.04]" />
+                    <div className="h-2.5 w-3/4 rounded-full bg-black/[0.04]" />
+                    <div className="h-2.5 w-5/6 rounded-full bg-black/[0.04]" />
+                  </div>
+                </SkeletonGroup>
+              </div>
+            ) : !detail ? (
+              <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+                <Inbox className="h-7 w-7 text-zinc-300" />
+                <p className="text-[13px] font-medium text-zinc-700">选择一封邮件查看正文</p>
+                <p className="max-w-[280px] text-[11px] leading-relaxed text-zinc-400">
+                  中栏邮件会在右侧直接打开；也可用 ↑ ↓ 方向键快速切换。
+                </p>
               </div>
             ) : (
               <>
-                <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-[15px] font-semibold tracking-tight text-zinc-900">
-                      {detail.subject}
-                    </h2>
-                    <p className="mt-1 truncate text-[11px] text-zinc-500">
-                      {detail.accountEmail} · {mailFolderLabel(detail.folder)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDetail(null)}
-                    aria-label="关闭"
-                    className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-apple-canvas hover:text-zinc-700"
-                  >
-                    <X className="h-4 w-4" />
+                <div className="flex flex-wrap items-center gap-0.5 border-b border-black/[0.05] px-2 py-1.5">
+                  <button type="button" className={toolBtn} onClick={replyCurrent} disabled={pending || !canSend}>
+                    <Reply className="h-3.5 w-3.5" />
+                    回复
                   </button>
+                  <button type="button" className={toolBtn} onClick={replyAllCurrent} disabled={pending || !canSend}>
+                    <ReplyAll className="h-3.5 w-3.5" />
+                    全部回复
+                  </button>
+                  <button type="button" className={toolBtn} onClick={forwardCurrent} disabled={pending || !canSend}>
+                    <Forward className="h-3.5 w-3.5" />
+                    转发
+                  </button>
+                  <span className="mx-1 h-3.5 w-px shrink-0 bg-black/[0.06]" aria-hidden />
+                  {detailCanManage && detail.crmAccountName ? (
+                    <button type="button" className={toolBtn} onClick={undoArchive} disabled={pending}>
+                      <Archive className="h-3.5 w-3.5" />
+                      撤销归档
+                    </button>
+                  ) : detailCanManage && crmOptions.length > 0 ? (
+                    <button
+                      type="button"
+                      className={
+                        claimPanelOpen
+                          ? "inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-apple-blue-soft px-2 text-[12px] font-semibold text-apple-blue"
+                          : toolBtn
+                      }
+                      onClick={() => setClaimPanelOpen((current) => !current)}
+                      disabled={pending}
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      关联客户
+                    </button>
+                  ) : null}
+                  <button type="button" className={toolBtn} onClick={markCurrentUnread} disabled={pending}>
+                    <MailOpen className="h-3.5 w-3.5" />
+                    标记未读
+                  </button>
+                  {canSuppressionManage && detailCanManage && detail.direction === "in" && detail.fromAddr ? (
+                    <button type="button" className={toolBtn} onClick={blockSender} disabled={pending}>
+                      加入黑名单
+                    </button>
+                  ) : null}
+                  {detailCanManage ? (
+                    <div className="ml-auto flex items-center gap-0.5">
+                      {detail.folder === "trash" ? (
+                        <>
+                          <button type="button" className={toolBtn} onClick={restoreCurrent} disabled={pending}>
+                            恢复
+                          </button>
+                          <button type="button" className={toolDangerBtn} onClick={deleteCurrent} disabled={pending}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                            彻底删除
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className={toolDangerBtn} onClick={trashCurrent} disabled={pending}>
+                          <Trash2 className="h-3.5 w-3.5" />
+                          移到垃圾箱
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
 
-                <div className="flex-1 overflow-y-auto px-5 py-4">
-                  <dl className="grid gap-1.5 text-[11px]">
-                    <div className="flex gap-2">
-                      <dt className="w-12 shrink-0 text-zinc-400">发件人</dt>
+                <div className="border-b border-black/[0.05] px-6 py-4">
+                  <h2 className="break-words text-[17px] font-semibold leading-snug tracking-[-0.02em] text-zinc-900">
+                    {detail.subject}
+                  </h2>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {detail.crmAccountName ? (
+                      <span className="inline-flex max-w-full rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                        <span className="truncate">
+                          {detail.crmAccountCode ? `${detail.crmAccountCode} · ` : ""}
+                          {detail.crmAccountName}
+                          {detail.crmContactName ? ` / ${detail.crmContactName}` : ""}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-zinc-500">
+                        未关联客户
+                      </span>
+                    )}
+                    <span className="rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-zinc-500">
+                      {mailFolderLabel(detail.folder)}
+                    </span>
+                    {detailReceiptStatus(detail).text !== "—" ? (
+                      <span
+                        className={`rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium ${
+                          detailReceiptStatus(detail).tone
+                        }`}
+                      >
+                        {detailReceiptStatus(detail).text}
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-900"
+                      onClick={() => setMetaOpen((current) => !current)}
+                      aria-expanded={metaOpen}
+                    >
+                      {metaOpen ? "收起" : "详情"}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-zinc-500">
+                    <span className="min-w-0 max-w-[42%] truncate" title={detail.fromAddr}>
+                      {detail.fromAddr || "—"}
+                    </span>
+                    <span className="shrink-0 text-zinc-300">→</span>
+                    <span
+                      className="min-w-0 max-w-[42%] truncate"
+                      title={detail.toAddrs.join(", ")}
+                    >
+                      {detail.toAddrs[0] || "—"}
+                      {detail.toAddrs.length > 1 ? ` 等 ${detail.toAddrs.length} 人` : ""}
+                    </span>
+                    <span className="shrink-0 text-zinc-300">·</span>
+                    <span className="shrink-0 tabular-nums">
+                      {formatDateTime(detail.sentAt ?? detail.receivedAt ?? "")}
+                    </span>
+                  </div>
+                  {metaOpen ? (
+                    <dl className="mt-3 grid grid-cols-[52px_minmax(0,1fr)] gap-x-2 gap-y-1.5 rounded-xl bg-apple-canvas/70 p-3 text-[11.5px]">
+                      <dt className="text-zinc-400">发件人</dt>
                       <dd className="min-w-0 break-all text-zinc-700">{detail.fromAddr || "—"}</dd>
-                    </div>
-                    <div className="flex gap-2">
-                      <dt className="w-12 shrink-0 text-zinc-400">收件人</dt>
+                      <dt className="text-zinc-400">收件人</dt>
                       <dd className="min-w-0 break-all text-zinc-700">
                         {detail.toAddrs.join(", ") || "—"}
                       </dd>
-                    </div>
-                    {detail.ccAddrs.length > 0 ? (
-                      <div className="flex gap-2">
-                        <dt className="w-12 shrink-0 text-zinc-400">抄送</dt>
-                        <dd className="min-w-0 break-all text-zinc-700">{detail.ccAddrs.join(", ")}</dd>
-                      </div>
-                    ) : null}
-                    <div className="flex gap-2">
-                      <dt className="w-12 shrink-0 text-zinc-400">时间</dt>
-                      <dd className="text-zinc-700 tabular-nums">
-                        {formatDate(detail.sentAt ?? detail.receivedAt)}
+                      {detail.ccAddrs.length > 0 ? (
+                        <>
+                          <dt className="text-zinc-400">抄送</dt>
+                          <dd className="min-w-0 break-all text-zinc-700">
+                            {detail.ccAddrs.join(", ")}
+                          </dd>
+                        </>
+                      ) : null}
+                      <dt className="text-zinc-400">投递状态</dt>
+                      <dd className={`font-medium ${detailReceiptStatus(detail).tone}`}>
+                        {detailReceiptStatus(detail).text}
                       </dd>
-                    </div>
-                    <div className="flex gap-2">
-                      <dt className="w-12 shrink-0 text-zinc-400">客户</dt>
-                      <dd className="min-w-0 text-zinc-700">
-                        {detail.crmAccountName ? (
-                          <span className="text-emerald-700">
-                            {detail.crmAccountCode ? `${detail.crmAccountCode} · ` : ""}
-                            {detail.crmAccountName}
-                            {detail.crmContactName ? ` / ${detail.crmContactName}` : ""}
-                          </span>
-                        ) : (
-                          <span className="text-amber-600">未关联客户</span>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  {detail.crmAccountName && detailCanManage ? (
-                    <div className="mt-3 flex justify-end">
-                      <button
-                        type="button"
-                        className="shrink-0 rounded-xl bg-rose-50 px-3 py-1.5 text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
-                        onClick={undoArchive}
-                        disabled={pending}
-                      >
-                        撤销归档
-                      </button>
-                    </div>
+                      <dt className="text-zinc-400">邮箱</dt>
+                      <dd className="min-w-0 break-all text-zinc-700">{detail.accountEmail}</dd>
+                    </dl>
                   ) : null}
+                </div>
 
+                <div className="flex-1 overflow-y-auto px-6 py-4">
                   {detail.thread.length > 0 ? (
-                    <div className="mt-3 rounded-xl border border-black/[0.05] bg-white px-3 py-2.5">
-                      <p className="text-[11px] font-semibold text-zinc-500">
+                    <div className="border-b border-black/[0.06] pb-3">
+                      <p className="text-[11px] font-medium text-zinc-400">
                         本会话共 {detail.thread.length + 1} 封
                       </p>
                       <ul className="mt-1 divide-y divide-black/[0.04]">
@@ -1692,11 +1553,11 @@ export function MailCenterClient({
                             <button
                               type="button"
                               className="flex w-full items-center gap-2 py-1.5 text-left transition-colors hover:text-apple-blue"
-                              onClick={() => openDetail(item.id)}
+                              onClick={() => selectMessage(item.id, { markRead: true })}
                             >
                               <span
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                  item.isRead ? "bg-zinc-200" : "bg-blue-500"
+                                  item.isRead ? "bg-zinc-200" : "bg-apple-blue"
                                 }`}
                               />
                               <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700">
@@ -1713,36 +1574,38 @@ export function MailCenterClient({
                     </div>
                   ) : null}
 
-                  <div className="mt-4 rounded-xl border border-black/[0.05] bg-apple-canvas/60 px-4 py-3">
+                  <div className={detail.thread.length > 0 ? "pt-4" : ""}>
                     {detail.bodyHtml ? (
                       <div
-                        className="break-words text-[13px] leading-relaxed text-zinc-800 [&_a]:text-apple-blue [&_img]:max-w-full [&_table]:max-w-full"
+                        className="break-words text-[13.5px] leading-[1.8] text-zinc-700 [&_a]:text-apple-blue [&_img]:max-w-full [&_table]:max-w-full"
                         dangerouslySetInnerHTML={{ __html: detail.bodyHtml }}
                       />
                     ) : (
-                      <pre className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-800">
+                      <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-[1.8] text-zinc-700">
                         {detail.bodyText || "（无正文）"}
                       </pre>
                     )}
                   </div>
 
                   {detail.attachments.length > 0 ? (
-                    <div className="mt-4">
-                      <p className={fieldLabel}>附件（{detail.attachments.length}）</p>
-                      <ul className="mt-2 divide-y divide-black/[0.04] rounded-xl border border-black/[0.05]">
+                    <div className="mt-6">
+                      <p className="text-[11px] font-medium text-zinc-400">
+                        附件（{detail.attachments.length}）
+                      </p>
+                      <ul className="mt-1 divide-y divide-black/[0.04]">
                         {detail.attachments.map((attachment) => {
                           const canPreview = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/i.test(
                             attachment.mime,
                           );
                           const isImage = /^image\/(png|jpeg|gif|webp)$/i.test(attachment.mime);
                           return (
-                            <li key={attachment.id} className="flex items-center gap-2 px-3 py-2.5">
+                            <li key={attachment.id} className="flex items-center gap-2.5 py-2.5">
                               {isImage ? (
                                 <a
                                   href={`/api/mail/attachments/${attachment.id}?inline=1`}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-black/[0.06] bg-apple-canvas"
+                                  className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-black/[0.06] bg-apple-canvas"
                                   title="在新标签页预览"
                                 >
                                   <img
@@ -1766,14 +1629,14 @@ export function MailCenterClient({
                                   href={`/api/mail/attachments/${attachment.id}?inline=1`}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-600 hover:bg-apple-canvas"
+                                  className="inline-flex h-7 shrink-0 items-center rounded-full px-2 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-900"
                                 >
                                   预览
                                 </a>
                               ) : null}
                               <a
                                 href={`/api/mail/attachments/${attachment.id}`}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-apple-blue hover:bg-apple-blue-soft"
+                                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-apple-blue transition-colors hover:bg-apple-blue-soft"
                               >
                                 <Download className="h-3 w-3" />
                                 下载
@@ -1785,9 +1648,9 @@ export function MailCenterClient({
                     </div>
                   ) : null}
 
-                  {detailCanManage && !detail.crmAccountName && crmOptions.length > 0 ? (
-                    <div className="mt-4 rounded-xl bg-apple-canvas px-3 py-3">
-                      <p className={fieldLabel}>认领到客户</p>
+                  {claimPanelOpen && detailCanManage && !detail.crmAccountName && crmOptions.length > 0 ? (
+                    <div className="mt-4 rounded-xl bg-apple-canvas/70 p-3">
+                      <p className="text-[11px] font-medium text-zinc-500">认领到客户</p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <div className="min-w-[220px] flex-1">
                           <Select
@@ -1897,80 +1760,12 @@ export function MailCenterClient({
                     </div>
                   ) : null}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] px-5 py-3.5">
-                  <button type="button" className={btnGhost} onClick={replyCurrent} disabled={pending || !canSend}>
-                    <span className="inline-flex items-center gap-1">
-                      <Reply className="h-3 w-3" />
-                      回复
-                    </span>
-                  </button>
-                  <button type="button" className={btnGhost} onClick={forwardCurrent} disabled={pending || !canSend}>
-                    <span className="inline-flex items-center gap-1">
-                      <Forward className="h-3 w-3" />
-                      转发
-                    </span>
-                  </button>
-                  <button type="button" className={btnGhost} onClick={markCurrentUnread} disabled={pending}>
-                    标记未读
-                  </button>
-                  {canSuppressionManage && detailCanManage && detail.direction === "in" && detail.fromAddr ? (
-                    <button type="button" className={btnGhost} onClick={blockSender} disabled={pending}>
-                      加入黑名单
-                    </button>
-                  ) : null}
-                  {detailCanManage ? (
-                    <div className="ml-auto flex items-center gap-2">
-                      {detail.folder === "trash" ? (
-                        <>
-                          <button type="button" className={btnGhost} onClick={restoreCurrent} disabled={pending}>
-                            恢复
-                          </button>
-                          <button
-                            type="button"
-                            className="rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-40"
-                            onClick={deleteCurrent}
-                            disabled={pending}
-                          >
-                            <span className="inline-flex items-center gap-1">
-                              <Trash2 className="h-3 w-3" />
-                              彻底删除
-                            </span>
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-100 disabled:opacity-40"
-                          onClick={trashCurrent}
-                          disabled={pending}
-                        >
-                          <span className="inline-flex items-center gap-1">
-                            <Trash2 className="h-3 w-3" />
-                            移到垃圾箱
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
               </>
             )}
-          </aside>
-        </div>
-      ) : null}
-
-      <MailComposeDrawer
-        ref={composeRef}
-        open={composeOpen}
-        accounts={accounts}
-        crmOptions={crmOptions}
-        prefill={composePrefill}
-        preferredAccountId={composePreferredAccountId}
-        library={library}
-        onClose={() => setComposeOpen(false)}
-        onCompleted={() => router.refresh()}
-      />
+            </>
+          }
+        />
+      </div>
 
       <Modal
         open={backfillOpen}

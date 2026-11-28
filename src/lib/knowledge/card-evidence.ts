@@ -64,7 +64,8 @@ export async function listEvidenceDocuments(context: UserContext): Promise<Evide
       `select d.id, d.title, dep.name as department_name,
               (select count(*) from doc_chunks c where c.document_id = d.id)::text as chunk_count
          from documents d
-         join departments dep on dep.id = d.department_id
+         -- 跨部门共享文档的部门可能不在本人可读子树内，left join 避免整行被过滤
+         left join departments dep on dep.id = d.department_id
         where d.deleted_at is null and d.status <> 'revoked'
         order by d.created_at desc
         limit ${DOCUMENT_LIMIT}`,
@@ -75,7 +76,7 @@ export async function listEvidenceDocuments(context: UserContext): Promise<Evide
       .map((row) => ({
         id: row.id,
         title: row.title,
-        departmentName: row.department_name,
+        departmentName: row.department_name ?? "",
         chunkCount: Number(row.chunk_count),
       }));
   });

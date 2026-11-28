@@ -116,6 +116,13 @@ export async function loadSendAccount(
     throw new Error("该邮箱已停用，请先在邮件设置中启用");
   }
 
+  // 本人负责的邮箱始终允许发信：与「写邮件」可选邮箱的可见范围保持一致。
+  // 个人邮箱可能挂在上级部门（如老板），若只按 DEPT 作用域判定，
+  // 会导致邮箱负责人本人反而无法用自己邮箱发信。
+  if (account.owner_user_id && account.owner_user_id === context.userId) {
+    return account;
+  }
+
   const capability = await client.query<{ allowed: boolean }>(
     "select app.has_resource_capability('mail_account', $1, 'send') as allowed",
     [accountId],
@@ -217,7 +224,7 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
       : bodyHtml
     : "";
 
-  const smtpHost = await assertPublicMailHost(account.smtp_host);
+  const smtpHost = await assertPublicMailHost(account.smtp_host, account.smtp_port);
   const sent = await sendSmtpMail(
     {
       host: smtpHost,

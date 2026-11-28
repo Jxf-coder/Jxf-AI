@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -13,7 +13,6 @@ import {
   type PolicyRow,
   type SettingsMember,
 } from "./CrmSettingsClient";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -81,7 +80,7 @@ export default async function CrmSettingsPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看设置。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看设置。</div>
       </section>
     );
   }
@@ -208,7 +207,7 @@ export default async function CrmSettingsPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有 CRM 配置权限，请联系 L1 老板授权。</EmptyState>
+        <div className={emptyState}>当前账号没有 CRM 配置权限，请联系 L1 老板授权。</div>
       </section>
     );
   }

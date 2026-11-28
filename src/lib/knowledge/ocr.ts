@@ -26,6 +26,8 @@ export interface NeedsOcrDocument {
   folderLabel: string;
   createdAt: string;
   runGoal: string | null;
+  /** 是否可补录：只有本人当前可写部门（can_write 仅本部门）的文档才能补录 */
+  editable: boolean;
 }
 
 export interface OcrSubmitResult {
@@ -98,7 +100,7 @@ export function mergeScannedPages(
     : { pages: [], ocrModel: null };
 }
 
-/** 待 OCR 清单：只读当前账号可见范围，按上传时间倒序 */
+/** 待 OCR 清单：只读当前账号可见范围（含跨部门共享文档），按上传时间倒序 */
 export async function listNeedsOcrDocuments(
   context: UserContext,
   limit = 30,
@@ -110,15 +112,17 @@ export async function listNeedsOcrDocuments(
       title: string;
       status: string;
       page_count: number | null;
-      department_name: string;
+      department_id: string;
+      department_name: string | null;
       folder_key: string;
       created_at: Date;
       run_goal: string | null;
     }>(
-      `select d.id, d.title, d.status, d.page_count, dep.name as department_name,
+      `select d.id, d.title, d.status, d.page_count, d.department_id, dep.name as department_name,
               d.folder_key, d.created_at, r.goal as run_goal
          from documents d
-         join departments dep on dep.id = d.department_id
+         -- 跨部门共享文档的部门可能不在本人可读子树内，left join 避免整行被过滤
+         left join departments dep on dep.id = d.department_id
          left join ingest_runs r on r.id = d.ingest_run_id
         where d.status in ('needs_ocr', 'failed') and d.deleted_at is null
         order by d.created_at desc
@@ -130,10 +134,12 @@ export async function listNeedsOcrDocuments(
       title: row.title,
       status: row.status,
       pageCount: row.page_count,
-      departmentName: row.department_name,
+      departmentName: row.department_name ?? "",
       folderLabel: folderLabel(row.folder_key),
       createdAt: row.created_at.toISOString(),
       runGoal: row.run_goal,
+      // can_write 只看当前任用部门：其他部门的共享文档在这里可见但不可补录
+      editable: row.department_id === context.activeDepartmentId,
     }));
   });
 }

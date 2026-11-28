@@ -41,6 +41,16 @@ export interface ThreadMessageView {
   createdAt: string;
   usage: ThreadUsage;
   steps: ThreadStepView[];
+  /** 本轮检索到的知识引用（chat），仅含来源元信息与摘要 */
+  citations: ThreadCitationView[];
+}
+
+export interface ThreadCitationView {
+  index: number;
+  cardId: string;
+  title: string;
+  folder: string | null;
+  excerpt: string;
 }
 
 export interface ThreadSummary {
@@ -76,6 +86,34 @@ function toIso(value: Date | null): string | null {
 function displayTitle(raw: string | null): string {
   const title = (raw ?? "").trim();
   return title.length > 0 ? title : "未命名会话";
+}
+
+/** 引用来自 worker 写入的 runs.result.citations：这里只做形状校验，不补任何语义 */
+function normalizeCitations(result: Record<string, unknown> | null): ThreadCitationView[] {
+  const raw = result?.citations;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const citations: ThreadCitationView[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const row = item as Record<string, unknown>;
+    const cardId = typeof row.cardId === "string" ? row.cardId : "";
+    const title = typeof row.title === "string" ? row.title : "";
+    if (!cardId || !title) {
+      continue;
+    }
+    citations.push({
+      index: Number(row.index ?? citations.length + 1),
+      cardId,
+      title,
+      folder: typeof row.folder === "string" ? row.folder : null,
+      excerpt: typeof row.excerpt === "string" ? row.excerpt : "",
+    });
+  }
+  return citations;
 }
 
 async function loadThreadRow(client: PoolClient, threadId: string): Promise<ThreadRow | null> {
@@ -237,6 +275,7 @@ export async function loadThread(context: UserContext, threadId: string): Promis
           costMicros: Number(row.cost_micros),
         },
         steps: stepsByRun.get(row.id) ?? [],
+        citations: normalizeCitations(row.result),
       })),
     };
   });

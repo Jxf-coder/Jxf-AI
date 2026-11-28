@@ -101,7 +101,7 @@ export function MemoryPanel({ threadId, initialMemories }: MemoryPanelProps) {
 
           <div className="mt-3">
             <textarea
-              className="w-full resize-y rounded-xl border-0 bg-apple-canvas px-3 py-2 text-[12px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+              className="ui-control w-full resize-y"
               rows={3}
               maxLength={500}
               value={draft}

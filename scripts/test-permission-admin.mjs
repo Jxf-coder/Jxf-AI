@@ -256,6 +256,10 @@ async function main() {
     check("jxf_app 不能直接写授权表", directWriteBlocked);
 
     // 6. 模板替换 + 版本推进，事务回滚不影响真实模板
+    // 基线取自运行时：模板条数会随权限目录扩展（CRM/交易）变化，不能写死
+    const l3Before = await withClient(OWNER_URL, (owner) =>
+      owner.query("select count(*)::int as count from role_template_grants where template_id = 'l3'"),
+    );
     const templateResult = await runAsRollback(actorL1, async (client) => {
       const saved = await client.query(
         "select app.save_role_template_grants('l3', $1::jsonb) as count",
@@ -285,7 +289,11 @@ async function main() {
     const l3Count = await withClient(OWNER_URL, (owner) =>
       owner.query("select count(*)::int as count from role_template_grants where template_id = 'l3'"),
     );
-    check("回滚后 L3 模板恢复原状", l3Count.rows[0].count === 7, String(l3Count.rows[0].count));
+    check(
+      "回滚后 L3 模板恢复原状",
+      l3Count.rows[0].count === l3Before.rows[0].count,
+      `before=${l3Before.rows[0].count} after=${l3Count.rows[0].count}`,
+    );
   } finally {
     await withClient(OWNER_URL, (owner) => cleanup(owner, fixtures.userId));
   }

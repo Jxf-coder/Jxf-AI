@@ -21,6 +21,7 @@ import { recordRouteFeedback } from "@/lib/knowledge/experience/feedback";
 import { routeFolder } from "@/lib/knowledge/experience/routing";
 import { isFolderKey, type FolderKey } from "@/lib/knowledge/folders";
 import { requireContextPermission } from "@/lib/permissions/server";
+import { defaultShareIntent } from "@/lib/knowledge/share";
 
 export type CardStatus = "pending" | "confirmed" | "dropped";
 export type CardFilterStatus = CardStatus | "all";
@@ -156,7 +157,7 @@ interface CardRow {
   conflict_with: string[];
   valid_until: string | null;
   department_id: string;
-  department_name: string;
+  department_name: string | null;
   confirmed_at: Date | null;
   created_at: Date;
   category: string | null;
@@ -326,7 +327,8 @@ export async function listCards(context: UserContext, filters: CardFilters = {})
                  left join documents doc on doc.id = e.document_id
                 where e.card_id = c.id) as evidence
          from knowledge_cards c
-         join departments d on d.id = c.department_id
+         -- 跨部门共享卡片的部门可能不在本人可读子树内，left join 避免整行被过滤
+         left join departments d on d.id = c.department_id
         ${where.length > 0 ? `where ${where.join(" and ")}` : ""}
         order by c.created_at desc
         limit $${values.length}`,
@@ -344,7 +346,7 @@ export async function listCards(context: UserContext, filters: CardFilters = {})
       conflictWith: row.conflict_with ?? [],
       validUntil: row.valid_until,
       departmentId: row.department_id,
-      departmentName: row.department_name,
+      departmentName: row.department_name ?? "",
       confirmedAt: row.confirmed_at,
       createdAt: row.created_at,
       category: row.category,
@@ -491,19 +493,23 @@ export async function createManualCard(
       departmentId,
     });
 
-    const roleKeySql = `coalesce((select nullif(trim(m.position), '') from memberships m
-                          where m.user_id = $11 and m.department_id = $2 and m.status = 'active'
-                          limit 1), null)`;
+    // 新建卡片默认公司共享：L1 直接 shared/approved，其他人提交审批（审批前部门隔离）
+    const shareIntent = defaultShareIntent(context);
+    const shareRequestedAt = shareIntent.shareStatus === "pending_approval" ? new Date() : null;
+    const shareReviewedAt = shareIntent.shareStatus === "approved" ? new Date() : null;
 
     if (!sourceDocumentId) {
-      // 普通建卡：每次都是新行，没有并发语义
+      // 普通建卡：每次都是新行，没有并发语义；手工建卡默认未分类
       const inserted = await client.query<{ id: string; rev: number }>(
         `insert into knowledge_cards
            (tenant_id, department_id, kind, title, body, status, origin, human_edited, rev,
-            category, product, external_ok, valid_until, extra, role_key, updated_by, source_channel,
-            folder_key, route_reason, route_confidence, suggested_folder, route_pending)
+            category, product, external_ok, valid_until, extra, product_category_id, updated_by, source_channel,
+            folder_key, route_reason, route_confidence, suggested_folder, route_pending,
+            visibility, share_status, share_requested_by, share_requested_at,
+            share_reviewed_by, share_reviewed_at)
          values ($1, $2, $3, $4, $5, 'pending', 'manual', true, 1, $6, $7, $8, $9, $10::jsonb,
-                 ${roleKeySql}, $11, 'manual', $12, $13, $14, $15, $16)
+                 null, $11, 'manual', $12, $13, $14, $15, $16,
+                 $17, $18::share_status, $19, $20, $21, $22)
          returning id, rev`,
         [
           context.tenantId,
@@ -522,6 +528,12 @@ export async function createManualCard(
           route.confidence,
           route.suggestedFolder,
           route.pending,
+          shareIntent.visibility,
+          shareIntent.shareStatus,
+          shareRequestedAt ? context.userId : null,
+          shareRequestedAt,
+          shareReviewedAt ? context.userId : null,
+          shareReviewedAt,
         ],
       );
       const created = inserted.rows[0];
@@ -619,12 +631,15 @@ export async function createManualCard(
     const inserted = await client.query<{ id: string; rev: number }>(
       `insert into knowledge_cards
          (tenant_id, department_id, kind, title, body, status, origin, human_edited, rev,
-          category, product, external_ok, valid_until, extra, role_key, source_document_id, updated_by,
+          category, product, external_ok, valid_until, extra, product_category_id, source_document_id, updated_by,
           source_channel, source_ref, dedupe_key,
-          folder_key, route_reason, route_confidence, suggested_folder, route_pending)
+          folder_key, route_reason, route_confidence, suggested_folder, route_pending,
+          visibility, share_status, share_requested_by, share_requested_at,
+          share_reviewed_by, share_reviewed_at)
        values ($1, $2, $3, $4, $5, 'pending', 'manual', true, 1, $6, $7, $8, $9, $10::jsonb,
-               ${roleKeySql}, $12::uuid, $11, 'manual', jsonb_build_object('documentId', $12::uuid), $13,
-               $14, $15, $16, $17, $18)
+               (select product_category_id from documents where id = $12::uuid), $12::uuid, $11, 'manual', jsonb_build_object('documentId', $12::uuid), $13,
+               $14, $15, $16, $17, $18,
+               $19, $20::share_status, $21, $22, $23, $24)
        on conflict (tenant_id, source_document_id) where source_document_id is not null do nothing
        returning id, rev`,
       [
@@ -646,6 +661,12 @@ export async function createManualCard(
         route.confidence,
         route.suggestedFolder,
         route.pending,
+        shareIntent.visibility,
+        shareIntent.shareStatus,
+        shareRequestedAt ? context.userId : null,
+        shareRequestedAt,
+        shareReviewedAt ? context.userId : null,
+        shareReviewedAt,
       ],
     );
 

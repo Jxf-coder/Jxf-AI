@@ -8,6 +8,13 @@ import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import {
+  getCompanyLetterhead,
+  getDefaultCompanyLetterhead,
+  toLetterheadSnapshot,
+  type CompanyLetterhead,
+} from "@/lib/crm/letterheads";
+import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
 import { toPermissionMessage } from "@/lib/permissions/guard";
@@ -15,7 +22,7 @@ import { requireContextPermission, resolveContextPermissions } from "@/lib/permi
 import { deleteObject, getObject } from "@/lib/storage/local";
 
 export type QuoteActionResult =
-  | { ok: true; message: string; quoteId?: string }
+  | { ok: true; message: string; quoteId?: string; approvalReset?: boolean }
   | { ok: false; message: string };
 
 export type QuoteStatusAction = "reject" | "expire" | "archive";
@@ -75,6 +82,22 @@ export interface QuoteInput {
   bankName: string;
   remark: string;
   internalFxRate: string;
+  /** 附加项：说明与金额；合计 = 明细小计 + 附加金额 */
+  additionalLabel: string;
+  additionalAmount: string;
+  /** 企业抬头：为空时使用组织默认抬头 */
+  letterheadId?: string;
+  /** 对外联系方式：选中的成员 id（为空时默认当前用户） */
+  contactUserId?: string;
+  /** 本单据客户信息（六字段，可为空串，空值存为 null） */
+  customerInfo?: {
+    companyName?: string;
+    address?: string;
+    country?: string;
+    contactName?: string;
+    email?: string;
+    phone?: string;
+  };
   items: QuoteItemInput[];
 }
 
@@ -104,6 +127,16 @@ function parseEmails(raw: unknown, label: string, max = 20): string[] {
     }
   }
   return [...new Set(items)];
+}
+
+/** 抬头快照里的对外联系邮箱：作为报价邮件的默认回复地址 */
+function snapshotContactEmail(raw: unknown): string {
+  if (!raw || typeof raw !== "object") {
+    return "";
+  }
+  const value = (raw as Record<string, unknown>).contactEmail;
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return email && EMAIL_PATTERN.test(email) ? email : "";
 }
 
 function escapeHtml(value: string): string {
@@ -150,6 +183,65 @@ function optionalDate(value: unknown, label: string): string | null {
   return raw;
 }
 
+/** 客户信息六字段：逐项 trim（最多 500），空串统一为空 */
+function customerSignature(raw: unknown): Record<string, string> {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  const pick = (key: string) =>
+    typeof source[key] === "string" ? (source[key] as string).trim().slice(0, 500) : "";
+  return {
+    companyName: pick("companyName"),
+    address: pick("address"),
+    country: pick("country"),
+    contactName: pick("contactName"),
+    email: pick("email"),
+    phone: pick("phone"),
+  };
+}
+
+/** 客户信息六字段：逐项 trim，空串规范为 null，全空则整体存 null */
+function normalizeCustomerInfoJson(input: QuoteInput["customerInfo"]): string | null {
+  const data = customerSignature(input);
+  const hasValue = Object.values(data).some((value) => value !== "");
+  return hasValue ? JSON.stringify(data) : null;
+}
+
+function toNumber(value: string | null | undefined): number {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** 抬头快照的对外可见内容（capturedAt 等时间字段不参与比较） */
+function letterheadSignature(raw: unknown): Record<string, string> {
+  const source = (raw ?? {}) as Record<string, unknown>;
+  const pick = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  return {
+    letterheadId: pick("letterheadId"),
+    companyName: pick("companyName"),
+    address: pick("address"),
+    website: pick("website"),
+    logoKey: pick("logoKey"),
+    contactUserId: pick("contactUserId"),
+    contactName: pick("contactName"),
+    contactEmail: pick("contactEmail"),
+    contactPhone: pick("contactPhone"),
+  };
+}
+
+interface QuoteContentSignature {
+  header: Record<string, string | number | null>;
+  customer: Record<string, string>;
+  letterhead: Record<string, string>;
+  lines: Array<Record<string, string | number | null>>;
+}
+
+/**
+ * 全量内容指纹：表头、客户信息、抬头快照与明细任一变化都视为「报价内容被修改」，
+ * 已通过 / 待审批 / 已驳回的单据保存后必须重置审批，重新走审批才能发送。
+ */
+function quoteContentSignature(content: QuoteContentSignature): string {
+  return JSON.stringify(content);
+}
+
 function refresh(): void {
   revalidatePath("/crm/quotes");
   revalidatePath("/crm/quotes/query");
@@ -159,14 +251,21 @@ async function loadQuoteForWrite(
   client: PoolClient,
   context: UserContext,
   quoteId: string,
-): Promise<{ department_id: string; sales_user_id: string | null; status: string; revision_no: number }> {
+): Promise<{
+  department_id: string;
+  sales_user_id: string | null;
+  status: string;
+  revision_no: number;
+  approval_status: string;
+}> {
   const { rows } = await client.query<{
     department_id: string;
     sales_user_id: string | null;
     status: string;
     revision_no: number;
+    approval_status: string;
   }>(
-    `select department_id, sales_user_id, status, revision_no
+    `select department_id, sales_user_id, status, revision_no, approval_status
        from quotes
       where id = $1 and tenant_id = $2`,
     [quoteId, context.tenantId],
@@ -199,6 +298,8 @@ async function snapshotRevision(
                 'port_loading', q.port_loading, 'port_destination', q.port_destination,
                 'bank_account', q.bank_account, 'bank_name', q.bank_name,
                 'remark', q.remark, 'status', q.status,
+                'additional_label', q.additional_label,
+                'additional_amount', q.additional_amount,
                 'contract_code', q.contract_code, 'sent_to', q.sent_to
               ),
               'items', coalesce((
@@ -271,6 +372,19 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
     const fxRate = optionalNumber(input.fxRate, "汇率", 999999);
     const internalFxRate = optionalNumber(input.internalFxRate, "内部锁汇汇率", 999999);
 
+    const letterheadId = text(input.letterheadId, 64);
+    if (letterheadId && !UUID_PATTERN.test(letterheadId)) {
+      throw new Error("抬头标识格式不正确");
+    }
+    const contactUserId = text(input.contactUserId, 64);
+    if (contactUserId && !UUID_PATTERN.test(contactUserId)) {
+      throw new Error("对外联系方式格式不正确");
+    }
+    const customerInfoJson = normalizeCustomerInfoJson(input.customerInfo);
+    const additionalLabel = text(input.additionalLabel, 120);
+    const additionalAmount =
+      optionalNumber(input.additionalAmount, "附加金额", 999999999) ?? 0;
+
     const parsedItems = items.map((item, index) => {
       const line = index + 1;
       const rowId = text(item.id, 64);
@@ -321,13 +435,17 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
     });
 
     const totalAmount = Math.round(parsedItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
-    const amountCny = fxRate === null ? null : Math.round(totalAmount * fxRate * 100) / 100;
+    // 合计 = 明细小计 + 附加项；小计用于对外单据的 Subtotal 行
+    const subtotal = totalAmount;
+    const grandTotal = Math.round((subtotal + additionalAmount) * 100) / 100;
+    const amountCny = fxRate === null ? null : Math.round(grandTotal * fxRate * 100) / 100;
 
     if (!context.activeDepartmentId) {
       throw new Error("当前账号没有有效任用，无法维护报价");
     }
 
     let savedId = quoteId;
+    let approvalReset = false;
     await withUserContext(context, async (client) => {
       const permissions = await resolveContextPermissions(client, context);
       const currentForWrite = editing ? await loadQuoteForWrite(client, context, quoteId) : null;
@@ -365,6 +483,36 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
         }
       }
 
+      // 抬头解析：优先所选抬头（仅启用可用），否则回退组织默认抬头；都没有则禁止保存
+      let letterheadRecord: CompanyLetterhead | null = null;
+      if (letterheadId) {
+        const selected = await getCompanyLetterhead(client, context.tenantId, letterheadId);
+        if (selected && selected.status === "active") {
+          letterheadRecord = selected;
+        }
+      }
+      if (!letterheadRecord) {
+        letterheadRecord = await getDefaultCompanyLetterhead(client, context.tenantId);
+      }
+      if (!letterheadRecord) {
+        throw new Error("请先在组织架构-企业设置配置公司抬头");
+      }
+      // 对外联系方式：按当前账号等级校验（L3 本人 / L2 本人+同部门 L3 / L1 全租户），
+      // 选中结果只写入本单据快照，不修改员工主档。
+      const contactMember = await resolveSelectableQuoteContact(
+        client,
+        context,
+        contactUserId || context.userId,
+      );
+      const letterheadSnapshotData = {
+        ...toLetterheadSnapshot(letterheadRecord),
+        contactUserId: contactMember.id,
+        contactName: contactMember.name,
+        contactEmail: contactMember.email,
+        contactPhone: contactMember.phone,
+      };
+      const letterheadSnapshot = JSON.stringify(letterheadSnapshotData);
+
       const header = {
         quoteDate,
         validUntil,
@@ -374,7 +522,7 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
         inquiryRef: text(input.inquiryRef, 120) || null,
         exporter: text(input.exporter, 160) || null,
         brand: text(input.brand, 120) || null,
-        totalAmount,
+        totalAmount: grandTotal,
         currency,
         fxRate,
         amountCny,
@@ -386,10 +534,227 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
         bankAccount: text(input.bankAccount, 160) || null,
         bankName: text(input.bankName, 160) || null,
         remark: text(input.remark, 2000) || null,
+        additionalLabel: additionalLabel || null,
+        additionalAmount,
       };
 
       if (editing) {
         const current = await loadQuoteForWrite(client, context, quoteId);
+
+        // 防篡改重审：报价内容（表头 / 客户信息 / 抬头快照 / 明细）任一变化且当前非草稿时，
+        // 一律重置审批状态并记录轨迹，必须重新提交审批后才可发送。
+        const previousHeader = await client.query<{
+          quote_date: string;
+          valid_until: string | null;
+          sales_user_id: string | null;
+          account_id: string;
+          contact_id: string | null;
+          inquiry_ref: string | null;
+          exporter: string | null;
+          brand: string | null;
+          currency: string;
+          price_term: string | null;
+          price_term_note: string | null;
+          payment_term: string | null;
+          port_loading: string | null;
+          port_destination: string | null;
+          bank_account: string | null;
+          bank_name: string | null;
+          remark: string | null;
+          additional_label: string | null;
+          additional_amount: string;
+          total_amount: string;
+          approval_status: string;
+          customer_info: Record<string, unknown> | null;
+          letterhead_snapshot: Record<string, unknown> | null;
+        }>(
+          `select quote_date::text as quote_date, valid_until::text as valid_until,
+                  sales_user_id, account_id, contact_id, inquiry_ref, exporter, brand,
+                  currency, price_term, price_term_note, payment_term, port_loading,
+                  port_destination, bank_account, bank_name, remark,
+                  additional_label, additional_amount::text as additional_amount,
+                  total_amount::text as total_amount, approval_status,
+                  customer_info, letterhead_snapshot
+             from quotes
+            where id = $1 and tenant_id = $2`,
+          [quoteId, context.tenantId],
+        );
+        const previousItems = await client.query<{
+          line_no: number;
+          product_id: string | null;
+          product_code: string | null;
+          customer_sku: string | null;
+          hs_code: string | null;
+          name_cn: string | null;
+          name_en: string | null;
+          spec_cn: string | null;
+          model: string | null;
+          material: string | null;
+          brand: string | null;
+          lead_time: string | null;
+          moq: string | null;
+          carton_spec: string | null;
+          unit: string | null;
+          unit_price: string;
+          qty: string;
+          currency: string;
+          amount: string;
+          pack_qty: string | null;
+          pack_unit: string | null;
+          carton_qty: string | null;
+          carton_unit: string | null;
+          gross_weight: string | null;
+          net_weight: string | null;
+          length: string | null;
+          width: string | null;
+          height: string | null;
+          volume: string | null;
+          image_key: string | null;
+          remark: string | null;
+        }>(
+          `select line_no, product_id, product_code, customer_sku, hs_code, name_cn,
+                  name_en, spec_cn, model, material, brand, lead_time, moq, carton_spec,
+                  unit, unit_price::text as unit_price, qty::text as qty,
+                  currency, amount::text as amount,
+                  pack_qty::text as pack_qty, pack_unit, carton_qty::text as carton_qty,
+                  carton_unit, gross_weight::text as gross_weight,
+                  net_weight::text as net_weight, length::text as length,
+                  width::text as width, height::text as height, volume::text as volume,
+                  image_key, remark
+             from quote_items
+            where quote_id = $1 and tenant_id = $2
+            order by line_no`,
+          [quoteId, context.tenantId],
+        );
+        const previousRow = previousHeader.rows[0];
+        if (previousRow) {
+          const before = quoteContentSignature({
+            header: {
+              quoteDate: previousRow.quote_date,
+              validUntil: previousRow.valid_until ?? "",
+              salesUserId: previousRow.sales_user_id ?? "",
+              accountId: previousRow.account_id,
+              contactId: previousRow.contact_id ?? "",
+              inquiryRef: previousRow.inquiry_ref ?? "",
+              exporter: previousRow.exporter ?? "",
+              brand: previousRow.brand ?? "",
+              currency: previousRow.currency.trim().toUpperCase(),
+              priceTerm: previousRow.price_term ?? "",
+              priceTermNote: previousRow.price_term_note ?? "",
+              paymentTerm: previousRow.payment_term ?? "",
+              portLoading: previousRow.port_loading ?? "",
+              portDestination: previousRow.port_destination ?? "",
+              bankAccount: previousRow.bank_account ?? "",
+              bankName: previousRow.bank_name ?? "",
+              remark: previousRow.remark ?? "",
+              additionalLabel: previousRow.additional_label ?? "",
+              additionalAmount: toNumber(previousRow.additional_amount),
+              totalAmount: toNumber(previousRow.total_amount),
+            },
+            customer: customerSignature(previousRow.customer_info),
+            letterhead: letterheadSignature(previousRow.letterhead_snapshot),
+            lines: previousItems.rows.map((line) => ({
+              lineNo: line.line_no,
+              productId: line.product_id ?? "",
+              productCode: line.product_code ?? "",
+              customerSku: line.customer_sku ?? "",
+              hsCode: line.hs_code ?? "",
+              nameCn: line.name_cn ?? "",
+              nameEn: line.name_en ?? "",
+              specCn: line.spec_cn ?? "",
+              model: line.model ?? "",
+              material: line.material ?? "",
+              brand: line.brand ?? "",
+              leadTime: line.lead_time ?? "",
+              moq: line.moq ?? "",
+              cartonSpec: line.carton_spec ?? "",
+              unit: line.unit ?? "",
+              unitPrice: toNumber(line.unit_price),
+              qty: toNumber(line.qty),
+              currency: line.currency.trim().toUpperCase(),
+              amount: toNumber(line.amount),
+              packQty: line.pack_qty === null ? null : toNumber(line.pack_qty),
+              packUnit: line.pack_unit ?? "",
+              cartonQty: line.carton_qty === null ? null : toNumber(line.carton_qty),
+              cartonUnit: line.carton_unit ?? "",
+              grossWeight: line.gross_weight === null ? null : toNumber(line.gross_weight),
+              netWeight: line.net_weight === null ? null : toNumber(line.net_weight),
+              length: line.length === null ? null : toNumber(line.length),
+              width: line.width === null ? null : toNumber(line.width),
+              height: line.height === null ? null : toNumber(line.height),
+              volume: line.volume === null ? null : toNumber(line.volume),
+              imageKey: line.image_key ?? "",
+              remark: line.remark ?? "",
+            })),
+          });
+          const after = quoteContentSignature({
+            header: {
+              quoteDate: header.quoteDate,
+              validUntil: header.validUntil ?? "",
+              salesUserId: header.salesUserId,
+              accountId: header.accountId,
+              contactId: header.contactId ?? "",
+              inquiryRef: header.inquiryRef ?? "",
+              exporter: header.exporter ?? "",
+              brand: header.brand ?? "",
+              currency: header.currency.trim().toUpperCase(),
+              priceTerm: header.priceTerm ?? "",
+              priceTermNote: header.priceTermNote ?? "",
+              paymentTerm: header.paymentTerm ?? "",
+              portLoading: header.portLoading ?? "",
+              portDestination: header.portDestination ?? "",
+              bankAccount: header.bankAccount ?? "",
+              bankName: header.bankName ?? "",
+              remark: header.remark ?? "",
+              additionalLabel: header.additionalLabel ?? "",
+              additionalAmount: header.additionalAmount,
+              totalAmount: header.totalAmount,
+            },
+            customer: customerSignature(input.customerInfo),
+            letterhead: letterheadSignature(letterheadSnapshotData),
+            lines: parsedItems.map((item) => ({
+              lineNo: item.lineNo,
+              productId: item.productId ?? "",
+              productCode: item.productCode,
+              customerSku: item.customerSku,
+              hsCode: item.hsCode,
+              nameCn: item.nameCn,
+              nameEn: item.nameEn,
+              specCn: item.specCn,
+              model: item.model,
+              material: item.material,
+              brand: item.brand,
+              leadTime: item.leadTime,
+              moq: item.moq,
+              cartonSpec: item.cartonSpec,
+              unit: item.unit,
+              unitPrice: item.unitPrice,
+              qty: item.qty,
+              currency,
+              amount: item.amount,
+              packQty: item.packQty,
+              packUnit: item.packUnit,
+              cartonQty: item.cartonQty,
+              cartonUnit: item.cartonUnit,
+              grossWeight: item.grossWeight,
+              netWeight: item.netWeight,
+              length: item.length,
+              width: item.width,
+              height: item.height,
+              volume: item.volume,
+              imageKey: item.imageKey,
+              remark: item.remark,
+            })),
+          });
+          if (before !== after && previousRow.approval_status !== "draft") {
+            const reset = await client.query<{ data: Record<string, unknown> | null }>(
+              "select app.quote_reset_approval($1, $2) as data",
+              [quoteId, "报价内容变更，审批状态需重置"],
+            );
+            approvalReset = Boolean(reset.rows[0]?.data?.changed);
+          }
+        }
+
         if (current.status !== "draft") {
           // 已发出报价修改：旧版本留档，版本号自增，不覆盖历史
           await snapshotRevision(client, context, quoteId, current.revision_no);
@@ -405,8 +770,10 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
                   total_amount = $9, currency = $10, fx_rate = $11, amount_cny = $12,
                   price_term = $13, price_term_note = $14, payment_term = $15,
                   port_loading = $16, port_destination = $17, bank_account = $18,
-                  bank_name = $19, remark = $20, updated_at = now()
-            where id = $21 and tenant_id = $22`,
+                  bank_name = $19, remark = $20,
+                  additional_label = $21, additional_amount = $22, updated_at = now(),
+                  letterhead_snapshot = $23::jsonb, customer_info = $24::jsonb
+            where id = $25 and tenant_id = $26`,
           [
             header.quoteDate,
             header.validUntil,
@@ -428,6 +795,10 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
             header.bankAccount,
             header.bankName,
             header.remark,
+            header.additionalLabel,
+            header.additionalAmount,
+            letterheadSnapshot,
+            customerInfoJson,
             quoteId,
             context.tenantId,
           ],
@@ -446,10 +817,13 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
              account_id, contact_id, inquiry_ref, exporter, brand, total_amount,
              currency, fx_rate, amount_cny, price_term, price_term_note, payment_term,
              port_loading, port_destination, bank_account, bank_name, remark,
+             additional_label, additional_amount,
+             letterhead_snapshot, customer_info,
              status, revision_no, created_by
            ) values (
              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-             $16, $17, $18, $19, $20, $21, $22, $23, 'draft', 1, $24
+             $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
+             $26::jsonb, $27::jsonb, 'draft', 1, $28
            )
            returning id`,
           [
@@ -476,6 +850,10 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
             header.bankAccount,
             header.bankName,
             header.remark,
+            header.additionalLabel,
+            header.additionalAmount,
+            letterheadSnapshot,
+            customerInfoJson,
             context.userId,
           ],
         );
@@ -663,12 +1041,18 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
           items: parsedItems.length,
           status: "draft",
           financials_changed: wantsFx || Object.keys(profitMap).length > 0,
+          approval_reset: approvalReset,
         },
       });
     });
 
     refresh();
-    return { ok: true, quoteId: savedId, message: editing ? "报价单已保存" : "报价单已创建" };
+    return {
+      ok: true,
+      quoteId: savedId,
+      message: editing ? "报价单已保存" : "报价单已创建",
+      ...(approvalReset ? { approvalReset: true } : {}),
+    };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -695,6 +1079,10 @@ export async function markQuoteSent(quoteId: string): Promise<QuoteActionResult>
       });
       if (current.status !== "draft") {
         throw new Error("只有草稿状态的报价单可以标记为已发送");
+      }
+      // 未审批的报价单不允许通过「标记已发送」绕过审批，L1 例外
+      if (current.approval_status !== "approved" && context.accessLevel !== "L1") {
+        throw new Error("报价单尚未通过审批，不能标记为已发送（L1 除外）");
       }
       const updated = await client.query(
         `update quotes
@@ -822,13 +1210,13 @@ export async function duplicateQuote(quoteId: string): Promise<QuoteActionResult
            account_id, contact_id, customer_grade, inquiry_ref, exporter, brand,
            total_amount, currency, fx_rate, amount_cny, price_term, price_term_note,
            payment_term, port_loading, port_destination, bank_account, bank_name,
-           remark, status, revision_no, created_by
+           remark, additional_label, additional_amount, status, revision_no, created_by
          )
          select tenant_id, $2, $3, current_date, valid_until, $4,
                 account_id, contact_id, customer_grade, inquiry_ref, exporter, brand,
                 total_amount, currency, fx_rate, amount_cny, price_term, price_term_note,
                 payment_term, port_loading, port_destination, bank_account, bank_name,
-                remark, 'draft', 1, $4
+                remark, additional_label, additional_amount, 'draft', 1, $4
            from quotes
           where id = $1 and tenant_id = $5
          returning id`,
@@ -891,6 +1279,9 @@ interface QuoteEmailHeader {
   bank_name: string | null;
   bank_account: string | null;
   remark: string | null;
+  approval_status: string | null;
+  /** 抬头快照：取对外联系方式的邮箱作为回复地址 */
+  letterhead_snapshot: Record<string, unknown> | null;
 }
 
 interface QuoteEmailItem {
@@ -1077,6 +1468,7 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
                 q.total_amount::text as total_amount, q.price_term, q.price_term_note,
                 q.payment_term, q.port_loading, q.port_destination, q.bank_name,
                 q.bank_account, q.remark, q.exporter, q.brand,
+                q.approval_status, q.letterhead_snapshot,
                 a.name as account_name, c.name as contact_name
            from quotes q
            left join crm_accounts a on a.id = q.account_id
@@ -1096,6 +1488,10 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
       });
       if (row.status !== "draft" && row.status !== "sent") {
         throw new Error("只有草稿或已发送的报价可以发送邮件");
+      }
+      // 未通过审批不得对外发送；L1 例外（保留管理员兜底能力）
+      if (row.approval_status !== "approved" && context.accessLevel !== "L1") {
+        throw new Error("报价单尚未通过审批，不能发送报价邮件（L1 除外）");
       }
 
       const items = await client.query<QuoteEmailItem>(
@@ -1150,6 +1546,8 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
     }
 
     const content = buildQuoteEmailContent(loaded.row, loaded.items, intro);
+    // 回复地址默认取本单据固化的对外联系方式邮箱，避免回复落到个人邮箱
+    const replyTo = snapshotContactEmail(loaded.row.letterhead_snapshot);
     const result = await sendMailCore({
       context,
       account: loaded.account,
@@ -1160,7 +1558,7 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
       subject,
       body: content.plain,
       bodyHtml: content.html,
-      replyTo: "",
+      replyTo,
       signature: null,
       attachments,
       dsnRequested: false,

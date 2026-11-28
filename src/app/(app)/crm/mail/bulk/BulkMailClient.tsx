@@ -5,29 +5,22 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import {
-  Bold,
   CheckCircle2,
   Clock,
-  Eraser,
   FileText,
-  Italic,
-  Link2,
-  List,
-  ListOrdered,
   Loader2,
   Paperclip,
-  Strikethrough,
-  Underline,
   Upload,
   X,
 } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { badge, btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
+import { UnifiedEmailEditor, type UnifiedEmailEditorHandle } from "@/components/mail/UnifiedEmailEditor";
+import { buildSignatureBlock, joinBodyAndSignature } from "@/components/mail/composeHtml";
 import { formatMailSize } from "@/lib/mail/format";
 import type { MailComposeLibrary } from "@/lib/mail/types";
 
@@ -43,28 +36,10 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** 发送间隔（秒）：0 表示连续发送 */
 const INTERVAL_OPTIONS = [0, 5, 10, 30, 60];
 
-/** 关键字只做逐封替换，不依赖后端模板变量 */
-const KEYWORDS = [
-  { token: "{{email}}", label: "收件人邮箱" },
-  { token: "{{subject}}", label: "邮件主题" },
-  { token: "{{date}}", label: "当前日期" },
-];
-
 export interface BulkMailAccount {
   id: string;
   email: string;
   displayName: string;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function toParagraphs(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((line) => `<p>${line ? escapeHtml(line) : "<br>"}</p>`)
-    .join("");
 }
 
 /** 拆分粘贴/导入文本：空白、逗号、分号、顿号都当作分隔符 */
@@ -128,25 +103,22 @@ export function BulkMailClient({
 
   const [subject, setSubject] = useState("");
   const [bodyHtml, setBodyHtml] = useState("");
-  const [templatePick, setTemplatePick] = useState("");
-  const [quickPick, setQuickPick] = useState("");
-  const [keywordPick, setKeywordPick] = useState("");
-  const [signatureId, setSignatureId] = useState("");
-  const [signatureApplied, setSignatureApplied] = useState(false);
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [linkUrl, setLinkUrl] = useState("https://");
-  const [linkError, setLinkError] = useState<string | null>(null);
+  // 默认带入与写邮件一致的默认签名，切换只更新签名区块
+  const initialSignature = library.signatures.find((item) => item.isDefault) ?? null;
+  const initialSignatureBlock = initialSignature ? buildSignatureBlock(initialSignature) : null;
+  const [signatureHtml, setSignatureHtml] = useState(initialSignatureBlock?.html ?? "");
+  const [signatureEmbedId, setSignatureEmbedId] = useState(initialSignatureBlock?.embedId ?? "");
+  const [signatureSelectedId, setSignatureSelectedId] = useState(initialSignature?.id ?? "");
 
   const [files, setFiles] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<{ id: string; message: string } | null>(null);
 
-  const editorRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<UnifiedEmailEditorHandle | null>(null);
 
   const templates = library.templates;
   const signatures = library.signatures;
   const quickReplies = library.quickReplies;
-  const selectedSignature = signatures.find((item) => item.id === signatureId) ?? null;
 
   const senderIds = useMemo(() => {
     if (!rotationEnabled) {
@@ -157,40 +129,52 @@ export function BulkMailClient({
 
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
 
-  function syncEditor() {
-    setBodyHtml(editorRef.current?.innerHTML ?? "");
-  }
-
-  function setEditorHtml(html: string) {
-    if (editorRef.current) {
-      editorRef.current.innerHTML = html;
-    }
-    setBodyHtml(html);
-  }
-
-  function exec(command: string, value?: string) {
-    editorRef.current?.focus();
-    document.execCommand(command, false, value);
-    syncEditor();
-  }
-
-  function insertHtml(html: string) {
-    if (!html) {
+  /** 切换签名只更新签名区块，不覆盖已写正文 */
+  function selectSignature(id: string) {
+    setSignatureSelectedId(id);
+    if (!id) {
+      setSignatureHtml("");
+      setSignatureEmbedId("");
       return;
     }
-    editorRef.current?.focus();
-    document.execCommand("insertHTML", false, html);
-    syncEditor();
-  }
-
-  function insertLink() {
-    const url = linkUrl.trim();
-    if (!/^(https?:\/\/|mailto:)/i.test(url)) {
-      setLinkError("请输入以 http://、https:// 或 mailto: 开头的地址");
+    const picked = signatures.find((item) => item.id === id);
+    if (!picked) {
+      setSignatureHtml("");
+      setSignatureEmbedId("");
       return;
     }
-    exec("createLink", url);
-    setLinkOpen(false);
+    const built = buildSignatureBlock(picked);
+    setSignatureHtml(built.html);
+    setSignatureEmbedId(built.embedId);
+  }
+
+  /** 模板插入到光标处；主题为空时带出模板主题 */
+  function handleTemplateApplied(templateId: string) {
+    const picked = templates.find((item) => item.id === templateId);
+    if (picked && !subject.trim() && picked.subject.trim()) {
+      setSubject(picked.subject);
+    }
+  }
+
+  /** 选择或拖入本地文件都走同一套大小与数量限制 */
+  function addFiles(incoming: File[]) {
+    const accepted = incoming.filter((file) => {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        toast(`附件「${file.name}」超过单文件 25MB 限制`, "error");
+        return false;
+      }
+      return true;
+    });
+    if (accepted.length === 0) {
+      return;
+    }
+    setFiles((current) => {
+      const merged = [...current, ...accepted];
+      if (merged.length > MAX_ATTACHMENTS) {
+        toast(`附件最多 ${MAX_ATTACHMENTS} 个`, "error");
+      }
+      return merged.slice(0, MAX_ATTACHMENTS);
+    });
   }
 
   function addRecipients(raw: string): number {
@@ -261,12 +245,12 @@ export function BulkMailClient({
     setRecipients([]);
     setRecipientInput("");
     setSubject("");
-    setEditorHtml("");
+    editorRef.current?.setHtml("");
+    setBodyHtml("");
     setFiles([]);
-    setSignatureId("");
-    setSignatureApplied(false);
-    setTemplatePick("");
-    setQuickPick("");
+    setSignatureSelectedId("");
+    setSignatureHtml("");
+    setSignatureEmbedId("");
     setCreated(null);
   }
 
@@ -280,7 +264,7 @@ export function BulkMailClient({
     if (!subject.trim()) {
       return "请填写主题";
     }
-    if (!(editorRef.current?.innerText ?? "").trim()) {
+    if (!(editorRef.current?.getText() ?? "").trim()) {
       return "请填写正文";
     }
     if (replyTo.trim() && !EMAIL_PATTERN.test(replyTo.trim())) {
@@ -322,14 +306,18 @@ export function BulkMailClient({
     }
     formData.set("recipients", recipients.join("\n"));
     formData.set("subject", subject.trim());
-    formData.set("body", editorRef.current?.innerText ?? "");
-    formData.set("bodyHtml", editorRef.current?.innerHTML ?? "");
+    formData.set("body", editorRef.current?.getText() ?? "");
+    // 正文与签名分区编辑，提交时拼成完整 HTML（中间用分隔线区分）
+    formData.set(
+      "bodyHtml",
+      joinBodyAndSignature(editorRef.current?.getHtml() ?? "", signatureHtml),
+    );
     formData.set("replyTo", replyTo.trim());
     formData.set("intervalSeconds", String(intervalSeconds));
     formData.set("dsnRequested", dsnRequested ? "1" : "0");
     formData.set("mdnRequested", mdnRequested ? "1" : "0");
-    if (signatureApplied && signatureId) {
-      formData.set("signatureId", signatureId);
+    if (signatureEmbedId) {
+      formData.set("signatureId", signatureEmbedId);
     }
     if (scheduleEnabled) {
       const when = new Date(scheduledAt);
@@ -653,219 +641,29 @@ export function BulkMailClient({
       {/* 正文编辑 + 附件 */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-start">
         <div className="flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:col-span-9">
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              field
-              className="w-auto min-w-[150px]"
-              value={templatePick}
-              onValueChange={setTemplatePick}
-              options={
-                templates.length > 0
-                  ? [
-                      { value: "", label: "选择模板…" },
-                      ...templates.map((item) => ({ value: item.id, label: item.name })),
-                    ]
-                  : [{ value: "", label: "暂无邮件模板" }]
-              }
-            />
-            <button
-              type="button"
-              className={btnGhost}
-              disabled={templates.length === 0 || !templatePick}
-              onClick={() => {
-                const picked = templates.find((item) => item.id === templatePick);
-                if (!picked) {
-                  toast("请先选择邮件模板", "info");
-                  return;
-                }
-                // 插入到光标处，不覆盖已有正文；主题为空时带入模板标题
-                insertHtml(toParagraphs(picked.body));
-                if (!subject.trim() && picked.subject.trim()) {
-                  setSubject(picked.subject);
-                }
-                toast(`已插入模板「${picked.name}」`, "success");
-              }}
-            >
-              插入模板
-            </button>
-            {templates.length === 0 ? (
-              <Link href="/crm/mail/settings" className="text-[11px] text-apple-blue hover:underline">
-                去邮件设置添加模板
-              </Link>
-            ) : null}
-            {signatures.length > 0 ? (
-              <>
-                <Select
-                  field
-                  className="w-auto min-w-[150px]"
-                  value={signatureId}
-                  onValueChange={(value) => {
-                    setSignatureId(value);
-                    setSignatureApplied(false);
-                  }}
-                  options={[
-                    { value: "", label: "选择签名…" },
-                    ...signatures.map((item) => ({
-                      value: item.id,
-                      label: item.accountId
-                        ? `${item.name} · ${item.accountEmail || "邮箱已解绑"}`
-                        : `${item.name}（通用）`,
-                    })),
-                  ]}
-                />
-                <button
-                  type="button"
-                  className={btnGhost}
-                  disabled={!selectedSignature}
-                  onClick={() => {
-                    if (!selectedSignature) {
-                      return;
-                    }
-                    if (selectedSignature.text.trim()) {
-                      insertHtml(toParagraphs(selectedSignature.text));
-                    }
-                    if (selectedSignature.imageUrl) {
-                      setSignatureApplied(true);
-                    }
-                  }}
-                >
-                  插入签名
-                </button>
-              </>
-            ) : null}
-            <Select
-              field
-              className="w-auto min-w-[150px]"
-              value={quickPick}
-              disabled={quickReplies.length === 0}
-              onValueChange={(value) => {
-                setQuickPick("");
-                const picked = quickReplies.find((item) => item.id === value);
-                if (picked) {
-                  insertHtml(toParagraphs(picked.content));
-                }
-              }}
-              options={
-                quickReplies.length > 0
-                  ? [
-                      { value: "", label: "插入常用语…" },
-                      ...quickReplies.map((item) => ({ value: item.id, label: item.title })),
-                    ]
-                  : [{ value: "", label: "暂无常用语" }]
-              }
-            />
-            {quickReplies.length === 0 ? (
-              <Link href="/crm/mail/settings" className="text-[11px] text-apple-blue hover:underline">
-                去邮件设置添加常用语
-              </Link>
-            ) : null}
-            <Select
-              field
-              className="w-auto min-w-[150px]"
-              value={keywordPick}
-              onValueChange={(value) => {
-                setKeywordPick("");
-                const picked = KEYWORDS.find((item) => item.token === value);
-                if (picked) {
-                  insertHtml(`<p>${escapeHtml(picked.token)}</p>`);
-                }
-              }}
-              options={[
-                { value: "", label: "插入关键字…" },
-                ...KEYWORDS.map((item) => ({ value: item.token, label: item.label })),
-              ]}
-            />
-            {signatureApplied ? (
-              <span className="text-[11px] text-zinc-400">
-                已附带签名图片，发送时按公网图片地址渲染
-              </span>
-            ) : null}
-          </div>
+          <p className={meta}>
+            关键词、常用语、模板与签名都在正文工具栏内；签名单独展示，不会覆盖正文
+          </p>
 
-          <div className="mt-3 flex flex-wrap items-center gap-1 rounded-xl bg-apple-canvas px-2 py-1.5">
-            {[
-              { command: "bold", icon: Bold, label: "加粗" },
-              { command: "italic", icon: Italic, label: "斜体" },
-              { command: "underline", icon: Underline, label: "下划线" },
-              { command: "strikeThrough", icon: Strikethrough, label: "删除线" },
-            ].map((item) => (
-              <button
-                key={item.command}
-                type="button"
-                aria-label={item.label}
-                title={item.label}
-                className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => exec(item.command)}
-              >
-                <item.icon className="h-3.5 w-3.5" />
-              </button>
-            ))}
-            <span className="mx-1 h-4 w-px bg-black/[0.06]" />
-            <button
-              type="button"
-              aria-label="无序列表"
-              title="无序列表"
-              className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => exec("insertUnorderedList")}
-            >
-              <List className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="有序列表"
-              title="有序列表"
-              className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => exec("insertOrderedList")}
-            >
-              <ListOrdered className="h-3.5 w-3.5" />
-            </button>
-            <span className="mx-1 h-4 w-px bg-black/[0.06]" />
-            <button
-              type="button"
-              aria-label="插入链接"
-              title="插入链接"
-              className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setLinkUrl("https://");
-                setLinkError(null);
-                setLinkOpen(true);
-              }}
-            >
-              <Link2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="清除格式"
-              title="清除格式"
-              className="rounded-lg p-1.5 text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => exec("removeFormat")}
-            >
-              <Eraser className="h-3.5 w-3.5" />
-            </button>
-            <span className="ml-auto text-[11px] text-zinc-400">富文本正文，提交时做服务端白名单清洗</span>
-          </div>
-
-          <div className="relative mt-2 flex-1">
-            {bodyHtml.trim() ? null : (
-              <span className="pointer-events-none absolute left-3 top-2.5 text-[13px] text-zinc-400">
-                正文内容…
-              </span>
-            )}
-            <div
+          <div className="mt-2 flex-1">
+            <UnifiedEmailEditor
               ref={editorRef}
-              contentEditable
-              suppressContentEditableWarning
-              onInput={syncEditor}
-              onBlur={syncEditor}
-              className="min-h-[360px] w-full rounded-xl bg-apple-canvas px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-900 outline-none transition-all duration-200 focus:bg-white focus:ring-2 focus:ring-apple-blue/20 [&_a]:text-apple-blue [&_blockquote]:border-l-2 [&_blockquote]:border-black/10 [&_blockquote]:pl-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:text-[14px] [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:list-decimal [&_ol]:pl-1 [&_p]:mb-2 [&_ul]:list-disc [&_ul]:pl-1"
-              role="textbox"
-              aria-multiline="true"
-              aria-label="邮件正文"
+              value={bodyHtml}
+              onChange={setBodyHtml}
+              placeholder="正文内容…"
+              minHeightClassName="min-h-[360px]"
+              autoFocus
+              onDropFiles={addFiles}
+              templates={templates.map((item) => ({ id: item.id, name: item.name, body: item.body }))}
+              onTemplateApplied={handleTemplateApplied}
+              quickReplies={quickReplies}
+              signatures={signatures.map((item) => ({
+                value: item.id,
+                label: item.accountId ? `${item.name} · ${item.accountEmail || "邮箱已解绑"}` : `${item.name}（通用）`,
+              }))}
+              signatureId={signatureSelectedId}
+              onSelectSignature={selectSignature}
+              signatureHtml={signatureHtml}
             />
           </div>
         </div>
@@ -888,20 +686,7 @@ export function BulkMailClient({
               multiple
               className="hidden"
               onChange={(event) => {
-                const incoming = Array.from(event.target.files ?? []).filter((file) => {
-                  if (file.size > MAX_ATTACHMENT_BYTES) {
-                    toast(`附件「${file.name}」超过单文件 25MB 限制`, "error");
-                    return false;
-                  }
-                  return true;
-                });
-                setFiles((current) => {
-                  const merged = [...current, ...incoming];
-                  if (merged.length > MAX_ATTACHMENTS) {
-                    toast(`附件最多 ${MAX_ATTACHMENTS} 个`, "error");
-                  }
-                  return merged.slice(0, MAX_ATTACHMENTS);
-                });
+                addFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
               }}
             />
@@ -1009,30 +794,6 @@ export function BulkMailClient({
         </label>
         <p className={`${meta} mt-2`}>导入时会自动去重、去除空白并丢弃格式不正确的地址。</p>
       </Modal>
-
-      <ConfirmDialog
-        open={linkOpen}
-        title="插入链接"
-        description="链接会应用到正文中选中的文字；先选中文字再插入。"
-        confirmLabel="插入"
-        onCancel={() => setLinkOpen(false)}
-        onConfirm={insertLink}
-      >
-        <label className="confirm-field">
-          <span className="font-medium text-zinc-700">链接地址</span>
-          <input
-            className={input}
-            value={linkUrl}
-            onChange={(event) => {
-              setLinkUrl(event.target.value);
-              setLinkError(null);
-            }}
-            placeholder="https://"
-            autoFocus
-          />
-          {linkError ? <span className="text-rose-600">{linkError}</span> : null}
-        </label>
-      </ConfirmDialog>
     </div>
   );
 }

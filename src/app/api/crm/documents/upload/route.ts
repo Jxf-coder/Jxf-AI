@@ -5,11 +5,12 @@ import { auditInTx } from "@/lib/audit";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { PermissionDeniedError, toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
-import { putObject, uploadKey } from "@/lib/storage/local";
+import { putObject, deleteObject, uploadKey } from "@/lib/storage/local";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([
   "pdf",
@@ -59,6 +60,9 @@ export async function POST(request: Request) {
   if (!accountId) {
     return Response.json({ ok: false, error: "缺少客户标识" }, { status: 400 });
   }
+  if (!UUID_PATTERN.test(accountId)) {
+    return Response.json({ ok: false, error: "客户标识格式不正确" }, { status: 400 });
+  }
   if (!(file instanceof File) || file.size === 0) {
     return Response.json({ ok: false, error: "请选择要上传的文件" }, { status: 400 });
   }
@@ -80,6 +84,7 @@ export async function POST(request: Request) {
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
+  let storageKey: string | null = null;
 
   try {
     await withUserContext(context, async (client) => {
@@ -90,12 +95,15 @@ export async function POST(request: Request) {
       }>(
         `select code, department_id, owner_user_id
            from crm_accounts
-          where id = $1 and archived_at is null`,
-        [accountId],
+          where id = $1 and tenant_id = $2 and archived_at is null`,
+        [accountId, context.tenantId],
       );
       const accountRow = account.rows[0];
       if (!accountRow) {
-        throw new Error("客户不存在或你无权操作");
+        throw new PermissionDeniedError({
+          allowed: false,
+          reason: "客户不存在或你无权操作",
+        });
       }
 
       const resource = {
@@ -106,12 +114,13 @@ export async function POST(request: Request) {
       };
       await requireDocumentWritePermission(client, context, resource);
 
-      const storageKey = uploadKey({
+      const storageKeyForUpload = uploadKey({
         department: "crm",
         role: accountRow.code,
         folder: "documents",
         filename: `${Date.now()}-${name}`,
       });
+      storageKey = storageKeyForUpload;
 
       const inserted = await client.query<{ id: string }>(
         `insert into crm_documents
@@ -122,7 +131,7 @@ export async function POST(request: Request) {
           context.tenantId,
           accountId,
           name,
-          storageKey,
+          storageKeyForUpload,
           file.type || null,
           file.size,
           context.userId,
@@ -133,7 +142,7 @@ export async function POST(request: Request) {
         throw new Error("附件登记失败");
       }
 
-      await putObject(storageKey, bytes);
+      await putObject(storageKeyForUpload, bytes);
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
@@ -145,6 +154,14 @@ export async function POST(request: Request) {
       });
     });
   } catch (error) {
+    // 事务回滚后磁盘文件必须同步删除，避免遗留孤儿文件
+    if (storageKey) {
+      try {
+        await deleteObject(storageKey);
+      } catch {
+        // 清理失败不覆盖原始错误
+      }
+    }
     if (error instanceof PermissionDeniedError) {
       return Response.json({ ok: false, error: error.message }, { status: 403 });
     }

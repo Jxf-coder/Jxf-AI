@@ -70,9 +70,15 @@ const config: Config = {
           from: { transform: "translateX(100%)" },
           to: { transform: "translateX(0)" },
         },
+        // 顶部导航进度条：高延迟链路下点击后立即给出“正在跳转”的反馈
+        "nav-progress": {
+          "0%": { transform: "translateX(-100%)" },
+          "100%": { transform: "translateX(300%)" },
+        },
       },
       animation: {
         "sheet-in": "sheet-in 0.26s cubic-bezier(0.25, 0.8, 0.3, 1)",
+        "nav-progress": "nav-progress 1.1s ease-in-out infinite",
       },
     },
   },

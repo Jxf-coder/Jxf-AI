@@ -15,8 +15,7 @@ import { saveMailAutoReply } from "./mail-actions";
 
 const panel =
   "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
-const searchInput =
-  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const searchInput = "ui-control ui-search w-full pr-3";
 const checkboxRow =
   "flex items-center gap-2 rounded-xl bg-apple-canvas px-3 py-2 text-[12px] text-zinc-700";
 

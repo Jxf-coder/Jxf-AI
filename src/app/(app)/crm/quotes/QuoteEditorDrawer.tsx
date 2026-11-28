@@ -1,43 +1,72 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
+  Check,
   ClipboardPaste,
   Download,
   Eye,
+  FileSpreadsheet,
   Paperclip,
   Plus,
   Search,
+  Send,
   Trash2,
+  Undo2,
   Upload,
-  X,
+  XCircle,
 } from "lucide-react";
 
-import { Select } from "@/components/ui/select";
-import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, formGrid, input, meta } from "@/components/knowledge/tokens";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { SkeletonGroup } from "@/components/ui/skeleton";
+import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
+import {
+  badge,
+  btnBlue,
+  btnGhost,
+  fieldLabel,
+  input,
+  meta,
+  type Tone,
+} from "@/components/knowledge/tokens";
 
 import { deleteQuoteDocument, saveQuote, type QuoteItemInput } from "./actions";
 import {
+  decideQuoteApproval,
+  submitQuoteForApproval,
+  withdrawQuoteApproval,
+} from "./approval-actions";
+import {
+  loadQuoteContactMembers,
   loadQuoteContacts,
   loadQuoteDetail,
   loadQuoteDocuments,
   loadQuoteFormOptions,
+  loadQuoteLetterheads,
   searchQuoteProducts,
 } from "./form-actions";
+import { QuoteLetterheadPreview } from "./QuoteLetterheadPreview";
 import type {
   QuoteConfirmationItem,
+  QuoteContactMemberOption,
   QuoteContactOption,
+  QuoteCustomerInfo,
   QuoteDetail,
   QuoteDocumentItem,
   QuoteFormOptions,
+  QuoteLetterheadOption,
   QuoteProductOption,
 } from "./types";
+import { collectOutwardChineseIssues, outwardChineseMessage } from "@/lib/crm/outward-text";
 
 const CURRENCY_OPTIONS = ["USD", "EUR", "CNY", "GBP", "JPY", "AUD", "CAD", "HKD"];
 const PRICE_TERM_OPTIONS = ["FOB", "CIF", "CFR", "EXW", "FCA", "DDP", "DAP"];
@@ -48,6 +77,56 @@ const EVIDENCE_LABEL: Record<string, string> = {
   file: "附件证据",
   note: "文字说明",
 };
+
+/** 历史快照在下拉框里的哨兵值：快照对应的抬头已被删除时仍可展示 */
+const SNAPSHOT_LETTERHEAD = "__snapshot__";
+
+const APPROVAL_BADGE: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: "待提交", tone: "muted" },
+  pending: { label: "待审批", tone: "warn" },
+  approved: { label: "已通过", tone: "ok" },
+  rejected: { label: "已驳回", tone: "error" },
+};
+
+const APPROVAL_ACTION_LABEL: Record<string, string> = {
+  submit: "提交审批",
+  withdraw: "撤回审批",
+  approve: "审批通过",
+  reject: "驳回",
+  reset: "审批重置",
+};
+
+/** 本单据客户信息初值（六字段，未填写为空串） */
+function emptyCustomerInfo(): QuoteCustomerInfo {
+  return { companyName: "", address: "", country: "", contactName: "", email: "", phone: "" };
+}
+
+/** 本单据客户信息空字段回退到当前客户 / 联系人档案 */
+function fillCustomerFallback(
+  base: QuoteCustomerInfo,
+  accountName: string,
+  contact: QuoteContactOption | undefined,
+): QuoteCustomerInfo {
+  return {
+    companyName: base.companyName || accountName,
+    address: base.address,
+    country: base.country,
+    contactName: base.contactName || contact?.name || "",
+    email: base.email || contact?.email || "",
+    phone: base.phone,
+  };
+}
+
+function formatDateTime(value: string): string {
+  if (!value) {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
 
 interface EditableItem {
   id?: string;
@@ -102,6 +181,8 @@ interface HeaderState {
   bankAccount: string;
   bankName: string;
   remark: string;
+  additionalLabel: string;
+  additionalAmount: string;
 }
 
 function today(): string {
@@ -129,6 +210,8 @@ function emptyHeader(): HeaderState {
     bankAccount: "",
     bankName: "",
     remark: "",
+    additionalLabel: "",
+    additionalAmount: "",
   };
 }
 
@@ -210,6 +293,17 @@ function lineAmount(item: EditableItem): number {
   return Math.round(price * qty * 100) / 100;
 }
 
+/** 脏检查指纹：表头、明细、本单据客户信息、抬头的对外联系方式 */
+function draftSignature(
+  header: HeaderState,
+  items: EditableItem[],
+  customerInfo: QuoteCustomerInfo,
+  letterheadId: string,
+  contactUserId: string,
+): string {
+  return JSON.stringify({ header, items, customerInfo, letterheadId, contactUserId });
+}
+
 /** 拆一行 CSV / TSV，支持双引号包裹的逗号 */
 function splitLine(line: string): string[] {
   if (line.includes("\t")) {
@@ -252,16 +346,22 @@ export function QuoteEditorDrawer({
   quoteId,
   canPrice,
   canFx,
-  onClose,
-  onSaved,
+  currentUserName = "",
+  currentUserLevel = "",
+  currentUserId = "",
 }: {
   open: boolean;
   quoteId: string | null;
   canPrice: boolean;
   canFx: boolean;
-  onClose: () => void;
-  onSaved: (quoteId: string, message: string) => void;
+  /** 当前登录用户姓名：用于判断提交人是否本人（服务端仍会再校验） */
+  currentUserName?: string;
+  /** 当前登录用户等级 L1/L2/L3：用于展示审批 / 撤回入口 */
+  currentUserLevel?: string;
+  /** 当前登录用户 id：用于默认把「对外联系方式」选中本人 */
+  currentUserId?: string;
 }) {
+  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [loading, setLoading] = useState(false);
   const [loadingError, setLoadingError] = useState("");
@@ -282,6 +382,22 @@ export function QuoteEditorDrawer({
   const [documents, setDocuments] = useState<QuoteDocumentItem[]>([]);
   const [confirmations, setConfirmations] = useState<QuoteConfirmationItem[]>([]);
   const [documentBusy, setDocumentBusy] = useState(false);
+  const [letterheadOptions, setLetterheadOptions] = useState<QuoteLetterheadOption[]>([]);
+  const [defaultLetterheadId, setDefaultLetterheadId] = useState<string | null>(null);
+  const [letterheadLoading, setLetterheadLoading] = useState(false);
+  const [selectedLetterheadId, setSelectedLetterheadId] = useState("");
+  const [contactMembers, setContactMembers] = useState<QuoteContactMemberOption[]>([]);
+  const [contactKeyword, setContactKeyword] = useState("");
+  const [selectedContactUserId, setSelectedContactUserId] = useState("");
+  const [customerInfo, setCustomerInfo] = useState<QuoteCustomerInfo>(emptyCustomerInfo);
+  const [customerTouched, setCustomerTouched] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [discardOpen, setDiscardOpen] = useState(false);
+  /** 点击提交审批后开启：含中文的对外字段显示错误高亮，改为英文后自动消失 */
+  const [outwardCheckArmed, setOutwardCheckArmed] = useState(false);
+  const baselineRef = useRef("");
 
   // 打开时重置并按需加载详情；关闭不保留上一次的编辑内容
   useEffect(() => {
@@ -298,18 +414,34 @@ export function QuoteEditorDrawer({
     setImportError("");
     setImportOpen(false);
     setProductPickerOpen(false);
+    setRejectOpen(false);
+    setRejectReason("");
+    setDiscardOpen(false);
+    setCustomerTouched(false);
+    setContactKeyword("");
+    setSelectedContactUserId("");
     setLoading(true);
+    setLetterheadLoading(true);
 
     (async () => {
       try {
-        const [formOptions, quoteDetail] = await Promise.all([
+        const [formOptions, letterheadData, quoteDetail, contactMemberList] = await Promise.all([
           loadQuoteFormOptions(),
+          loadQuoteLetterheads().catch(() => ({ letterheads: [], defaultId: null })),
           quoteId ? loadQuoteDetail(quoteId) : Promise.resolve(null),
+          loadQuoteContactMembers().catch(() => [] as QuoteContactMemberOption[]),
         ]);
         if (cancelled) {
           return;
         }
         setOptions(formOptions);
+        const letterheadList = letterheadData.letterheads;
+        const firstActive = letterheadList.find((item) => item.status === "active") ?? null;
+        const fallbackLetterheadId = letterheadData.defaultId ?? firstActive?.id ?? "";
+        setLetterheadOptions(letterheadList);
+        setDefaultLetterheadId(letterheadData.defaultId);
+        setContactMembers(contactMemberList);
+
         if (quoteId) {
           if (!quoteDetail) {
             setLoadingError("报价单不存在或你无权查看");
@@ -320,7 +452,7 @@ export function QuoteEditorDrawer({
           setDetail(quoteDetail);
           setDocuments(quoteDetail.documents);
           setConfirmations(quoteDetail.confirmations);
-          setHeader({
+          const nextHeader: HeaderState = {
             quoteDate: quoteDetail.quoteDate,
             validUntil: quoteDetail.validUntil,
             accountId: quoteDetail.accountId,
@@ -340,19 +472,79 @@ export function QuoteEditorDrawer({
             bankAccount: quoteDetail.bankAccount,
             bankName: quoteDetail.bankName,
             remark: quoteDetail.remark,
-          });
-          setItems(quoteDetail.items.length > 0 ? toEditable(quoteDetail) : [emptyItem()]);
+            additionalLabel: quoteDetail.additionalLabel,
+            additionalAmount: quoteDetail.additionalAmount,
+          };
+          const nextItems = quoteDetail.items.length > 0 ? toEditable(quoteDetail) : [emptyItem()];
+          setHeader(nextHeader);
+          setItems(nextItems);
           const contactList = await loadQuoteContacts(quoteDetail.accountId).catch(() => []);
-          if (!cancelled) {
-            setContacts(contactList);
+          if (cancelled) {
+            return;
           }
+          setContacts(contactList);
+
+          // 客户信息：本单据值优先，空字段回退当前客户 / 联系人档案
+          const account = formOptions.accounts.find((item) => item.id === quoteDetail.accountId);
+          const contact = contactList.find((item) => item.id === quoteDetail.contactId);
+          const nextCustomer = fillCustomerFallback(
+            quoteDetail.customerInfo,
+            account?.name ?? "",
+            contact,
+          );
+          setCustomerInfo(nextCustomer);
+
+          // 抬头：优先已保存的来源抬头；来源已删除时展示「历史快照」
+          const sourceId = quoteDetail.letterhead.sourceId ?? "";
+          const sourceExists =
+            Boolean(sourceId) && letterheadList.some((item) => item.id === sourceId);
+          const nextLetterheadId = sourceExists
+            ? sourceId
+            : quoteDetail.letterhead.snapshot
+              ? SNAPSHOT_LETTERHEAD
+              : fallbackLetterheadId;
+          setSelectedLetterheadId(nextLetterheadId);
+
+          // 对外联系方式：优先已固化的成员，其次本人，最后回退第一个可选项
+          const snapshotContactId = quoteDetail.letterhead.snapshot?.contactUserId ?? "";
+          const nextContactId =
+            [snapshotContactId, currentUserId, contactMemberList[0]?.id ?? ""].find(
+              (id) => Boolean(id) && contactMemberList.some((member) => member.id === id),
+            ) ?? "";
+          setSelectedContactUserId(nextContactId);
+
+          baselineRef.current = draftSignature(
+            nextHeader,
+            nextItems,
+            nextCustomer,
+            nextLetterheadId,
+            nextContactId,
+          );
         } else {
           setDetail(null);
           setDocuments([]);
           setConfirmations([]);
-          setHeader(emptyHeader());
-          setItems([emptyItem()]);
+          const nextHeader = emptyHeader();
+          const nextItems = [emptyItem()];
+          const nextCustomer = emptyCustomerInfo();
+          setHeader(nextHeader);
+          setItems(nextItems);
           setContacts([]);
+          setCustomerInfo(nextCustomer);
+          setSelectedLetterheadId(fallbackLetterheadId);
+          // L3 / L2 默认选中本人；L1 默认本人（不存在时回退第一个可选项）
+          const nextContactId =
+            [currentUserId, contactMemberList[0]?.id ?? ""].find(
+              (id) => Boolean(id) && contactMemberList.some((member) => member.id === id),
+            ) ?? "";
+          setSelectedContactUserId(nextContactId);
+          baselineRef.current = draftSignature(
+            nextHeader,
+            nextItems,
+            nextCustomer,
+            fallbackLetterheadId,
+            nextContactId,
+          );
         }
       } catch (error) {
         if (!cancelled) {
@@ -361,6 +553,7 @@ export function QuoteEditorDrawer({
       } finally {
         if (!cancelled) {
           setLoading(false);
+          setLetterheadLoading(false);
         }
       }
     })();
@@ -370,36 +563,44 @@ export function QuoteEditorDrawer({
     };
   }, [open, quoteId]);
 
-  // 抽屉打开时锁定页面滚动
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [open]);
-
-  // Esc 关闭（提交中不响应）
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !pending) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, pending, onClose]);
+  // 抽屉模式的锁滚动与 Esc 关闭由共享 Drawer/Overlay 统一处理（整页模式不锁滚动）
 
   const total = useMemo(
     () => Math.round(items.reduce((sum, item) => sum + lineAmount(item), 0) * 100) / 100,
     [items],
   );
+
+  // 当前值与初始值比较，得出是否有未保存改动
+  const dirtySignature = useMemo(
+    () => draftSignature(header, items, customerInfo, selectedLetterheadId, selectedContactUserId),
+    [header, items, customerInfo, selectedLetterheadId, selectedContactUserId],
+  );
+  const dirty =
+    !loading && !loadingError && baselineRef.current !== "" && baselineRef.current !== dirtySignature;
+
+  // 整页模式：表单有改动且未保存时拦截浏览器关闭 / 刷新
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  function requestClose() {
+    if (pending) {
+      return;
+    }
+    if (dirty) {
+      setDiscardOpen(true);
+      return;
+    }
+    router.push("/crm/quotes");
+  }
 
   function updateItem(index: number, patch: Partial<EditableItem>) {
     setItems((current) =>
@@ -421,6 +622,13 @@ export function QuoteEditorDrawer({
 
   async function changeAccount(accountId: string) {
     setHeader((current) => ({ ...current, accountId, contactId: "" }));
+    const account = options.accounts.find((item) => item.id === accountId);
+    if (account?.name) {
+      setCustomerInfo((current) => ({ ...current, companyName: account.name }));
+    }
+    if (customerTouched) {
+      toast("已按新客户更新客户信息，可在本单据内继续修改", "info");
+    }
     if (!accountId) {
       setContacts([]);
       return;
@@ -430,6 +638,84 @@ export function QuoteEditorDrawer({
     } catch {
       setContacts([]);
     }
+  }
+
+  function changeContact(contactId: string) {
+    setHeader((current) => ({ ...current, contactId }));
+    const contact = contacts.find((item) => item.id === contactId);
+    if (!contact) {
+      return;
+    }
+    setCustomerInfo((current) => ({
+      ...current,
+      contactName: contact.name,
+      email: contact.email || current.email,
+    }));
+    if (customerTouched) {
+      toast("已按新联系人更新客户信息，可在本单据内继续修改", "info");
+    }
+  }
+
+  function updateCustomer(patch: Partial<QuoteCustomerInfo>) {
+    setCustomerTouched(true);
+    setCustomerInfo((current) => ({ ...current, ...patch }));
+  }
+
+  /** 审批动作完成后重新拉取详情，刷新状态徽标与审批历史 */
+  async function reloadDetail(): Promise<void> {
+    if (!detail?.id) {
+      return;
+    }
+    const next = await loadQuoteDetail(detail.id).catch(() => null);
+    if (next) {
+      setDetail(next);
+      setDocuments(next.documents);
+      setConfirmations(next.confirmations);
+    }
+  }
+
+  function runApproval(action: "submit" | "withdraw" | "approve" | "reject", note = "") {
+    if (!detail?.id || approvalBusy) {
+      return;
+    }
+    if (action === "submit") {
+      // 对外英文报价单字段不允许含中文：前端先拦一次，服务端提交接口会再校验库内数据
+      if (outwardIssues.length > 0) {
+        setOutwardCheckArmed(true);
+        toast(outwardChineseMessage(outwardIssues), "error");
+        focusOutwardIssue(outwardIssues[0].key);
+        return;
+      }
+      setOutwardCheckArmed(false);
+    }
+    setApprovalBusy(true);
+    (async () => {
+      try {
+        const result =
+          action === "submit"
+            ? await submitQuoteForApproval(detail.id)
+            : action === "withdraw"
+              ? await withdrawQuoteApproval(detail.id)
+              : await decideQuoteApproval(detail.id, action === "approve", note);
+        toast(result.message, result.ok ? "success" : "error");
+        if (action === "submit" && !result.ok && result.message.includes("对外英文内容包含中文")) {
+          // 服务端命中的中文与本地状态一致：打开高亮并聚焦首个出错字段
+          setOutwardCheckArmed(true);
+          if (outwardIssues[0]) {
+            focusOutwardIssue(outwardIssues[0].key);
+          }
+        }
+        if (result.ok) {
+          setRejectOpen(false);
+          await reloadDetail();
+          router.refresh();
+        }
+      } catch (error) {
+        toast(error instanceof Error ? error.message : "审批操作失败", "error");
+      } finally {
+        setApprovalBusy(false);
+      }
+    })();
   }
 
   async function searchProducts() {
@@ -584,6 +870,10 @@ export function QuoteEditorDrawer({
     const payload = {
       id: detail?.id,
       ...header,
+      // 历史快照对应的抬头已被删除时传空，由服务端回退组织默认抬头
+      letterheadId: selectedLetterheadId === SNAPSHOT_LETTERHEAD ? "" : selectedLetterheadId,
+      contactUserId: selectedContactUserId,
+      customerInfo,
       items: filled.map<QuoteItemInput>((item) => ({
         id: item.id,
         productId: item.productId,
@@ -625,8 +915,75 @@ export function QuoteEditorDrawer({
         toast(result.message, "error");
         return;
       }
-      toast(result.message);
-      onSaved(result.quoteId ?? "", result.message);
+      const resetNote = result.approvalReset
+        ? "；报价内容已变更，审批状态已重置，请重新提交审批后再发送"
+        : "";
+      toast(`${result.message}${resetNote}`);
+      const savedId = result.quoteId ?? detail?.id ?? "";
+      baselineRef.current = dirtySignature;
+      if (!detail?.id && savedId) {
+        router.replace(`/crm/quotes/${savedId}/edit`);
+        return;
+      }
+      if (savedId) {
+        const next = await loadQuoteDetail(savedId).catch(() => null);
+        if (next) {
+          setDetail(next);
+          setDocuments(next.documents);
+          setConfirmations(next.confirmations);
+        }
+      }
+      router.refresh();
+    });
+  }
+
+  // 对外英文内容实时检测：提交审批被拦截时按 key 高亮对应输入框
+  const outwardIssues = useMemo(
+    () =>
+      collectOutwardChineseIssues(
+        {
+          priceTermNote: header.priceTermNote,
+          paymentTerm: header.paymentTerm,
+          portLoading: header.portLoading,
+          portDestination: header.portDestination,
+          remark: header.remark,
+        },
+        items.map((item, index) => ({
+          lineNo: index + 1,
+          nameEn: item.nameEn,
+          nameCn: item.nameCn,
+          specCn: item.specCn,
+          material: item.material,
+          cartonSpec: item.cartonSpec,
+          leadTime: item.leadTime,
+          remark: item.remark,
+        })),
+        { address: customerInfo.address, country: customerInfo.country },
+      ),
+    [header, items, customerInfo],
+  );
+  const outwardIssueKeys = useMemo(
+    () => new Set(outwardIssues.map((issue) => issue.key)),
+    [outwardIssues],
+  );
+  const hasOutwardIssue = (key: string) => outwardCheckArmed && outwardIssueKeys.has(key);
+
+  // 全部改成英文后自动撤销错误态
+  useEffect(() => {
+    if (outwardCheckArmed && outwardIssues.length === 0) {
+      setOutwardCheckArmed(false);
+    }
+  }, [outwardCheckArmed, outwardIssues.length]);
+
+  /** 滚动并聚焦到第一个出错字段（非阻塞，不打断当前页面） */
+  function focusOutwardIssue(key: string) {
+    window.requestAnimationFrame(() => {
+      const element = document.querySelector<HTMLElement>(`[data-outward-field="${key}"]`);
+      if (!element) {
+        return;
+      }
+      element.scrollIntoView({ behavior: "smooth", block: "center" });
+      element.focus({ preventScroll: true });
     });
   }
 
@@ -634,46 +991,409 @@ export function QuoteEditorDrawer({
     return null;
   }
 
+  /** 表格单元格：紧凑尺寸 + 行内编辑外观，配色与状态取自统一控件变量 */
   const cellInput =
-    "w-full rounded-lg border-0 bg-transparent px-1.5 py-1 text-[12px] text-zinc-900 outline-none transition-colors hover:bg-apple-canvas focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+    "ui-control ui-control-sm ui-control-inline h-auto w-full py-1";
+  const outwardErrorField =
+    "!border-rose-400 !bg-rose-50/60 ring-2 ring-rose-300/60 focus:!border-rose-500 focus:ring-rose-300/70";
+  const outwardErrorCell = "!bg-rose-50/70 ring-1 ring-inset ring-rose-400";
   const th =
     "whitespace-nowrap border-b border-black/[0.06] bg-white px-2 py-2 text-left text-[11px] font-semibold text-zinc-500";
 
-  return (
-    <div className="fixed inset-0 z-editor" role="dialog" aria-modal="true" aria-label="报价单编辑">
+  // 审批状态与可用入口（服务端仍会再次校验身份与等级）
+  const approvalStatus = detail?.approvalStatus ?? "draft";
+  const approvalBadge = APPROVAL_BADGE[approvalStatus] ?? APPROVAL_BADGE.draft;
+  const requiredApproverLevel =
+    detail?.submittedLevel === "L3" ? "L2" : detail?.submittedLevel === "L2" ? "L1" : "";
+  const isSubmitter = Boolean(
+    detail?.submittedByName && currentUserName && detail.submittedByName === currentUserName,
+  );
+  const canSubmitApproval =
+    Boolean(detail) && (approvalStatus === "draft" || approvalStatus === "rejected");
+  const canWithdrawApproval =
+    approvalStatus === "pending" && (isSubmitter || currentUserLevel === "L1");
+  const canDecideApproval =
+    approvalStatus === "pending" &&
+    Boolean(requiredApproverLevel) &&
+    currentUserLevel === requiredApproverLevel &&
+    !isSubmitter;
+
+  // 信纸预览：历史快照优先，其次当前下拉选中的抬头；对外联系方式实时取所选成员
+  const snapshot = detail?.letterhead.snapshot ?? null;
+  const selectedLetterhead =
+    letterheadOptions.find((item) => item.id === selectedLetterheadId) ?? null;
+  const selectedContact = contactMembers.find((item) => item.id === selectedContactUserId) ?? null;
+  const previewContact = selectedContact
+    ? {
+        contactName: selectedContact.name,
+        contactEmail: selectedContact.email,
+        contactPhone: selectedContact.phone,
+      }
+    : {
+        contactName: snapshot?.contactName ?? "",
+        contactEmail: snapshot?.contactEmail ?? "",
+        contactPhone: snapshot?.contactPhone ?? "",
+      };
+  const previewLetterhead =
+    selectedLetterheadId === SNAPSHOT_LETTERHEAD && snapshot
+      ? {
+          companyName: snapshot.companyName,
+          address: snapshot.address,
+          website: snapshot.website,
+          logoKey: snapshot.logoKey,
+          ...previewContact,
+        }
+      : selectedLetterhead
+        ? {
+            companyName: selectedLetterhead.companyName,
+            address: selectedLetterhead.address,
+            website: selectedLetterhead.website,
+            logoKey: selectedLetterhead.logoKey,
+            ...previewContact,
+          }
+        : null;
+  const contactSelectOptions = contactMembers
+    .filter((member) => {
+      const keyword = currentUserLevel === "L1" ? contactKeyword.trim().toLowerCase() : "";
+      if (!keyword) {
+        return true;
+      }
+      return (
+        member.name.toLowerCase().includes(keyword) ||
+        member.email.toLowerCase().includes(keyword) ||
+        member.departmentName.toLowerCase().includes(keyword)
+      );
+    })
+    .map((member) => ({
+      value: member.id,
+      label: `${member.name}${member.email ? ` · ${member.email}` : ""}${
+        member.phone ? ` · ${member.phone}` : ""
+      }`,
+    }));
+  if (selectedContactUserId && !contactSelectOptions.some((item) => item.value === selectedContactUserId)) {
+    if (selectedContact) {
+      contactSelectOptions.unshift({
+        value: selectedContact.id,
+        label: `${selectedContact.name}${selectedContact.email ? ` · ${selectedContact.email}` : ""}`,
+      });
+    }
+  }
+  if (contactSelectOptions.length === 0) {
+    contactSelectOptions.push({ value: "", label: "暂无可选成员" });
+  }
+  const previewItems = items
+    .filter(
+      (item) =>
+        item.productCode.trim() || item.nameCn.trim() || item.nameEn.trim() || item.unitPrice.trim(),
+    )
+    .map((item, index) => ({
+      lineNo: index + 1,
+      productCode: item.productCode,
+      customerSku: item.customerSku,
+      model: item.model,
+      hsCode: item.hsCode,
+      nameEn: item.nameEn,
+      nameCn: item.nameCn,
+      specCn: item.specCn,
+      cartonSpec: item.cartonSpec,
+      leadTime: item.leadTime,
+      qty: item.qty,
+      unit: item.unit,
+      unitPrice: item.unitPrice,
+      amount: lineAmount(item).toFixed(2),
+    }));
+  const additionalValue = Number(header.additionalAmount) || 0;
+  const grandTotal = Math.round((total + additionalValue) * 100) / 100;
+  const letterheadSelectOptions = letterheadOptions.map((item) => ({
+    value: item.id,
+    label: `${item.name}${item.companyName ? ` · ${item.companyName}` : ""}${
+      item.isDefault ? "（默认）" : ""
+    }${item.status === "inactive" ? "（已停用）" : ""}`,
+  }));
+  if (snapshot && !letterheadOptions.some((item) => item.id === snapshot.letterheadId)) {
+    letterheadSelectOptions.push({
+      value: SNAPSHOT_LETTERHEAD,
+      label: `历史快照 · ${snapshot.name || snapshot.companyName || "已删除抬头"}`,
+    });
+  }
+  if (letterheadSelectOptions.length === 0) {
+    letterheadSelectOptions.push({ value: "", label: "暂无可用抬头" });
+  }
+  const letterheadWarning =
+    !quoteId && !letterheadLoading && (letterheadOptions.length === 0 || !defaultLetterheadId);
+
+  // 整页模式顶部导出与发送入口：未保存先提示保存，未审批通过禁止发送
+  const exportQuoteFile = (kind: "pdf" | "xlsx") => {
+    const id = detail?.id ?? quoteId ?? "";
+    if (!id) {
+      toast("请先保存报价单后再导出", "error");
+      return;
+    }
+    window.open(`/api/crm/quotes/${id}/export/${kind}`, "_blank", "noopener,noreferrer");
+  };
+  const canSendQuote = approvalStatus === "approved" || currentUserLevel === "L1";
+  const openQuoteMailCompose = () => {
+    const id = detail?.id ?? quoteId ?? "";
+    if (!id) {
+      toast("请先保存报价单后再发送报价邮件", "error");
+      return;
+    }
+    // 未审批不可发送；L1 例外（服务端发送接口会再校验）
+    if (!canSendQuote) {
+      toast("报价单尚未通过审批，请先提交审批并通过后再发送（L1 可直接发送）", "error");
+      return;
+    }
+    window.open(`/crm/mail/compose?quoteId=${id}`, "_blank", "noopener,noreferrer");
+  };
+
+  const pageHeader = (
+    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[0.05] pb-4">
+      <div className="min-w-0">
+        <Link
+          href="/crm/quotes"
+          onClick={(event) => {
+            if (dirty) {
+              event.preventDefault();
+              setDiscardOpen(true);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-[12px] font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          返回报价单列表
+        </Link>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            {detail ? `编辑报价单 ${detail.code}` : quoteId ? "编辑报价单" : "新建报价单"}
+          </h1>
+          <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
+        </div>
+        <p className="mt-1 text-[12px] text-zinc-500">
+          {detail
+            ? `状态 ${detail.status} · 第 ${detail.revisionNo} 版；非草稿保存会自动留存历史版本`
+            : "保存后生成报价单号；明细价格只对当前报价单生效，不回写产品档案"}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btnGhost} onClick={() => exportQuoteFile("pdf")}>
+          <Download className="h-3.5 w-3.5" />
+          导出 PDF
+        </button>
+        <button type="button" className={btnGhost} onClick={() => exportQuoteFile("xlsx")}>
+          <FileSpreadsheet className="h-3.5 w-3.5" />
+          导出 Excel
+        </button>
+        <button
+          type="button"
+          className={`${btnBlue} ${canSendQuote ? "" : "cursor-not-allowed opacity-50"}`}
+          aria-disabled={!canSendQuote}
+          title={canSendQuote ? "打开写邮件页发送报价" : "未通过审批不可发送（L1 例外）"}
+          onClick={openQuoteMailCompose}
+        >
+          <Send className="h-3.5 w-3.5" />
+          发送报价邮件
+        </button>
+      </div>
+    </header>
+  );
+
+  const footerActions = (
+    <>
+      <button type="button" className={btnGhost} onClick={requestClose} disabled={pending}>
+        取消
+      </button>
       <button
         type="button"
-        aria-label="关闭报价编辑"
-        className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-        onClick={() => {
-          if (!pending) onClose();
-        }}
-      />
-      <aside className="absolute inset-y-0 right-0 flex w-full max-w-6xl animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] motion-reduce:animate-none sm:rounded-l-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-          <div>
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900">
-              {detail ? `编辑报价 ${detail.code}` : "新建报价"}
-            </h2>
-            <p className="mt-0.5 text-[11px] text-zinc-500">
-              {detail
-                ? `状态 ${detail.status} · 第 ${detail.revisionNo} 版；非草稿保存会自动留存历史版本`
-                : "保存后生成报价单号；明细价格只对当前报价单生效，不回写产品档案"}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (!pending) onClose();
+        className={btnBlue}
+        onClick={submit}
+        disabled={pending || loading || Boolean(loadingError) || approvalBusy}
+      >
+        {pending ? "保存中…" : "保存报价"}
+      </button>
+    </>
+  );
+
+  // 抽屉内嵌套的弹窗必须渲染在遮罩层内、面板之外（层级高于 z-editor 面板），
+  // 整页模式下作为 Drawer 的兄弟节点渲染。
+  const overlayModals = (
+    <>
+      <Modal
+        open={productPickerOpen}
+        title="从产品库选择"
+        description="点击「添加」把产品带入明细，可连续添加多个"
+        onClose={() => setProductPickerOpen(false)}
+        footer={
+          <button type="button" className={btnGhost} onClick={() => setProductPickerOpen(false)}>
+            完成
+          </button>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={`${input} max-w-md`}
+            placeholder="产品代码 / 名称"
+            value={productKeyword}
+            onChange={(event) => setProductKeyword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void searchProducts();
+              }
             }}
-            aria-label="关闭"
-            className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-apple-canvas hover:text-zinc-700"
-          >
-            <X className="h-4 w-4" />
+          />
+          <button type="button" className={btnGhost} onClick={() => void searchProducts()}>
+            <Search className="h-4 w-4" />
+            搜索
           </button>
         </div>
+        <div className="mt-3 max-h-[46vh] overflow-y-auto rounded-xl border border-black/[0.06]">
+          {productSearching ? (
+            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">正在搜索…</p>
+          ) : productResults.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">
+              没有匹配的产品，换个关键词再试。
+            </p>
+          ) : (
+            <ul className="divide-y divide-black/[0.04]">
+              {productResults.map((product) => (
+                <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-zinc-900">
+                      {product.code} · {product.nameCn || product.name}
+                    </p>
+                    <p className="truncate text-[11px] text-zinc-500">
+                      {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-[12px] tabular-nums text-zinc-600">
+                    {product.refPrice ? `${product.currency} ${product.refPrice}` : "—"}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-lg bg-apple-blue px-2.5 py-1 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
+                    onClick={() => appendProduct(product)}
+                  >
+                    添加
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Modal>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+      <Modal
+        open={importOpen}
+        title="批量导入明细"
+        description="每行一条，支持制表符或逗号分隔；列顺序见下方说明"
+        onClose={() => setImportOpen(false)}
+        footer={
+          <>
+            <button type="button" className={btnGhost} onClick={() => setImportOpen(false)}>
+              取消
+            </button>
+            <button type="button" className={btnBlue} onClick={importRows}>
+              导入
+            </button>
+          </>
+        }
+      >
+        <p className="rounded-xl bg-apple-canvas px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
+          列顺序：{IMPORT_COLUMNS.join(" / ")}。单价与数量必填，其余可留空。
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <label className={`${btnGhost} cursor-pointer`}>
+            选择 CSV / TSV 文件
+            <input
+              type="file"
+              accept=".csv,.tsv,.txt"
+              className="hidden"
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                if (!file) {
+                  return;
+                }
+                setImportText(await file.text());
+                event.target.value = "";
+              }}
+            />
+          </label>
+          <span className="text-[11px] text-zinc-400">或直接在下方粘贴</span>
+        </div>
+        <textarea
+          className={`${input} mt-3 min-h-[180px] resize-y font-mono text-[12px]`}
+          placeholder={"P001\tS-100\t85183000\t蓝牙耳机\tBluetooth Earphone\t入耳式\tPCS\t3.50\t1000\t"}
+          value={importText}
+          onChange={(event) => {
+            setImportText(event.target.value);
+            setImportError("");
+          }}
+        />
+        {importError ? <p className="mt-2 text-[12px] text-rose-600">{importError}</p> : null}
+      </Modal>
+
+      {/* 驳回：页内确认 + 必填原因，不使用原生阻塞弹窗 */}
+      <ConfirmDialog
+        open={rejectOpen}
+        title="驳回报价单"
+        description="驳回后报价单回到待提交状态，提交人可修改后重新提交。"
+        confirmLabel="确认驳回"
+        cancelLabel="取消"
+        danger
+        pending={approvalBusy}
+        confirmDisabled={!rejectReason.trim()}
+        onCancel={() => {
+          if (!approvalBusy) {
+            setRejectOpen(false);
+          }
+        }}
+        onConfirm={() => runApproval("reject", rejectReason)}
+      >
+        <label className="mt-3 block">
+          <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+            驳回原因 *
+          </span>
+          <textarea
+            className={`${input} min-h-[88px] resize-y`}
+            maxLength={500}
+            value={rejectReason}
+            placeholder="请填写驳回原因，提交人会在审批历史中看到"
+            onChange={(event) => setRejectReason(event.target.value)}
+          />
+        </label>
+      </ConfirmDialog>
+
+      {/* 整页模式离开确认：放弃未保存的修改 */}
+      <ConfirmDialog
+        open={discardOpen}
+        title="放弃未保存的修改"
+        description="当前报价单有未保存的修改，返回列表后将丢失这些内容。"
+        confirmLabel="放弃修改"
+        cancelLabel="继续编辑"
+        danger
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          toast("已放弃未保存的修改", "info");
+          router.push("/crm/quotes");
+        }}
+      />
+    </>
+  );
+
+  return (
+    <Drawer
+      presentation="inline"
+      header={pageHeader}
+      onClose={requestClose}
+      pending={pending}
+      inlineClassName="mx-auto w-full max-w-[1560px] px-4 py-4"
+      panelClassName="min-w-0"
+      contentClassName="pt-4"
+      footerClassName="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-black/[0.06] bg-white/95 px-4 py-3 shadow-card backdrop-blur"
+      footer={footerActions}
+      overlayChildren={overlayModals}
+    >
           {loading ? (
             <SkeletonGroup label="正在加载报价" className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-4">
@@ -689,9 +1409,205 @@ export function QuoteEditorDrawer({
             </p>
           ) : (
             <>
-              <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
-                <label>
-                  <span className={fieldLabel}>报价日期 *</span>
+              {letterheadWarning ? (
+                <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-relaxed text-amber-700">
+                  请先在组织架构-企业设置配置公司抬头，否则无法保存报价单。
+                </div>
+              ) : null}
+
+              <section className="mb-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">审批状态</h3>
+                  <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
+                  {approvalStatus === "pending" ? (
+                    <span className={meta}>
+                      {requiredApproverLevel ? `等待 ${requiredApproverLevel} 审批` : "等待上级审批"}
+                      {detail?.submittedByName ? ` · 提交人 ${detail.submittedByName}` : ""}
+                    </span>
+                  ) : null}
+                  {approvalStatus === "approved" ? (
+                    <span className={meta}>
+                      {detail?.approvedByName ? `${detail.approvedByName} 已通过` : "审批已通过"}
+                    </span>
+                  ) : null}
+                  {approvalStatus === "rejected" ? (
+                    <span className="text-[11px] text-rose-600">
+                      驳回原因：{detail?.rejectReason || "未填写"}
+                    </span>
+                  ) : null}
+                  {!detail ? <span className={meta}>保存报价单后可提交审批</span> : null}
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {canSubmitApproval ? (
+                      <button
+                        type="button"
+                        className={btnBlue}
+                        disabled={approvalBusy}
+                        onClick={() => runApproval("submit")}
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        提交审批
+                      </button>
+                    ) : null}
+                    {canWithdrawApproval ? (
+                      <button
+                        type="button"
+                        className={btnGhost}
+                        disabled={approvalBusy}
+                        onClick={() => runApproval("withdraw")}
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        撤回审批
+                      </button>
+                    ) : null}
+                    {canDecideApproval ? (
+                      <>
+                        <button
+                          type="button"
+                          className={btnBlue}
+                          disabled={approvalBusy}
+                          onClick={() => runApproval("approve")}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          通过
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-4 py-2 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-40"
+                          disabled={approvalBusy}
+                          onClick={() => {
+                            setRejectReason("");
+                            setRejectOpen(true);
+                          }}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          驳回
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                {detail ? (
+                  <div className="px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                      审批历史
+                    </p>
+                    {detail.approvalLogs.length === 0 ? (
+                      <p className="mt-1 text-[12px] text-zinc-400">还没有审批记录。</p>
+                    ) : (
+                      <ul className="mt-2 space-y-2">
+                        {detail.approvalLogs.map((log) => (
+                          <li key={log.id} className="text-[12px] text-zinc-700">
+                            <span className="font-medium text-zinc-900">
+                              {APPROVAL_ACTION_LABEL[log.action] ?? log.action}
+                            </span>
+                            {log.actorName ? ` · ${log.actorName}` : ""}
+                            {log.actorLevel ? `（${log.actorLevel}）` : ""}
+                            <span className="text-zinc-400"> · {formatDateTime(log.createdAt)}</span>
+                            {log.note ? (
+                              <p className="mt-0.5 text-[11px] text-zinc-500">{log.note}</p>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+
+              <section className="mb-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">公司抬头 / 对外信纸</h3>
+                  <span className={meta}>抬头 + 对外联系方式 · 保存后固化到本单据快照</span>
+                </div>
+                <div className="grid gap-3 px-3.5 py-3.5 xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
+                  <div>
+                    <label className="block">
+                      <span className={fieldLabel}>公司抬头</span>
+                      <Select
+                        field
+                        className="w-full"
+                        value={selectedLetterheadId}
+                        onValueChange={setSelectedLetterheadId}
+                        disabled={letterheadLoading}
+                        options={letterheadSelectOptions}
+                      />
+                    </label>
+                    <label className="mt-3 block">
+                      <span className={fieldLabel}>对外联系方式</span>
+                      {currentUserLevel === "L1" ? (
+                        <input
+                          className={`${input} mb-2`}
+                          placeholder="按姓名 / 邮箱检索成员"
+                          value={contactKeyword}
+                          onChange={(event) => setContactKeyword(event.target.value)}
+                        />
+                      ) : null}
+                      <Select
+                        field
+                        className="w-full"
+                        value={selectedContactUserId}
+                        onValueChange={setSelectedContactUserId}
+                        disabled={contactMembers.length === 0}
+                        options={contactSelectOptions}
+                      />
+                    </label>
+                    {selectedContact ? (
+                      <p className={`${meta} mt-2 leading-relaxed`}>
+                        带出邮箱与电话：{selectedContact.email || "未配置邮箱"} ·{" "}
+                        {selectedContact.phone || "未配置电话"}
+                      </p>
+                    ) : (
+                      <p className={`${meta} mt-2 leading-relaxed text-amber-600`}>
+                        还没有可选的对外联系方式，请先在员工管理维护在岗成员。
+                      </p>
+                    )}
+                    <p className={`${meta} mt-2 leading-relaxed`}>
+                      仅固化到本报价单快照，不修改公司抬头与员工主档。
+                    </p>
+                    <p className={`${meta} mt-1 leading-relaxed`}>
+                      {currentUserLevel === "L1"
+                        ? "L1 可选择当前租户全部在岗成员。"
+                        : currentUserLevel === "L2"
+                          ? "L2 可选择本人或同部门的 L3 成员。"
+                          : "L3 仅可选择本人。"}
+                    </p>
+                    <p className={`${meta} mt-1 leading-relaxed text-amber-600`}>
+                      敏感的内部字段（成本、利润率、内部锁汇）不会出现在对外信纸上。
+                    </p>
+                  </div>
+                  <div className="min-w-0 max-h-[420px] overflow-y-auto pr-1">
+                    <QuoteLetterheadPreview
+                      letterhead={previewLetterhead}
+                      customer={customerInfo}
+                      quoteCode={detail?.code}
+                      quoteDate={header.quoteDate}
+                      validUntil={header.validUntil}
+                      items={previewItems}
+                      currency={header.currency}
+                      subtotal={total.toFixed(2)}
+                      additionalLabel={header.additionalLabel}
+                      additionalAmount={header.additionalAmount}
+                      total={grandTotal.toFixed(2)}
+                      priceTerm={header.priceTerm}
+                      priceTermNote={header.priceTermNote}
+                      paymentTerm={header.paymentTerm}
+                      portLoading={header.portLoading}
+                      portDestination={header.portDestination}
+                      remark={header.remark}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="mb-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">报价信息与贸易条款</h3>
+                  <span className={meta}>录单信息 · 标记「英文」的字段会出现在对外信纸</span>
+                </div>
+                <div className="px-4 py-4">
+                  <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+                    <label>
+                      <span className={fieldLabel}>报价日期 *</span>
                   <input
                     type="date"
                     className={input}
@@ -736,9 +1652,7 @@ export function QuoteEditorDrawer({
                     field
                     className="w-full"
                     value={header.contactId}
-                    onValueChange={(value) =>
-                      setHeader((current) => ({ ...current, contactId: value }))
-                    }
+                    onValueChange={changeContact}
                     options={[
                       { value: "", label: header.accountId ? "不指定联系人" : "先选择客户" },
                       ...contacts.map((contact) => ({
@@ -838,8 +1752,15 @@ export function QuoteEditorDrawer({
                     />
                   </label>
                 ) : null}
-                <label>
-                  <span className={fieldLabel}>价格条款</span>
+                  </div>
+                  <div className="my-4 h-px bg-black/[0.04]" />
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <h4 className="text-[12px] font-semibold text-zinc-700">贸易与付款条款</h4>
+                    <span className={meta}>贸易 / 付款 / 港口 / 银行信息</span>
+                  </div>
+                  <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+                    <label>
+                      <span className={fieldLabel}>价格条款</span>
                   <Select
                     field
                     className="w-full"
@@ -854,10 +1775,14 @@ export function QuoteEditorDrawer({
                   />
                 </label>
                 <label>
-                  <span className={fieldLabel}>价格条款说明</span>
+                  <span className={fieldLabel}>价格条款说明（英文）</span>
                   <input
-                    className={input}
+                    className={`${input} ${
+                      hasOutwardIssue("header:priceTermNote") ? outwardErrorField : ""
+                    }`}
+                    data-outward-field="header:priceTermNote"
                     maxLength={500}
+                    placeholder="e.g. FOB Shanghai"
                     value={header.priceTermNote}
                     onChange={(event) =>
                       setHeader((current) => ({ ...current, priceTermNote: event.target.value }))
@@ -865,10 +1790,14 @@ export function QuoteEditorDrawer({
                   />
                 </label>
                 <label>
-                  <span className={fieldLabel}>付款方式</span>
+                  <span className={fieldLabel}>付款方式（英文）</span>
                   <input
-                    className={input}
+                    className={`${input} ${
+                      hasOutwardIssue("header:paymentTerm") ? outwardErrorField : ""
+                    }`}
+                    data-outward-field="header:paymentTerm"
                     maxLength={120}
+                    placeholder="e.g. 30% T/T in advance"
                     value={header.paymentTerm}
                     onChange={(event) =>
                       setHeader((current) => ({ ...current, paymentTerm: event.target.value }))
@@ -876,10 +1805,14 @@ export function QuoteEditorDrawer({
                   />
                 </label>
                 <label>
-                  <span className={fieldLabel}>起运港</span>
+                  <span className={fieldLabel}>起运港（英文）</span>
                   <input
-                    className={input}
+                    className={`${input} ${
+                      hasOutwardIssue("header:portLoading") ? outwardErrorField : ""
+                    }`}
+                    data-outward-field="header:portLoading"
                     maxLength={120}
+                    placeholder="e.g. Ningbo, China"
                     value={header.portLoading}
                     onChange={(event) =>
                       setHeader((current) => ({ ...current, portLoading: event.target.value }))
@@ -887,10 +1820,14 @@ export function QuoteEditorDrawer({
                   />
                 </label>
                 <label>
-                  <span className={fieldLabel}>目的港</span>
+                  <span className={fieldLabel}>目的港（英文）</span>
                   <input
-                    className={input}
+                    className={`${input} ${
+                      hasOutwardIssue("header:portDestination") ? outwardErrorField : ""
+                    }`}
+                    data-outward-field="header:portDestination"
                     maxLength={120}
+                    placeholder="e.g. Hamburg, Germany"
                     value={header.portDestination}
                     onChange={(event) =>
                       setHeader((current) => ({ ...current, portDestination: event.target.value }))
@@ -920,22 +1857,100 @@ export function QuoteEditorDrawer({
                   />
                 </label>
                 <label className="md:col-span-2 xl:col-span-4">
-                  <span className={fieldLabel}>备注</span>
+                  <span className={fieldLabel}>备注（英文，如 MOQ 等）</span>
                   <textarea
-                    className={`${input} min-h-[64px] resize-y`}
+                    className={`${input} min-h-[64px] resize-y ${
+                      hasOutwardIssue("header:remark") ? outwardErrorField : ""
+                    }`}
+                    data-outward-field="header:remark"
                     maxLength={2000}
+                    placeholder="e.g. MOQ 500 pcs per color; lead time 25 days"
                     value={header.remark}
                     onChange={(event) =>
                       setHeader((current) => ({ ...current, remark: event.target.value }))
                     }
                   />
                 </label>
-              </div>
+                  </div>
+                </div>
+              </section>
 
-              <div className="mt-5 flex flex-wrap items-center gap-2">
-                <h3 className="text-[13px] font-semibold text-zinc-900">产品明细</h3>
-                <span className={meta}>{items.length} 行</span>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">客户信息（仅本单据）</h3>
+                  <span className={meta}>仅作用于本报价单，不修改客户主档</span>
+                </div>
+                <div className="grid gap-3.5 px-4 py-4 md:grid-cols-2 xl:grid-cols-3">
+                  <label>
+                    <span className={fieldLabel}>公司名称</span>
+                    <input
+                      className={input}
+                      maxLength={160}
+                      value={customerInfo.companyName}
+                      onChange={(event) => updateCustomer({ companyName: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span className={fieldLabel}>联系人</span>
+                    <input
+                      className={input}
+                      maxLength={80}
+                      value={customerInfo.contactName}
+                      onChange={(event) => updateCustomer({ contactName: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span className={fieldLabel}>邮箱</span>
+                    <input
+                      className={input}
+                      maxLength={160}
+                      value={customerInfo.email}
+                      onChange={(event) => updateCustomer({ email: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span className={fieldLabel}>电话</span>
+                    <input
+                      className={input}
+                      maxLength={60}
+                      value={customerInfo.phone}
+                      onChange={(event) => updateCustomer({ phone: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span className={fieldLabel}>国家 / 地区（英文）</span>
+                    <input
+                      className={`${input} ${
+                        hasOutwardIssue("customer:country") ? outwardErrorField : ""
+                      }`}
+                      data-outward-field="customer:country"
+                      maxLength={80}
+                      placeholder="e.g. Germany"
+                      value={customerInfo.country}
+                      onChange={(event) => updateCustomer({ country: event.target.value })}
+                    />
+                  </label>
+                  <label className="md:col-span-2 xl:col-span-1">
+                    <span className={fieldLabel}>地址（英文）</span>
+                    <input
+                      className={`${input} ${
+                        hasOutwardIssue("customer:address") ? outwardErrorField : ""
+                      }`}
+                      data-outward-field="customer:address"
+                      maxLength={300}
+                      placeholder="Street, City, Postal Code"
+                      value={customerInfo.address}
+                      onChange={(event) => updateCustomer({ address: event.target.value })}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">产品明细</h3>
+                  <span className={meta}>{items.length} 行 · 对外英文字段请用英文填写</span>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className="inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint"
@@ -974,10 +1989,10 @@ export function QuoteEditorDrawer({
                     />
                     包装与利润列
                   </label>
+                  </div>
                 </div>
-              </div>
-
-              <div className="mt-2 overflow-x-auto rounded-xl border border-black/[0.06]">
+                <div className="px-4 py-4">
+                  <div className="overflow-x-auto rounded-xl border border-black/[0.06]">
                 <table className="w-full min-w-[1500px] table-fixed border-collapse">
                   <thead>
                     <tr>
@@ -986,16 +2001,16 @@ export function QuoteEditorDrawer({
                       <th className={`${th} w-[110px]`}>客户方货号</th>
                       <th className={`${th} w-[100px]`}>海关代码</th>
                       <th className={`${th} w-[150px]`}>中文品名</th>
-                      <th className={`${th} w-[130px]`}>英文品名</th>
-                      <th className={`${th} w-[130px]`}>中文规格</th>
+                      <th className={`${th} w-[130px]`}>英文品名（对外）</th>
+                      <th className={`${th} w-[130px]`}>规格 / Spec（对外）</th>
                       {showExtra ? (
                         <>
                           <th className={`${th} w-[96px]`}>型号</th>
                           <th className={`${th} w-[96px]`}>材质</th>
                           <th className={`${th} w-[96px]`}>品牌</th>
-                          <th className={`${th} w-[92px]`}>交货期</th>
+                          <th className={`${th} w-[92px]`}>交货期（英文）</th>
                           <th className={`${th} w-[80px]`}>起订量</th>
-                          <th className={`${th} w-[96px]`}>箱规</th>
+                          <th className={`${th} w-[96px]`}>包装 / Packing（英文）</th>
                         </>
                       ) : null}
                       <th className={`${th} w-[64px]`}>单位</th>
@@ -1017,7 +2032,7 @@ export function QuoteEditorDrawer({
                           {canPrice ? <th className={`${th} w-[84px]`}>利润率 %</th> : null}
                         </>
                       ) : null}
-                      <th className={`${th} w-[120px]`}>备注</th>
+                      <th className={`${th} w-[120px]`}>备注（英文）</th>
                       <th
                         className={`${th} sticky right-0 z-[1] w-[96px] bg-white shadow-[-10px_0_12px_-12px_rgba(0,0,0,0.25)] text-center`}
                       >
@@ -1027,7 +2042,16 @@ export function QuoteEditorDrawer({
                   </thead>
                   <tbody>
                     {items.map((item, index) => (
-                      <tr key={item.id ?? `new-${index}`} className="border-b border-black/[0.04] last:border-0">
+                      <tr
+                        key={item.id ?? `new-${index}`}
+                        className={`border-b border-black/[0.04] last:border-0 ${
+                          ["nameEn", "specCn", "material", "cartonSpec", "leadTime", "remark"].some(
+                            (field) => hasOutwardIssue(`item:${index + 1}:${field}`),
+                          )
+                            ? "bg-rose-50/40"
+                            : ""
+                        }`}
+                      >
                         <td className="px-1 py-1 text-center text-[11px] text-zinc-400">{index + 1}</td>
                         <td className="px-1 py-1">
                           <input
@@ -1063,16 +2087,24 @@ export function QuoteEditorDrawer({
                         </td>
                         <td className="px-1 py-1">
                           <input
-                            className={cellInput}
+                            className={`${cellInput} ${
+                              hasOutwardIssue(`item:${index + 1}:nameEn`) ? outwardErrorCell : ""
+                            }`}
+                            data-outward-field={`item:${index + 1}:nameEn`}
                             maxLength={200}
+                            placeholder="English name"
                             value={item.nameEn}
                             onChange={(event) => updateItem(index, { nameEn: event.target.value })}
                           />
                         </td>
                         <td className="px-1 py-1">
                           <input
-                            className={cellInput}
+                            className={`${cellInput} ${
+                              hasOutwardIssue(`item:${index + 1}:specCn`) ? outwardErrorCell : ""
+                            }`}
+                            data-outward-field={`item:${index + 1}:specCn`}
                             maxLength={200}
+                            placeholder="English spec"
                             value={item.specCn}
                             onChange={(event) => updateItem(index, { specCn: event.target.value })}
                           />
@@ -1089,7 +2121,10 @@ export function QuoteEditorDrawer({
                             </td>
                             <td className="px-1 py-1">
                               <input
-                                className={cellInput}
+                                className={`${cellInput} ${
+                                  hasOutwardIssue(`item:${index + 1}:material`) ? outwardErrorCell : ""
+                                }`}
+                                data-outward-field={`item:${index + 1}:material`}
                                 maxLength={120}
                                 value={item.material}
                                 onChange={(event) => updateItem(index, { material: event.target.value })}
@@ -1105,7 +2140,10 @@ export function QuoteEditorDrawer({
                             </td>
                             <td className="px-1 py-1">
                               <input
-                                className={cellInput}
+                                className={`${cellInput} ${
+                                  hasOutwardIssue(`item:${index + 1}:leadTime`) ? outwardErrorCell : ""
+                                }`}
+                                data-outward-field={`item:${index + 1}:leadTime`}
                                 maxLength={80}
                                 value={item.leadTime}
                                 onChange={(event) => updateItem(index, { leadTime: event.target.value })}
@@ -1121,7 +2159,10 @@ export function QuoteEditorDrawer({
                             </td>
                             <td className="px-1 py-1">
                               <input
-                                className={cellInput}
+                                className={`${cellInput} ${
+                                  hasOutwardIssue(`item:${index + 1}:cartonSpec`) ? outwardErrorCell : ""
+                                }`}
+                                data-outward-field={`item:${index + 1}:cartonSpec`}
                                 maxLength={120}
                                 value={item.cartonSpec}
                                 onChange={(event) => updateItem(index, { cartonSpec: event.target.value })}
@@ -1254,8 +2295,12 @@ export function QuoteEditorDrawer({
                         ) : null}
                         <td className="px-1 py-1">
                           <input
-                            className={cellInput}
+                            className={`${cellInput} ${
+                              hasOutwardIssue(`item:${index + 1}:remark`) ? outwardErrorCell : ""
+                            }`}
+                            data-outward-field={`item:${index + 1}:remark`}
                             maxLength={500}
+                            placeholder="English"
                             value={item.remark}
                             onChange={(event) => updateItem(index, { remark: event.target.value })}
                           />
@@ -1305,17 +2350,53 @@ export function QuoteEditorDrawer({
                 </table>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-400">
-                  {canPrice ? "" : "当前账号没有成本与毛利率权限，利润率列不展示；已有利润率不会被覆盖。"}
-                </span>
-                <span className="text-[13px] text-zinc-600">
-                  合计：
-                  <span className="ml-1 text-[15px] font-semibold tabular-nums text-zinc-900">
-                    {header.currency} {total.toFixed(2)}
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                  <span className="text-[11px] text-zinc-400">
+                    {canPrice ? "" : "当前账号没有成本与毛利率权限，利润率列不展示；已有利润率不会被覆盖。"}
                   </span>
-                </span>
-              </div>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="w-[150px]">
+                      <span className={fieldLabel}>附加项说明（英文）</span>
+                      <input
+                        className={input}
+                        maxLength={120}
+                        placeholder="Freight / Other charges"
+                        value={header.additionalLabel}
+                        onChange={(event) =>
+                          setHeader((current) => ({ ...current, additionalLabel: event.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="w-[120px]">
+                      <span className={fieldLabel}>附加金额</span>
+                      <input
+                        className={`${input} text-right tabular-nums`}
+                        inputMode="decimal"
+                        placeholder="0.00"
+                        value={header.additionalAmount}
+                        onChange={(event) =>
+                          setHeader((current) => ({ ...current, additionalAmount: event.target.value }))
+                        }
+                      />
+                    </label>
+                    <div className="pb-1 text-right">
+                      <p className="text-[11px] text-zinc-500">
+                        小计{" "}
+                        <span className="ml-1 tabular-nums text-zinc-700">
+                          {header.currency} {total.toFixed(2)}
+                        </span>
+                      </p>
+                      <p className="text-[13px] text-zinc-600">
+                        合计{" "}
+                        <span className="ml-1 text-[15px] font-semibold tabular-nums text-zinc-900">
+                          {header.currency} {grandTotal.toFixed(2)}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                </div>
+              </section>
 
               {notice ? (
                 <p className="mt-3 rounded-2xl bg-rose-50 px-4 py-2.5 text-[12px] text-rose-600">
@@ -1324,7 +2405,7 @@ export function QuoteEditorDrawer({
               ) : null}
 
               {detail ? (
-                <section className="mt-5 rounded-2xl border border-black/[0.06]">
+                <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
                   <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                     <h3 className="text-[13px] font-semibold text-zinc-900">相关文档</h3>
                     <span className={meta}>{documents.length} 个</span>
@@ -1391,7 +2472,7 @@ export function QuoteEditorDrawer({
               ) : null}
 
               {confirmations.length > 0 ? (
-                <section className="mt-3 rounded-2xl border border-black/[0.06]">
+                <section className="mt-3 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
                   <div className="flex items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                     <Eye className="h-3.5 w-3.5 text-zinc-400" />
                     <h3 className="text-[13px] font-semibold text-zinc-900">客户确认证据</h3>
@@ -1430,137 +2511,6 @@ export function QuoteEditorDrawer({
               ) : null}
             </>
           )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-black/[0.05] px-5 py-3.5">
-          <button type="button" className={btnGhost} onClick={onClose} disabled={pending}>
-            取消
-          </button>
-          <button
-            type="button"
-            className={btnBlue}
-            onClick={submit}
-            disabled={pending || loading || Boolean(loadingError)}
-          >
-            {pending ? "保存中…" : "保存报价"}
-          </button>
-        </div>
-      </aside>
-
-      <Modal
-        open={productPickerOpen}
-        title="从产品库选择"
-        description="点击「添加」把产品带入明细，可连续添加多个"
-        onClose={() => setProductPickerOpen(false)}
-        footer={
-          <button type="button" className={btnGhost} onClick={() => setProductPickerOpen(false)}>
-            完成
-          </button>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            className={`${input} max-w-md`}
-            placeholder="产品代码 / 名称"
-            value={productKeyword}
-            onChange={(event) => setProductKeyword(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void searchProducts();
-              }
-            }}
-          />
-          <button type="button" className={btnGhost} onClick={() => void searchProducts()}>
-            <Search className="h-4 w-4" />
-            搜索
-          </button>
-        </div>
-        <div className="mt-3 max-h-[46vh] overflow-y-auto rounded-xl border border-black/[0.06]">
-          {productSearching ? (
-            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">正在搜索…</p>
-          ) : productResults.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[12px] text-zinc-400">
-              没有匹配的产品，换个关键词再试。
-            </p>
-          ) : (
-            <ul className="divide-y divide-black/[0.04]">
-              {productResults.map((product) => (
-                <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-zinc-900">
-                      {product.code} · {product.nameCn || product.name}
-                    </p>
-                    <p className="truncate text-[11px] text-zinc-500">
-                      {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-[12px] tabular-nums text-zinc-600">
-                    {product.refPrice ? `${product.currency} ${product.refPrice}` : "—"}
-                  </span>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-lg bg-apple-blue px-2.5 py-1 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover"
-                    onClick={() => appendProduct(product)}
-                  >
-                    添加
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Modal>
-
-      <Modal
-        open={importOpen}
-        title="批量导入明细"
-        description="每行一条，支持制表符或逗号分隔；列顺序见下方说明"
-        onClose={() => setImportOpen(false)}
-        footer={
-          <>
-            <button type="button" className={btnGhost} onClick={() => setImportOpen(false)}>
-              取消
-            </button>
-            <button type="button" className={btnBlue} onClick={importRows}>
-              导入
-            </button>
-          </>
-        }
-      >
-        <p className="rounded-xl bg-apple-canvas px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
-          列顺序：{IMPORT_COLUMNS.join(" / ")}。单价与数量必填，其余可留空。
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label className={`${btnGhost} cursor-pointer`}>
-            选择 CSV / TSV 文件
-            <input
-              type="file"
-              accept=".csv,.tsv,.txt"
-              className="hidden"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                if (!file) {
-                  return;
-                }
-                setImportText(await file.text());
-                event.target.value = "";
-              }}
-            />
-          </label>
-          <span className="text-[11px] text-zinc-400">或直接在下方粘贴</span>
-        </div>
-        <textarea
-          className={`${input} mt-3 min-h-[180px] resize-y font-mono text-[12px]`}
-          placeholder={"P001\tS-100\t85183000\t蓝牙耳机\tBluetooth Earphone\t入耳式\tPCS\t3.50\t1000\t"}
-          value={importText}
-          onChange={(event) => {
-            setImportText(event.target.value);
-            setImportError("");
-          }}
-        />
-        {importError ? <p className="mt-2 text-[12px] text-rose-600">{importError}</p> : null}
-      </Modal>
-    </div>
+    </Drawer>
   );
 }

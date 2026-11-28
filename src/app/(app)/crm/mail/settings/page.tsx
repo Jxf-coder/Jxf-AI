@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { loadMailComposeLibrary } from "@/lib/mail/library";
@@ -16,7 +16,6 @@ import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { MailSettingsTab } from "./MailSettingsTab";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -101,7 +100,7 @@ export default async function CrmMailSettingsPage() {
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看邮件设置。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看邮件设置。</div>
       </section>
     );
   }
@@ -215,7 +214,7 @@ export default async function CrmMailSettingsPage() {
   if (!data) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有邮箱配置权限，请联系上级管理员授权。</EmptyState>
+        <div className={emptyState}>当前账号没有邮箱配置权限，请联系上级管理员授权。</div>
       </section>
     );
   }

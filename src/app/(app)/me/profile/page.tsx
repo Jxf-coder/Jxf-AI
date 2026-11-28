@@ -10,7 +10,6 @@ import type { ResolvedPermissions } from "@/types/permission";
 import type { ProfilePermissions, UserEmailIdentity, UserProfile } from "@/types/profile";
 
 import { ProfileClient } from "./ProfileClient";
-import { Alert } from "@/components/ui/alert";
 
 export const dynamic = "force-dynamic";
 
@@ -145,7 +144,9 @@ export default async function ProfilePage({
           <p className="section-subtitle">
             {data.permissions.isSelf
               ? "维护你的核心身份、多邮箱与组织头衔"
-              : `正在查看成员「${data.profile.name || data.profile.id}」的资料`}
+              : data.permissions.canView
+                ? `正在查看成员「${data.profile.name || data.profile.id}」的资料`
+                : "无权查看该成员资料"}
             {" · "}当前身份等级 {context.accessLevel ?? "无"}
           </p>
         </div>
@@ -161,9 +162,9 @@ export default async function ProfilePage({
       </header>
 
       {!data.permissions.canView ? (
-        <Alert tone="error">
+        <div className="alert-error">
           无权查看该成员资料：仅本人、L1 老板与所在部门的上级管理者可以查看。
-        </Alert>
+        </div>
       ) : (
         <ProfileClient
           key={data.profile.id}

@@ -5,7 +5,8 @@ import { auditInTx } from "@/lib/audit";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { PermissionDeniedError, toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
-import { deleteObject, putObject, uploadKey } from "@/lib/storage/local";
+import { deleteObject, putObject } from "@/lib/storage/local";
+import { quoteFileKey } from "@/lib/storage/layout";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -125,11 +126,11 @@ export async function POST(
       }
 
       if (file && fileBytes) {
-        storageKey = uploadKey({
-          department: "crm",
-          role: row.code,
-          folder: "quote-evidence",
-          filename: `${Date.now()}-${fileName}`,
+        storageKey = quoteFileKey({
+          tenantId: context.tenantId,
+          quoteId: id,
+          kind: "evidence",
+          filename: fileName,
         });
         await putObject(storageKey, fileBytes);
       }

@@ -48,11 +48,11 @@ export function CategoryTree({
       const active = selected === category.id;
       const hasChildren = (children.get(category.id) ?? []).length > 0;
       return (
-        <div key={category.id}>
+        <div key={category.id} className="flex flex-col gap-0.5">
           <button
             type="button"
             onClick={() => onSelect(category.id)}
-            className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
+            className={`flex h-9 w-full items-center gap-1.5 rounded-lg px-2 text-left text-[12px] transition-colors ${
               active ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-apple-hover-tint"
             }`}
             style={{ paddingLeft: 8 + depth * 12 }}
@@ -74,7 +74,7 @@ export function CategoryTree({
       <button
         type="button"
         onClick={() => onSelect("")}
-        className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
+        className={`flex h-9 items-center gap-1.5 rounded-lg px-2 text-left text-[12px] transition-colors ${
           !selected ? "bg-apple-blue-soft font-semibold text-apple-blue" : "text-zinc-600 hover:bg-apple-hover-tint"
         }`}
       >

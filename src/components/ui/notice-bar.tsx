@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import { Alert } from "./alert";
+import { CloseIcon } from "./icons";
 
 export interface NoticeBarProps {
   kind?: "info" | "error";
@@ -11,13 +11,16 @@ export interface NoticeBarProps {
 }
 
 /**
- * 兼容别名：视觉与行为保持不变，内部统一渲染 `Alert` 的 banner 形态。
- * 新代码请直接使用 `Alert`。
+ * 全局唯一提示条（info / error + 关闭按钮）。
+ * 关闭图标统一使用 ui/icons 的 CloseIcon，禁止再写 × 字符。
  */
 export function NoticeBar({ kind = "info", children, onClose }: NoticeBarProps) {
   return (
-    <Alert tone={kind} onDismiss={onClose}>
-      {children}
-    </Alert>
+    <div className={`notice-bar ${kind === "error" ? "alert-error" : "alert-info"}`}>
+      <span className="notice-text">{children}</span>
+      <button type="button" className="notice-close" aria-label="关闭提示" onClick={onClose}>
+        <CloseIcon size={14} />
+      </button>
+    </div>
   );
 }

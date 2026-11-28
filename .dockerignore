@@ -9,6 +9,10 @@ out
 docs
 scripts
 *.md
+# 认知索引与本地运行产物只服务开发期，不参与镜像构建上下文
+.aoci
+backups
+.trae
 !content/skills/learning-knowledge/*.md
 data
 # 上传件属于运行时数据，由 uploads 命名卷承载，不进镜像

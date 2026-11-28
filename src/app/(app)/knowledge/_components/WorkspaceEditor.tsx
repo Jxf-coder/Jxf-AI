@@ -134,7 +134,7 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
     ? [
         props.document.departmentName,
         trashed ? "99-回收站" : "",
-        props.document.roleKey ? `角色·${props.document.roleKey}` : "",
+        props.document.productCategory ? `类别 ${props.document.productCategory}` : "",
         props.document.folderLabel,
         DOC_STATUS_LABEL[props.document.status] ?? props.document.status,
         props.document.pageCount ? `${props.document.pageCount} 页` : "",
@@ -146,7 +146,7 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
     : [
         props.card.departmentName,
         cardTrashed ? "99-回收站" : "",
-        props.card.roleKey ? `角色·${props.card.roleKey}` : "",
+        props.card.productCategory ? `类别 ${props.card.productCategory}` : "",
         props.card.folderLabel,
         CARD_STATUS_LABEL[props.card.status] ?? props.card.status,
         `v${props.card.rev}`,

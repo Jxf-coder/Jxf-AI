@@ -4,11 +4,13 @@
  * 红线：
  * - 全部在 withUserContext 的 jxf_app 连接内执行，隔离只由 RLS 决定；
  * - 只读（setDocumentVisibility 除外，它复用既有写权限校验）；
- * - 目录树按「共享区 / 部门 → 岗位 → 10 个标准目录」组装，空目录也常驻。
+ * - 目录树扁平为「公司资料（共享） + 一级产品类别 → 10 个标准目录」，
+ *   子类别内容统一归入其一级类别，空目录与空类别都常驻。
  */
 
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
+import { loadCategoryIndex } from "@/lib/knowledge/categories";
 import {
   listCardVersions,
   type CardEvidenceView,
@@ -32,7 +34,7 @@ export interface TreeItem {
   /** 搜索结果的目录定位；目录树节点不填 */
   folderKey?: string;
   folderLabel?: string;
-  /** 搜索结果的位置摘要：部门 · 岗位 · 目录 */
+  /** 搜索结果的位置摘要：一级产品类别 · 目录 */
   location?: string;
 }
 
@@ -42,25 +44,23 @@ export interface TreeFolder {
   items: TreeItem[];
 }
 
-export interface TreeRole {
+/**
+ * 目录树顶层节点：公司资料（共享）或一个一级产品类别。
+ * 子类别（如「油漆 / 汽车漆」）不再单独成节点，内容统一归入其一级类别。
+ */
+export interface TreeSection {
+  /** "shared" 为公司资料（共享），其余为一级产品类别 id */
+  key: string;
   name: string;
-  folders: TreeFolder[];
-}
-
-export interface TreeDepartment {
-  id: string;
-  name: string;
-  /** 岗位层：多岗位部门才展示；单岗位部门直接走 folders */
-  roles: TreeRole[];
-  /** 部门直属 10 目录：单岗位部门 / 无岗位资料都落这里 */
+  /** 一级产品类别 id；公司资料（共享）为 null */
+  categoryId: string | null;
   folders: TreeFolder[];
 }
 
 export interface WorkspaceTree {
-  /** 公司资料（共享）区：10 个标准目录常驻 */
-  shared: { folders: TreeFolder[]; count: number };
-  departments: TreeDepartment[];
-  totals: { items: number; shared: number; pending: number; truncated: boolean };
+  /** 固定顺序：公司资料（共享）在最前，其后是各一级产品类别 */
+  sections: TreeSection[];
+  totals: { items: number; truncated: boolean };
 }
 
 interface NodeRow {
@@ -68,21 +68,11 @@ interface NodeRow {
   title: string;
   status: string;
   department_id: string;
-  role_key: string | null;
+  product_category_id: string | null;
   folder_key: string;
   visibility: string;
   /** 仅 documents 有：非空表示在 99-回收站 */
   deleted_at?: Date | null;
-}
-
-interface DepartmentRow {
-  id: string;
-  name: string;
-}
-
-interface RoleRow {
-  department_id: string;
-  role: string;
 }
 
 function emptyFolders(): TreeFolder[] {
@@ -97,22 +87,6 @@ function folderMap(): Map<string, TreeFolder> {
   return new Map(emptyFolders().map((folder) => [folder.key, folder]));
 }
 
-function roleName(value: string | null): string {
-  return (value ?? "").trim();
-}
-
-function sortRoles(names: string[]): string[] {
-  return names.sort((a, b) => a.localeCompare(b, "zh"));
-}
-
-function countItems(folders: Map<string, TreeFolder>): number {
-  let total = 0;
-  for (const folder of folders.values()) {
-    total += folder.items.length;
-  }
-  return total;
-}
-
 function orderedFolders(folders: Map<string, TreeFolder>): TreeFolder[] {
   return STANDARD_FOLDERS.map(
     (folder) => folders.get(folder.key) ?? { key: folder.key, label: folder.label, items: [] },
@@ -122,81 +96,67 @@ function orderedFolders(folders: Map<string, TreeFolder>): TreeFolder[] {
 /** 左侧目录单侧最多加载的条目数；命中上限时 totals.truncated = true，由搜索兜底 */
 const NODE_LIMIT = 500;
 
-/** 左侧目录：共享区 + 部门 → 岗位 → 10 个标准目录 */
+/** 公司资料（共享）在目录树里的固定 key */
+const SHARED_SECTION_KEY = "shared";
+
+/**
+ * 左侧目录：公司资料（共享） + 一级产品类别 → 10 个标准目录。
+ *
+ * 归属规则：
+ * - 未关联产品类别（product_category_id is null）的资料进「公司资料（共享）」；
+ * - 关联了子类别（如「油漆 / 汽车漆」）的资料按 rootId 归入一级类别「油漆」；
+ * - 引用已删除类别的存量资料同样回落「公司资料（共享）」，不会丢在树外。
+ */
 export async function loadWorkspaceTree(context: UserContext): Promise<WorkspaceTree> {
   return withUserContext(context, async (client) => {
     // 同一个事务连接上不能并发执行查询（pg@9 会直接报错），这里按顺序串行读取
-    const departments = await client.query<DepartmentRow>(
-      `select id, name from departments order by sort_order, name`,
-    );
-    const roles = await client.query<RoleRow>(
-      `select distinct department_id, trim(position) as role
-         from memberships
-        where status = 'active' and nullif(trim(position), '') is not null`,
-    );
+    const categories = await loadCategoryIndex(client);
     const documents = await client.query<NodeRow>(
-      `select id, title, status, department_id, role_key, folder_key, visibility, deleted_at
+      `select id, title, status, department_id, product_category_id, folder_key, visibility, deleted_at
          from documents
         order by created_at desc
         limit ${NODE_LIMIT}`,
     );
     const cards = await client.query<NodeRow>(
-      `select id, title, status, department_id, role_key, folder_key, visibility
+      `select id, title, status, department_id, product_category_id, folder_key, visibility
          from knowledge_cards
         where status in ('pending', 'confirmed', 'dropped')
         order by created_at desc
         limit ${NODE_LIMIT}`,
     );
 
-    const sharedFolders = folderMap();
-    const deptTree = new Map<
-      string,
-      { name: string; roles: Map<string, Map<string, TreeFolder>>; direct: Map<string, TreeFolder> }
-    >();
+    interface SectionEntry {
+      name: string;
+      categoryId: string | null;
+      folders: Map<string, TreeFolder>;
+    }
+    // key：空串 = 公司资料（共享），否则是一级产品类别 id；Map 保持插入顺序
+    const sections = new Map<string, SectionEntry>();
 
-    function departmentEntry(departmentId: string) {
-      let entry = deptTree.get(departmentId);
+    function sectionEntry(key: string): SectionEntry {
+      let entry = sections.get(key);
       if (!entry) {
         entry = {
-          name: departments.rows.find((row) => row.id === departmentId)?.name ?? "未命名部门",
-          roles: new Map<string, Map<string, TreeFolder>>(),
-          direct: folderMap(),
+          name: key ? categories.byId.get(key)?.name ?? "公司资料（共享）" : "公司资料（共享）",
+          categoryId: key || null,
+          folders: folderMap(),
         };
-        deptTree.set(departmentId, entry);
+        sections.set(key, entry);
       }
       return entry;
     }
 
-    function ensureRole(departmentId: string, name: string) {
-      const entry = departmentEntry(departmentId);
-      let role = entry.roles.get(name);
-      if (!role) {
-        role = folderMap();
-        entry.roles.set(name, role);
-      }
-      return role;
+    // 共享区与所有一级类别常驻（空类别也能作为上传目标），顺序沿用类别树
+    sectionEntry("");
+    for (const root of categories.roots) {
+      sectionEntry(root.id);
     }
 
-    // 先把所有可见部门建出来（即使还没有成员或资料），保证新建部门立即出现在知识库目录
-    for (const row of departments.rows) {
-      departmentEntry(row.id);
-    }
-
-    // 再把「有成员但还没有资料」的岗位也建出来，保证结构完整
-    for (const row of roles.rows) {
-      if (!departments.rows.some((department) => department.id === row.department_id)) {
-        continue;
-      }
-      ensureRole(row.department_id, roleName(row.role));
-    }
-
-    const pendingDocs: TreeItem[] = [];
     /** 同一响应内已告警过的未知目录，避免逐条刷日志 */
     const unknownFolders = new Set<string>();
 
     function addNode(row: NodeRow, kind: "card" | "document") {
       const item: TreeItem = { kind, id: row.id, title: row.title, status: row.status };
-      const name = roleName(row.role_key);
       if (!isFolderKey(row.folder_key) && !unknownFolders.has(row.folder_key)) {
         unknownFolders.add(row.folder_key);
         log("warn", "knowledge_unknown_folder", {
@@ -205,28 +165,21 @@ export async function loadWorkspaceTree(context: UserContext): Promise<Workspace
           department_id: row.department_id,
         });
       }
-      // 回收站：软删文档 + 已作废卡片，一律落本部门「99-回收站」，
-      // 不留在原目录、岗位层或共享区
+      // 子类别归入一级类别；类别已删除（或从未关联）的资料进公司资料（共享）
+      const category = row.product_category_id
+        ? categories.byId.get(row.product_category_id)
+        : undefined;
+      const folders = sectionEntry(category?.rootId ?? "").folders;
       const trashed =
         (kind === "document" && (row.deleted_at ?? null) !== null) ||
         (kind === "card" && row.status === "dropped");
-      const target = trashed
-        ? departmentEntry(row.department_id).direct
-        : row.visibility === "shared"
-          ? sharedFolders
-          : name
-            ? ensureRole(row.department_id, name)
-            : departmentEntry(row.department_id).direct;
       const folder = trashed
-        ? target.get("99-trash")
-        : target.get(row.folder_key) ?? target.get(kind === "card" ? "02-cards" : "01-original");
+        ? folders.get("99-trash")
+        : folders.get(row.folder_key) ?? folders.get(kind === "card" ? "02-cards" : "01-original");
       if (!folder) {
         return;
       }
       folder.items.push(item);
-      if (!trashed && kind === "document" && (row.status === "needs_ocr" || row.status === "failed")) {
-        pendingDocs.push(item);
-      }
     }
 
     for (const row of documents.rows) {
@@ -236,56 +189,24 @@ export async function loadWorkspaceTree(context: UserContext): Promise<Workspace
       addNode(row, "card");
     }
 
-    const departmentsOut: TreeDepartment[] = Array.from(deptTree.entries()).map(([id, entry]) => {
-      const roleNames = sortRoles(Array.from(entry.roles.keys()));
+    const sectionsOut: TreeSection[] = Array.from(sections.entries()).map(([key, entry]) => ({
+      key: key || SHARED_SECTION_KEY,
+      name: entry.name,
+      categoryId: entry.categoryId,
+      folders: orderedFolders(entry.folders),
+    }));
 
-      // 单岗位部门省略岗位层：无岗位的历史资料并入该岗位，直接展示「部门 → 10 目录」
-      if (roleNames.length <= 1) {
-        const merged = roleNames.length === 1 ? entry.roles.get(roleNames[0]) ?? folderMap() : folderMap();
-        for (const folder of entry.direct.values()) {
-          const target = merged.get(folder.key);
-          if (target) {
-            target.items.push(...folder.items);
-          }
-        }
-        return { id, name: entry.name, roles: [], folders: orderedFolders(merged) };
+    let totalItems = 0;
+    for (const section of sectionsOut) {
+      for (const folder of section.folders) {
+        totalItems += folder.items.length;
       }
-
-      const rolesOut: TreeRole[] = roleNames.map((name) => ({
-        name,
-        folders: orderedFolders(entry.roles.get(name) ?? new Map<string, TreeFolder>()),
-      }));
-
-      // 多岗位部门才可能出现「没有岗位的历史资料」，单独成组，避免混进某个真实岗位
-      if (countItems(entry.direct) > 0) {
-        rolesOut.push({ name: "其他资料", folders: orderedFolders(entry.direct) });
-      }
-
-      return { id, name: entry.name, roles: rolesOut, folders: [] };
-    });
-
-    const sharedFoldersOut = orderedFolders(sharedFolders);
-
-    const sharedCount = sharedFoldersOut.reduce((sum, folder) => sum + folder.items.length, 0);
-    const deptCount = departmentsOut.reduce(
-      (sum, department) =>
-        sum +
-        department.folders.reduce((n, folder) => n + folder.items.length, 0) +
-        department.roles.reduce(
-          (roleSum, role) => roleSum + role.folders.reduce((n, folder) => n + folder.items.length, 0),
-          0,
-        ),
-      0,
-    );
-    const pendingCards = cards.rows.filter((row) => row.status === "pending").length;
+    }
 
     return {
-      shared: { folders: sharedFoldersOut, count: sharedCount },
-      departments: departmentsOut,
+      sections: sectionsOut,
       totals: {
-        items: deptCount,
-        shared: sharedCount,
-        pending: pendingDocs.length + pendingCards,
+        items: totalItems,
         // 两侧都取最近 500 条：命中上限说明还有更早的条目，界面必须如实提示
         truncated: documents.rows.length >= NODE_LIMIT || cards.rows.length >= NODE_LIMIT,
       },
@@ -319,20 +240,17 @@ export async function searchWorkspace(
       status: string;
       kind: string;
       folder_key: string;
-      role_key: string | null;
-      department_name: string;
+      product_category_id: string | null;
     }>(
       `select d.id, d.title, d.status::text as status, 'document' as kind,
-              d.folder_key, d.role_key, dep.name as department_name
+              d.folder_key, d.product_category_id
          from documents d
-         join departments dep on dep.id = d.department_id
         where d.deleted_at is null and d.title ilike $1
           and ($2::text is null or d.folder_key = $2)
         union all
        select c.id, c.title, c.status::text as status, 'card' as kind,
-              c.folder_key, c.role_key, dep.name as department_name
+              c.folder_key, c.product_category_id
          from knowledge_cards c
-         join departments dep on dep.id = c.department_id
         where c.status <> 'dropped' and c.title ilike $1
           and ($2::text is null or c.folder_key = $2)
         order by title
@@ -340,6 +258,8 @@ export async function searchWorkspace(
       [like, folder],
     );
 
+    // 串行补一次类别路径（同一连接，不做并发）
+    const categories = await loadCategoryIndex(client);
     const unknownFolders = new Set<string>();
     return rows.map((row) => {
       if (!isFolderKey(row.folder_key) && !unknownFolders.has(row.folder_key)) {
@@ -350,7 +270,14 @@ export async function searchWorkspace(
         });
       }
       const label = folderLabel(row.folder_key);
-      const location = [row.department_name, row.role_key?.trim(), label]
+      const category = row.product_category_id
+        ? categories.byId.get(row.product_category_id)
+        : undefined;
+      // 与目录树一致：只提示一级类别，未关联类别归入「公司资料（共享）」
+      const sectionName = category
+        ? categories.byId.get(category.rootId)?.name ?? "公司资料（共享）"
+        : "公司资料（共享）";
+      const location = [sectionName, label]
         .filter((part): part is string => Boolean(part && part.length > 0))
         .join(" · ");
       return {
@@ -375,7 +302,8 @@ export interface DocumentContent {
   charCount: number;
   departmentName: string;
   departmentId: string;
-  roleKey: string;
+  /** 产品类别完整路径；未分类为空串 */
+  productCategory: string;
   folderKey: string;
   folderLabel: string;
   visibility: string;
@@ -412,18 +340,19 @@ export async function loadDocumentContent(
       page_count: number | null;
       char_count: number;
       department_id: string;
-      role_key: string | null;
+      product_category_id: string | null;
       folder_key: string;
       visibility: string;
       share_status: string;
-      department_name: string;
+      department_name: string | null;
       deleted_at: Date | null;
     }>(
       `select d.id, d.title, d.status, d.mime, d.page_count, d.char_count,
-              d.department_id, d.role_key, d.folder_key, d.visibility, d.share_status, d.deleted_at,
+              d.department_id, d.product_category_id, d.folder_key, d.visibility, d.share_status, d.deleted_at,
               dep.name as department_name
          from documents d
-         join departments dep on dep.id = d.department_id
+         -- 跨部门共享文档的部门可能不在本人可读子树内，left join 避免整行被过滤
+         left join departments dep on dep.id = d.department_id
         where d.id = $1`,
       [documentId],
     );
@@ -432,6 +361,9 @@ export async function loadDocumentContent(
     if (!document) {
       return null;
     }
+
+    // 类别路径需要整棵树，仅在该文档确实归类时才多读一次（同一连接串行）
+    const categories = document.product_category_id ? await loadCategoryIndex(client) : null;
 
     const chunks = await client.query<{ text: string }>(
       `select text from doc_chunks where document_id = $1 order by ord`,
@@ -467,8 +399,10 @@ export async function loadDocumentContent(
       pageCount: document.page_count,
       charCount: document.char_count,
       departmentId: document.department_id,
-      departmentName: document.department_name,
-      roleKey: roleName(document.role_key),
+      departmentName: document.department_name ?? "",
+      productCategory: document.product_category_id
+        ? categories?.byId.get(document.product_category_id)?.path ?? ""
+        : "",
       folderKey: document.folder_key,
       folderLabel: folderLabel(document.folder_key),
       visibility: document.visibility,
@@ -505,7 +439,8 @@ export interface CardDetail {
   category: string;
   product: string;
   departmentName: string;
-  roleKey: string;
+  /** 产品类别完整路径；未分类为空串 */
+  productCategory: string;
   folderKey: string;
   folderLabel: string;
   source: string;
@@ -537,10 +472,10 @@ export async function loadCardDetail(
       status: string;
       category: string | null;
       product: string | null;
-      role_key: string | null;
+      product_category_id: string | null;
       folder_key: string;
       extra: Record<string, unknown> | null;
-      department_name: string;
+      department_name: string | null;
       evidence_count: string;
       visibility: string;
       share_status: string;
@@ -549,12 +484,13 @@ export async function loadCardDetail(
       updated_by_name: string | null;
     }>(
       `select c.id, c.title, c.body, c.status, c.category, c.product,
-              c.role_key, c.folder_key, c.extra, c.visibility, c.share_status, c.rev, c.updated_at,
+              c.product_category_id, c.folder_key, c.extra, c.visibility, c.share_status, c.rev, c.updated_at,
               (select name from users where id = c.updated_by) as updated_by_name,
               dep.name as department_name,
               (select count(*) from card_evidence e where e.card_id = c.id)::text as evidence_count
          from knowledge_cards c
-         join departments dep on dep.id = c.department_id
+         -- 跨部门共享卡片的部门可能不在本人可读子树内，left join 避免整行被过滤
+         left join departments dep on dep.id = c.department_id
         where c.id = $1`,
       [cardId],
     );
@@ -584,6 +520,9 @@ export async function loadCardDetail(
       [cardId],
     );
 
+    // 类别路径需要整棵树，仅在该卡确实归类时才多读一次（同一连接串行）
+    const categories = row.product_category_id ? await loadCategoryIndex(client) : null;
+
     return {
       id: row.id,
       title: row.title,
@@ -591,8 +530,10 @@ export async function loadCardDetail(
       status: row.status,
       category: row.category ?? "",
       product: row.product ?? "",
-      departmentName: row.department_name,
-      roleKey: roleName(row.role_key),
+      departmentName: row.department_name ?? "",
+      productCategory: row.product_category_id
+        ? categories?.byId.get(row.product_category_id)?.path ?? ""
+        : "",
       folderKey: row.folder_key,
       folderLabel: folderLabel(row.folder_key),
       source,

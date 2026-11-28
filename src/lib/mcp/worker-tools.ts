@@ -4,12 +4,20 @@
  * 边界：
  * - worker 只读 mcp_servers 快照（由 worker RLS 放行），不碰业务表；
  * - 员工 allowedTools 里的条目形如 mcp:<serverId>:<toolName>，模型看到的是单段别名；
- * - 每次调用写 tool_calls（运行审计）与 mcp_server_calls（连接器账本 + 限流）。
+ * - 内置知识检索工具由受理快照的作用域驱动，只在受限连接 + GUC 下只读访问知识表；
+ * - 每次调用写 tool_calls（运行审计）；外部连接器另写 mcp_server_calls（账本 + 限流）。
  */
 
 import type { Pool } from "pg";
 
 import type { ToolDefinition } from "@/lib/ai/openai";
+import {
+  BUILTIN_KNOWLEDGE_ALIASES,
+  BUILTIN_KNOWLEDGE_TOOL_NAMES,
+  builtinKnowledgeDefinitions,
+  runBuiltinKnowledgeTool,
+  type WorkerKnowledgeScope,
+} from "@/lib/mcp/builtin-knowledge-tools";
 import { executeConnectorTool, toTransport, type ConnectorCallConfig } from "@/lib/mcp/connectors";
 import { errorMessage, log } from "@/lib/logger";
 
@@ -24,9 +32,16 @@ export interface PlannedTool {
   dailyQuota: number;
 }
 
+/** 内置工具：只记录工具名，执行时由 worker 用受限连接完成 */
+export interface PlannedBuiltinTool {
+  alias: string;
+  name: string;
+}
+
 export interface WorkerToolPlan {
   definitions: ToolDefinition[];
   tools: Map<string, PlannedTool>;
+  builtin: Map<string, PlannedBuiltinTool>;
 }
 
 interface ServerRuntimeRow {
@@ -95,11 +110,28 @@ export async function loadWorkerToolPlan(
   pool: Pool,
   tenantId: string,
   allowedTools: string[],
+  options: { knowledgeScope?: WorkerKnowledgeScope | null } = {},
 ): Promise<WorkerToolPlan> {
-  const empty: WorkerToolPlan = { definitions: [], tools: new Map() };
+  const plan: WorkerToolPlan = { definitions: [], tools: new Map(), builtin: new Map() };
+
+  // 内置知识检索：只读工具，作用域来自受理快照；不依赖 mcp_servers 配置
+  if (options.knowledgeScope) {
+    for (const definition of builtinKnowledgeDefinitions()) {
+      const alias = definition.function.name;
+      const name = BUILTIN_KNOWLEDGE_TOOL_NAMES.find(
+        (item) => BUILTIN_KNOWLEDGE_ALIASES[item] === alias,
+      );
+      if (!name) {
+        continue;
+      }
+      plan.builtin.set(alias, { alias, name });
+      plan.definitions.push(definition);
+    }
+  }
+
   const refs = allowedTools.map(parseToolRef).filter((item): item is NonNullable<typeof item> => item !== null);
   if (refs.length === 0) {
-    return empty;
+    return plan;
   }
 
   const serverIds = Array.from(new Set(refs.map((ref) => ref.serverId)));
@@ -112,12 +144,12 @@ export async function loadWorkerToolPlan(
     [tenantId, serverIds],
   );
   if (rows.length === 0) {
-    return empty;
+    return plan;
   }
 
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const definitions: ToolDefinition[] = [];
-  const tools = new Map<string, PlannedTool>();
+  const tools = plan.tools;
+  const definitions = plan.definitions;
 
   for (const ref of refs) {
     const server = byId.get(ref.serverId);
@@ -159,12 +191,12 @@ export async function loadWorkerToolPlan(
             : { type: "object", properties: {} },
       },
     });
-    if (definitions.length >= 20) {
+    if (tools.size >= 20) {
       break;
     }
   }
 
-  return { definitions, tools };
+  return plan;
 }
 
 function redactArgs(args: Record<string, unknown>): Record<string, unknown> {
@@ -180,6 +212,45 @@ export interface ToolExecutionMeta {
   departmentId: string;
   runId: string;
   stepId: string | null;
+  /** 内置知识工具（只读）的作用域快照；缺失时拒绝执行 */
+  knowledgeScope?: WorkerKnowledgeScope | null;
+}
+
+function recordToolCall(
+  pool: Pool,
+  meta: ToolExecutionMeta,
+  toolName: string,
+  args: Record<string, unknown>,
+  status: string,
+  text: string,
+  durationMs: number,
+  error: string | null,
+): Promise<void> {
+  return pool
+    .query(
+      `insert into tool_calls
+         (run_id, step_id, department_id, tool_name, args_redacted, status,
+          result_chars, result_preview, duration_ms, error)
+       values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
+      [
+        meta.runId,
+        meta.stepId,
+        meta.departmentId,
+        toolName,
+        JSON.stringify(redactArgs(args)),
+        status,
+        text.length,
+        text.slice(0, 500),
+        durationMs,
+        error?.slice(0, 500) ?? null,
+      ],
+    )
+    .then(
+      () => undefined,
+      (caught) => {
+        log("warn", "tool_call_record_failed", { error: errorMessage(caught) });
+      },
+    );
 }
 
 /** 执行一次模型请求的工具调用，返回给模型看的文本 */
@@ -190,8 +261,9 @@ export async function executePlannedTool(
   rawArguments: string,
   meta: ToolExecutionMeta,
 ): Promise<string> {
-  const tool = plan.tools.get(alias);
-  if (!tool) {
+  const builtin = plan.builtin.get(alias) ?? null;
+  const tool = plan.tools.get(alias) ?? null;
+  if (!builtin && !tool) {
     return `工具不可用：${alias}`;
   }
 
@@ -211,6 +283,30 @@ export async function executePlannedTool(
   let status: "ok" | "error" | "timeout" | "denied" = "ok";
   let error: string | null = null;
   let text = "";
+
+  // 内置只读工具：使用受理快照的作用域 + 受限连接，不经过外部 MCP 连接器
+  if (builtin) {
+    try {
+      if (!meta.knowledgeScope) {
+        status = "denied";
+        error = "缺少知识检索作用域";
+        return "工具不可用：缺少知识检索作用域";
+      }
+      text = await runBuiltinKnowledgeTool(pool, builtin.name, args, meta.knowledgeScope);
+      return text;
+    } catch (caught) {
+      const message = errorMessage(caught);
+      status = /timeout|aborted|超时/i.test(message) ? "timeout" : "error";
+      error = message;
+      return `工具调用失败：${message}`;
+    } finally {
+      await recordToolCall(pool, meta, builtin.name, args, status, text, Date.now() - startedAt, error);
+    }
+  }
+
+  if (!tool) {
+    return `工具不可用：${alias}`;
+  }
 
   try {
     const { rows } = await pool.query<{ minute_count: number; day_count: number }>(
@@ -247,28 +343,7 @@ export async function executePlannedTool(
     return `工具调用失败：${message}`;
   } finally {
     const durationMs = Date.now() - startedAt;
-    await pool
-      .query(
-        `insert into tool_calls
-           (run_id, step_id, department_id, tool_name, args_redacted, status,
-            result_chars, result_preview, duration_ms, error)
-         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
-        [
-          meta.runId,
-          meta.stepId,
-          meta.departmentId,
-          tool.toolName,
-          JSON.stringify(redactArgs(args)),
-          status,
-          text.length,
-          text.slice(0, 500),
-          durationMs,
-          error?.slice(0, 500) ?? null,
-        ],
-      )
-      .catch((caught) => {
-        log("warn", "tool_call_record_failed", { error: errorMessage(caught) });
-      });
+    await recordToolCall(pool, meta, tool.toolName, args, status, text, durationMs, error);
     await pool
       .query(
         `insert into mcp_server_calls (tenant_id, server_id, tool_name, status, duration_ms, error)

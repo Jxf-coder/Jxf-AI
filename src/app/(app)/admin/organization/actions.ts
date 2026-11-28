@@ -19,6 +19,12 @@ import { requireContextPermission } from "@/lib/permissions/server";
 
 const ACCESS_LEVELS = ["L1", "L2", "L3"] as const;
 
+/** 组织架构（部门 / 岗位 / 成员）变更会改变知识库目录与统计条，一并失效 */
+function revalidateOrganization(): void {
+  revalidatePath("/admin/organization");
+  revalidatePath("/knowledge");
+}
+
 interface MemberBlockers {
   open_work: number;
   assets: number;
@@ -211,7 +217,7 @@ export async function createDepartment(formData: FormData): Promise<void> {
     });
   });
 
-  revalidatePath("/admin/organization");
+  revalidateOrganization();
 }
 
 export async function updateDepartment(formData: FormData): Promise<void> {
@@ -266,7 +272,7 @@ export async function updateDepartment(formData: FormData): Promise<void> {
     });
   });
 
-  revalidatePath("/admin/organization");
+  revalidateOrganization();
 }
 
 /** 删除部门：由客户端二次确认后调用，删除前仍需保证部门下没有子部门与成员 */
@@ -324,7 +330,7 @@ export async function deleteDepartment(
       });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
@@ -491,7 +497,7 @@ export async function addMember(
     });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true, message: "员工已添加" };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
@@ -649,7 +655,7 @@ export async function updateMemberBasics(input: {
       });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true, message: "员工资料已更新" };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
@@ -793,7 +799,7 @@ export async function removeMember(
       };
     }
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     revalidatePath("/me/approvals");
     return { ok: true, reassigned: outcome.reassigned };
   } catch (error) {
@@ -982,7 +988,7 @@ export async function requestMemberRemoval(
       return newApprovalId;
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     revalidatePath("/me/approvals");
     return { ok: true, approvalId };
   } catch (error) {
@@ -1100,7 +1106,7 @@ export async function restoreMember(
       });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
@@ -1191,7 +1197,7 @@ export async function reorderDepartments(
       });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
@@ -1276,7 +1282,7 @@ export async function moveMember(
       });
     });
 
-    revalidatePath("/admin/organization");
+    revalidateOrganization();
     return { ok: true };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };

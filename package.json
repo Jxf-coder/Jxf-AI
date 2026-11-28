@@ -35,6 +35,7 @@
     "test:metrics": "node --env-file=.env scripts/test-metrics.mjs",
     "test:skills": "node --env-file=.env --import tsx scripts/test-skills.mjs",
     "test:experience": "node --import tsx --test src/lib/knowledge/experience/experience.test.ts",
+    "test:e2e": "playwright test",
     "test:setup": "node scripts/test-setup.mjs",
     "setup": "node scripts/install.mjs",
     "backup": "node --env-file=.env scripts/backup.mjs",
@@ -64,7 +65,9 @@
     "@aws-sdk/client-s3": "^3.1162.0",
     "@aws-sdk/s3-request-presigner": "^3.1162.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@pdf-lib/fontkit": "^1.1.1",
     "drizzle-orm": "^0.45.4",
+    "exceljs": "^4.4.0",
     "imapflow": "^2.12.1",
     "lucide-react": "^1.68.0",
     "mailparser": "^3.14.5",
@@ -72,6 +75,7 @@
     "next": "^15.5.29",
     "next-auth": "^5.0.0-beta.32",
     "nodemailer": "^10.3.1",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.16.3",
     "pinyin-pro": "^3.29.5",
     "qrcode": "^1.5.4",
@@ -81,6 +85,7 @@
     "word-extractor": "^1.0.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^22.15.0",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.15.5",

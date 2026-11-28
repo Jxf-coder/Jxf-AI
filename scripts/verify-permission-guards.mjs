@@ -167,6 +167,38 @@ const WHITELIST = new Map([
     "src/app/api/crm/contracts/documents/[id]/route.ts::GET",
     "合同相关文件只读下载：RLS 跟随合同可见性，越权与不存在统一 404",
   ],
+  [
+    "src/app/(app)/knowledge/actions.ts::searchTreeAction",
+    "只读目录标题搜索：withUserContext 内查询 documents / knowledge_cards，可见性完全由 RLS 判定",
+  ],
+  [
+    "src/app/(app)/crm/archives/[id]/inquiry-actions.ts::extractInquiryFromMails",
+    "只读询盘提取：先查 crm_accounts（RLS 判客户可见），再查 mail_messages（RLS 按所属邮箱判定），不写业务数据",
+  ],
+  [
+    "src/app/(app)/crm/mail/compose/actions.ts::searchMailRecipients",
+    "只读收件人联想：withUserContext + crm_contacts / crm_accounts RLS，只返回邮箱与姓名",
+  ],
+  [
+    "src/app/(app)/crm/mail/compose/actions.ts::searchComposeAccounts",
+    "只读客户检索：SQL 内固定私海/共享范围（privateAccountScopeSql）+ RLS，公海未领用与他人私海不返回",
+  ],
+  [
+    "src/app/(app)/crm/mail/compose/actions.ts::loadComposeAccountMethods",
+    "只读客户联系方式：SQL 内固定私海/共享范围 + RLS，无权时返回 data=null",
+  ],
+  [
+    "src/app/(app)/crm/quotes/approval-actions.ts::submitQuoteForApproval",
+    "写状态只经 SECURITY DEFINER 函数 app.quote_submit：库内校验本人/可写部门/等级，并写审批轨迹",
+  ],
+  [
+    "src/app/(app)/crm/quotes/approval-actions.ts::withdrawQuoteApproval",
+    "写状态只经 SECURITY DEFINER 函数 app.quote_withdraw：库内限制提交人本人或 L1 且仅待审批状态",
+  ],
+  [
+    "src/app/(app)/crm/quotes/approval-actions.ts::decideQuoteApproval",
+    "写状态只经 SECURITY DEFINER 函数 app.quote_decide：库内校验审批等级、部门写范围与不得自审",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;

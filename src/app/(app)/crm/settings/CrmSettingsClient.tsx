@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -108,18 +109,13 @@ const sectionHead = "flex flex-wrap items-end justify-between gap-3";
 const sectionTitle = "text-[13px] font-semibold tracking-tight text-zinc-900";
 const sectionDesc = "mt-1 max-w-3xl text-[12px] leading-relaxed text-zinc-500";
 
-/** 页内分段控件：灰底槽 + 白色滑块，贴合设置页语气 */
-const segWrap = segmented;
-const segActive = segmentedActive;
-const segIdle = segmentedIdle;
-
 /** 卡片内次级按钮：浅灰胶囊，右侧操作区统一用它对齐 */
 const ghostAction =
   "shrink-0 whitespace-nowrap rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40";
 
-/** 编号规则卡片底部：前缀输入框占满剩余宽度，保存按钮固定右侧 */
+/** 编号规则卡片底部：前缀输入框占满剩余宽度，保存按钮固定右侧（配色随统一控件变量） */
 const codePrefixInput =
-  "min-w-0 flex-1 rounded-xl border-0 bg-apple-canvas px-3 py-2.5 text-center text-[15px] font-semibold tracking-[0.12em] text-zinc-900 tabular-nums shadow-[inset_0_0_0_1px_rgba(0,0,0,0.04)] outline-none transition-all duration-200 placeholder:text-zinc-300 hover:bg-apple-hover-tint focus:bg-white focus:shadow-[0_0_0_1px_rgba(0,113,227,0.55),0_0_0_4px_rgba(0,113,227,0.12)] disabled:cursor-not-allowed disabled:opacity-60";
+  "ui-control h-auto min-h-[2.75rem] flex-1 py-2.5 text-center text-[15px] font-semibold tracking-[0.12em] tabular-nums";
 
 /** 部门策略内的指标格：浅灰小块，数值与说明分层 */
 function PolicyStat({ label, value }: { label: string; value: string | number }) {
@@ -200,25 +196,7 @@ export function CrmSettingsClient({
     Object.fromEntries(codeRules.map((rule) => [rule.codeType, rule.prefix])),
   );
 
-  /** 抽屉打开时锁定滚动，并支持 Esc 收起 */
-  useEffect(() => {
-    if (!dictSheetType) {
-      return;
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      // 删除确认框打开时，Esc 先交给确认框处理，避免连抽屉一起关掉
-      if (event.key === "Escape" && !pending && dictDeleteTarget === null) {
-        closeDictSheet();
-      }
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [dictSheetType, pending, dictDeleteTarget]);
+  /** 字典抽屉的滚动锁定与 Esc 收起统一由共享 Drawer（overlay 栈）处理 */
 
   const dictEditable = canDict && isL1;
 
@@ -466,12 +444,12 @@ export function CrmSettingsClient({
         </div>
 
         <div className="mt-5">
-          <div className={segWrap}>
+          <div className={segmented}>
             {tabs.map((item) => (
               <button
                 key={item.key}
                 type="button"
-                className={tab === item.key ? segActive : segIdle}
+                className={tab === item.key ? segmentedActive : segmentedIdle}
                 aria-current={tab === item.key ? "page" : undefined}
                 onClick={() => setTab(item.key)}
               >
@@ -716,46 +694,16 @@ export function CrmSettingsClient({
       ) : null}
 
       {dictSheetType ? (
-        <div
-          className="fixed inset-0 z-drawer"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${sheetLabel} 自定义选项`}
+        <Drawer
+          title={`${sheetLabel}（${sheetItems.length} 项）`}
+          description={dictSheetType}
+          onClose={closeDictSheet}
+          pending={pending}
+          size="xs"
+          zClassName="z-drawer"
+          animated
+          shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
         >
-          <button
-            type="button"
-            aria-label="关闭"
-            className="absolute inset-0 animate-[fade-in_0.18s_ease] bg-zinc-900/25 backdrop-blur-[2px]"
-            onClick={() => {
-              if (!pending) {
-                closeDictSheet();
-              }
-            }}
-          />
-          <aside className="absolute inset-y-0 right-0 flex w-full max-w-md animate-sheet-in flex-col bg-white shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)] sm:rounded-l-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-black/[0.05] px-5 py-4">
-              <div className="min-w-0">
-                <h2 className="truncate text-[15px] font-semibold tracking-tight text-zinc-900">
-                  {sheetLabel}
-                  <span className="ml-1.5 text-[12px] font-normal text-zinc-400">
-                    （{sheetItems.length} 项）
-                  </span>
-                </h2>
-                <p className="mt-0.5 text-[11px] text-zinc-500">{dictSheetType}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!pending) {
-                    closeDictSheet();
-                  }
-                }}
-                aria-label="关闭"
-                className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-apple-canvas hover:text-zinc-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
             {inline ? (
               <p className="border-b border-rose-100 bg-rose-50 px-5 py-2 text-[12px] leading-relaxed text-rose-600">
@@ -929,8 +877,7 @@ export function CrmSettingsClient({
                 </ul>
               </>
             )}
-          </aside>
-        </div>
+          </Drawer>
       ) : null}
 
       <Modal

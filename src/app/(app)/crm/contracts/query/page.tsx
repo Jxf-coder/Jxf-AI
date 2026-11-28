@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { badge, btnBlue, btnGhost, card, meta, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, card, emptyState, input, meta, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { requireSession } from "@/lib/auth/session";
@@ -73,8 +73,7 @@ const STATUS_LABELS: Record<string, string> = {
 const TH =
   "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
-const field =
-  "w-full rounded-2xl border-0 bg-apple-canvas px-3.5 py-2.5 text-[13px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const field = input;
 
 export default async function ContractQueryPage({
   searchParams,
@@ -102,7 +101,7 @@ export default async function ContractQueryPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查询合同。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查询合同。</div>
       </section>
     );
   }
@@ -202,7 +201,7 @@ export default async function ContractQueryPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看合同」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看合同」权限。</div>
       </section>
     );
   }

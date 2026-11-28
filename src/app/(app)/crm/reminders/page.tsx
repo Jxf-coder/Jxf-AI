@@ -1,13 +1,12 @@
 import { headers } from "next/headers";
 
-import { pageWrap } from "@/components/knowledge/tokens";
+import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { RemindersClient } from "./RemindersClient";
 import { RULE_META, type ReminderRow } from "./meta";
-import { EmptyState } from "@/components/knowledge/EmptyState";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +72,7 @@ export default async function RemindersPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看提醒中心。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看提醒中心。</div>
       </section>
     );
   }
@@ -165,7 +164,7 @@ export default async function RemindersPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看提醒」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看提醒」权限。</div>
       </section>
     );
   }

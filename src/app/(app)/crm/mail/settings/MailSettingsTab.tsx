@@ -74,8 +74,7 @@ const menuItem =
   "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 transition-colors hover:bg-apple-canvas disabled:cursor-not-allowed disabled:opacity-40";
 const dangerAction =
   "shrink-0 whitespace-nowrap rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40";
-const searchField =
-  "h-9 w-full rounded-xl border-0 bg-apple-canvas pl-9 pr-3 text-[12px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const searchField = "ui-control ui-search w-full pr-3";
 /** 账号列表四列比例：邮箱/域名、使用人、状态同步、操作 */
 const ACCOUNT_GRID =
   "grid-cols-[minmax(0,2.4fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_13rem]";

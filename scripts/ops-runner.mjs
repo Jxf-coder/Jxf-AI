@@ -15,6 +15,7 @@
  *   npm run ops:runner -- --crm-reminder-once # 只扫一轮 CRM 提醒后退出
  *   npm run ops:runner -- --mail-auto-reply-once # 只跑一轮自动回复后退出
  *   npm run ops:runner -- --mail-campaign-once # 只推进一轮邮件群发任务后退出
+ *   npm run ops:runner -- --mail-outbox-once # 只推进一轮写邮件定时发信后退出
  *   npm run ops:runner -- --no-health     # 关闭周期性连接器体检
  *   npm run ops:runner -- --no-pipelines  # 关闭产线定时触发与链式推进
  *   npm run ops:runner -- --no-mail-sync  # 关闭邮件定时收信
@@ -23,6 +24,7 @@
  *   npm run ops:runner -- --no-crm-reminder  # 关闭 CRM 提醒生成
  *   npm run ops:runner -- --no-mail-auto-reply # 关闭自动回复
  *   npm run ops:runner -- --no-mail-campaign # 关闭邮件群发任务推进
+ *   npm run ops:runner -- --no-mail-outbox # 关闭写邮件定时发信推进
  *
  * 依赖：宿主机已 `npm install`（runner 通过 tsx 直接加载 src/lib 下的 TS 模块）。
  *
@@ -46,6 +48,7 @@ import {
 } from "../src/lib/mail/backfill.ts";
 import { runMailAutoReplyTick } from "../src/lib/mail/auto-reply.ts";
 import { runMailCampaignTick } from "../src/lib/mail/campaign.ts";
+import { runMailOutboxTick } from "../src/lib/mail/outbox.ts";
 import { syncMailAccountsBackground } from "../src/lib/mail/background-sync.ts";
 import { remindUnrepliedMail } from "../src/lib/mail/reminders.ts";
 import { advancePipelineRuns, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
@@ -87,6 +90,9 @@ const MAIL_AUTO_REPLY_TICK_MS =
 /** 邮件群发任务推进间隔；默认 15 秒，用来贴近任务里设置的逐封间隔 */
 const MAIL_CAMPAIGN_TICK_MS =
   Number.parseInt(process.env.MAIL_CAMPAIGN_TICK_MS ?? "15000", 10) || 15_000;
+/** 写邮件定时发信推进间隔；默认 30 秒，到点后由后台复用发信核心发送 */
+const MAIL_OUTBOX_TICK_MS =
+  Number.parseInt(process.env.MAIL_OUTBOX_TICK_MS ?? "30000", 10) || 30_000;
 const AUDIT_PARTITION_INTERVAL_MS =
   Number.parseInt(process.env.AUDIT_PARTITION_INTERVAL_MS ?? "86400000", 10) || 86_400_000;
 /** 重点池候选超时回落：默认 10 分钟扫一次，按部门 key_pending_ttl_days 判定 */
@@ -412,6 +418,25 @@ async function runMailCampaign(client) {
   }
 }
 
+/** 写邮件定时发信：到点的 outbox 邮件复用发信核心发送，失败延迟重试 */
+async function runMailOutbox(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await runMailOutboxTick(client);
+    if (summary.picked > 0) {
+      log("定时发信推进", {
+        picked: summary.picked,
+        sent: summary.sent,
+        failed: summary.failed,
+        deferred: summary.deferred,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("定时发信失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 async function ensureAuditPartitions(client) {
   try {
     const result = await client.query("select app.ensure_audit_partitions(4) as created");
@@ -577,6 +602,14 @@ async function main() {
     return;
   }
 
+  // 只推进一轮定时发信（可交给 cron / systemd timer）
+  if (args["mail-outbox-once"] === true) {
+    await runMailOutbox(client);
+    await client.end().catch(() => undefined);
+    log("已退出");
+    return;
+  }
+
   process.on("SIGINT", () => {
     stopping = true;
   });
@@ -592,6 +625,7 @@ async function main() {
   const crmReminderEnabled = args["no-crm-reminder"] !== true;
   const mailAutoReplyEnabled = args["no-mail-auto-reply"] !== true;
   const mailCampaignEnabled = args["no-mail-campaign"] !== true;
+  const mailOutboxEnabled = args["no-mail-outbox"] !== true;
   let lastHealthAt = args.once === true ? Date.now() : 0;
   let lastPipelineAt = args.once === true ? Date.now() : 0;
   let lastMailSyncAt = args.once === true ? Date.now() : 0;
@@ -601,6 +635,7 @@ async function main() {
   let lastCrmReminderAt = 0;
   let lastMailAutoReplyAt = args.once === true ? Date.now() : 0;
   let lastMailCampaignAt = args.once === true ? Date.now() : 0;
+  let lastMailOutboxAt = args.once === true ? Date.now() : 0;
   let lastAuditPartitionAt = Date.now();
   // 首次进入循环立即扫一次，之后按 KEY_EXPIRE_INTERVAL_MS 周期执行
   let lastKeyExpireAt = 0;
@@ -626,6 +661,8 @@ async function main() {
     mail_auto_reply_tick_ms: MAIL_AUTO_REPLY_TICK_MS,
     mail_campaign_enabled: mailCampaignEnabled,
     mail_campaign_tick_ms: MAIL_CAMPAIGN_TICK_MS,
+    mail_outbox_enabled: mailOutboxEnabled,
+    mail_outbox_tick_ms: MAIL_OUTBOX_TICK_MS,
     audit_partition_interval_ms: AUDIT_PARTITION_INTERVAL_MS,
     key_expire_interval_ms: KEY_EXPIRE_INTERVAL_MS,
     trade_overdue_interval_ms: TRADE_OVERDUE_INTERVAL_MS,
@@ -686,6 +723,11 @@ async function main() {
       if (mailCampaignEnabled && Date.now() - lastMailCampaignAt >= MAIL_CAMPAIGN_TICK_MS) {
         lastMailCampaignAt = Date.now();
         await runMailCampaign(client);
+      }
+
+      if (mailOutboxEnabled && Date.now() - lastMailOutboxAt >= MAIL_OUTBOX_TICK_MS) {
+        lastMailOutboxAt = Date.now();
+        await runMailOutbox(client);
       }
 
       let task = null;

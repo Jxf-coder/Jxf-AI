@@ -7,6 +7,8 @@ import { getObject } from "@/lib/storage/local";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const INLINE_MIME = new Set([
   "application/pdf",
   "image/png",
@@ -30,6 +32,11 @@ export async function GET(
   const context = await resolveUserContext(session.user.id);
   if (!context.accessLevel) {
     return Response.json({ ok: false, error: "没有有效任用" }, { status: 403 });
+  }
+
+  // 非法 id 与不存在统一 404，避免把 PG 类型错误暴露成 500
+  if (!UUID_PATTERN.test(id)) {
+    return Response.json({ ok: false, error: "附件不存在或你无权查看" }, { status: 404 });
   }
 
   const document = await withUserContext(context, async (client) => {

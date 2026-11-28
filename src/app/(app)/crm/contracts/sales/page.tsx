@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 
-import { badge, btnBlue, btnGhost, card, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, card, emptyState, input, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
@@ -45,8 +45,7 @@ function money(value: string | null): string {
 const TH =
   "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
-const field =
-  "w-full rounded-2xl border-0 bg-apple-canvas px-3.5 py-2.5 text-[13px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20";
+const field = input;
 
 const PAGE_SIZE = 200;
 
@@ -76,7 +75,7 @@ export default async function ContractSalesDetailPage({
   if (!context.accessLevel) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有有效任用，无法查看销售明细。</EmptyState>
+        <div className={emptyState}>当前账号没有有效任用，无法查看销售明细。</div>
       </section>
     );
   }
@@ -179,7 +178,7 @@ export default async function ContractSalesDetailPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <EmptyState>当前账号没有「查看合同与出货」权限。</EmptyState>
+        <div className={emptyState}>当前账号没有「查看合同与出货」权限。</div>
       </section>
     );
   }

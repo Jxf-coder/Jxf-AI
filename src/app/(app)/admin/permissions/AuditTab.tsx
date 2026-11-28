@@ -7,7 +7,6 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { AuditTypeFilter } from "./AuditTypeFilter";
-import { Alert } from "@/components/ui/alert";
 
 export const dynamic = "force-dynamic";
 
@@ -289,7 +288,7 @@ export async function AuditTab({
       </div>
 
       {!data.canReadAudit ? (
-        <Alert tone="error">无权查看审计日志：当前账号缺少「查看审计日志」权限。</Alert>
+        <div className="alert-error">无权查看审计日志：当前账号缺少「查看审计日志」权限。</div>
       ) : null}
 
       <div className="card">

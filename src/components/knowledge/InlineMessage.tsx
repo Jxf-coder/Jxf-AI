@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Alert } from "@/components/ui/alert";
+import { alert } from "./tokens";
 
 interface InlineMessageProps {
   tone?: "info" | "error";
@@ -9,14 +9,14 @@ interface InlineMessageProps {
   children: ReactNode;
 }
 
-/**
- * 兼容别名：视觉保持不变，内部统一渲染 `Alert` 的 inline 形态。
- * 新代码请直接使用 `Alert`。
- */
+/** 操作回执 / 提示条：异步结果自动播报给读屏器 */
 export function InlineMessage({ tone = "info", className, children }: InlineMessageProps) {
   return (
-    <Alert tone={tone} variant="inline" className={className}>
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      className={className ? `${alert(tone)} ${className}` : alert(tone)}
+    >
       {children}
-    </Alert>
+    </div>
   );
 }

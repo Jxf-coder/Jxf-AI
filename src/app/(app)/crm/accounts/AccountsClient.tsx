@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+
 import { Fragment, useEffect, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
 
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Pagination } from "@/components/ui/pagination";
+import { CountrySelect } from "@/components/crm/CountrySelect";
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
+import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { toast } from "@/components/ui/toast";
 import { useColumnResize, useColumnViewport, fitColumnWidths } from "@/components/ui/use-column-resize";
 import {
   actions,
@@ -30,6 +34,7 @@ import {
   tableStickyCell,
 } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
+
 import {
   DEFAULT_RELEASE_REASON_CODE,
   DEFAULT_RELEASE_REASONS,
@@ -249,10 +254,8 @@ export function AccountsClient({
   const releaseReasons =
     dictOptions.releaseReason.length > 0 ? dictOptions.releaseReason : DEFAULT_RELEASE_REASONS;
 
-  /** 产品筛选：字典里维护的选项 + 客户档案里已存在的值，按中文排序 */
-  const productFilterOptions = Array.from(
-    new Set([...dictOptions.product.map((item) => item.label), ...productOptions]),
-  ).sort((a, b) => a.localeCompare(b, "zh-CN"));
+  /** 产品筛选：候选来自「产品类别设置」的类别名 + 存量历史值，由服务端下发 */
+  const productFilterOptions = productOptions;
   const defaultReleaseReason = releaseReasons.some((item) => item.code === DEFAULT_RELEASE_REASON_CODE)
     ? DEFAULT_RELEASE_REASON_CODE
     : (releaseReasons[0]?.code ?? "");
@@ -492,12 +495,15 @@ export function AccountsClient({
             {dictLabel("source", account.source) || "—"}
           </span>
         );
-      case "country":
+      case "country": {
+        // 国家字段统一存在 region（customer_region 字典编码），country 仅作历史值兜底
+        const countryLabel = dictLabel("region", account.region) || dictLabel("country", account.country);
         return (
-          <span className="truncate text-[12px] text-zinc-500" title={dictLabel("country", account.country)}>
-            {dictLabel("country", account.country) || "—"}
+          <span className="truncate text-[12px] text-zinc-500" title={countryLabel}>
+            {countryLabel || "—"}
           </span>
         );
+      }
       case "product":
         return (
           <span className="truncate text-[12px] text-zinc-500" title={account.interestedProducts}>
@@ -541,13 +547,16 @@ export function AccountsClient({
       const result = direct
         ? await claimAccount({ accountId: account.id })
         : await requestClaimAccount({ accountId: account.id });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      // 领用结果用全局轻提示：自动消失、不占布局，也不弹阻塞式提示
       if (result.ok) {
+        toast(result.message);
         if (direct) {
           router.push("/crm/accounts");
         } else {
           router.refresh();
         }
+      } else {
+        toast(result.message, "error");
       }
     });
   }
@@ -719,39 +728,44 @@ export function AccountsClient({
           views={savedViews}
         />
       ) : (
-      <form
-        className="mt-4 flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          applyFilters();
-        }}
-      >
-        <Select
-          className="crm-filter-select w-28"
+      <section className="mt-4 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            applyFilters();
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+        <CountrySelect
+          className="w-40"
+          variant="filter"
           value={draft.region}
           onValueChange={(value) => setDraft((current) => ({ ...current, region: value }))}
-          options={selectOptions("区域", dictOptions.region)}
+          options={dictOptions.region}
+          placeholder="国家：全部"
+          emptyOptionLabel="国家：全部"
         />
         <Select
-          className="crm-filter-select w-32"
+          className="w-36"
           value={draft.customerType}
           onValueChange={(value) => setDraft((current) => ({ ...current, customerType: value }))}
           options={selectOptions("客户类型", dictOptions.customerType)}
         />
         <Select
-          className="crm-filter-select w-24"
+          className="w-28"
           value={draft.grade}
           onValueChange={(value) => setDraft((current) => ({ ...current, grade: value }))}
           options={selectOptions("等级", dictOptions.grade)}
         />
         <Select
-          className="crm-filter-select w-24"
+          className="w-28"
           value={draft.source}
           onValueChange={(value) => setDraft((current) => ({ ...current, source: value }))}
           options={selectOptions("来源", dictOptions.source)}
         />
         <Select
-          className="crm-filter-select w-28"
+          className="w-28"
           value={draft.product}
           onValueChange={(value) => setDraft((current) => ({ ...current, product: value }))}
           options={[
@@ -760,7 +774,7 @@ export function AccountsClient({
           ]}
         />
         <Select
-          className="crm-filter-select w-36"
+          className="w-44"
           value={draft.lastOwner}
           onValueChange={(value) => setDraft((current) => ({ ...current, lastOwner: value }))}
           options={[
@@ -769,15 +783,20 @@ export function AccountsClient({
           ]}
         />
         <Select
-          className="crm-filter-select w-32"
+          className="w-36"
           value={draft.releaseReason}
           onValueChange={(value) => setDraft((current) => ({ ...current, releaseReason: value }))}
           options={selectOptions("置公原因", releaseReasons)}
         />
-        <div className="ml-auto flex items-center gap-2">
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.05] pt-3">
+            <span className="text-[11px] text-zinc-400">
+              按国家、客户类型、等级、来源、产品、最后分管人与置公原因筛选
+            </span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="relative">
             <input
-              className="w-48 rounded-xl border-0 bg-[rgba(120,120,128,0.1)] py-1.5 pl-2.5 pr-7 text-[12px] text-zinc-900 outline-none transition-all duration-200 placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-apple-blue/20"
+              className="ui-control w-48 pr-7"
               value={draft.q}
               maxLength={60}
               placeholder="名称 / 编号 / 邮箱 / 国家"
@@ -797,7 +816,7 @@ export function AccountsClient({
           </div>
           <button
             type="button"
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-apple-hover-tint"
             onClick={() => setPoolColumnsOpen(true)}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -805,13 +824,15 @@ export function AccountsClient({
           </button>
           <button
             type="submit"
-            className="inline-flex items-center rounded-lg bg-apple-blue px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center rounded-xl bg-apple-blue px-3.5 text-[12px] font-medium text-white transition-colors hover:bg-apple-blue-hover disabled:cursor-not-allowed disabled:opacity-40"
             disabled={pending}
           >
             搜索
           </button>
-        </div>
-      </form>
+            </div>
+          </div>
+        </form>
+      </section>
       )}
 
       <ColumnSettingsModal
@@ -1190,33 +1211,14 @@ export function AccountsClient({
       </Modal>
 
       {rowMenu ? (
-        <div
-          data-row-menu
-          role="menu"
-          className="fixed z-50 w-[168px] animate-[menu-in_0.14s_ease] overflow-hidden rounded-2xl border border-black/[0.06] bg-white p-1 shadow-[0_10px_30px_rgba(0,0,0,0.12)]"
-          style={{ top: rowMenu.top, left: rowMenu.left }}
-        >
-          {rowMenu.items.map((item) => (
-            <Fragment key={item.key}>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={item.disabled || pending}
-                onClick={() => {
-                  setRowMenu(null);
-                  item.onSelect();
-                }}
-                className={`block w-full whitespace-nowrap rounded-xl px-3 py-1.5 text-left text-[12px] font-medium transition-colors disabled:opacity-40 ${
-                  item.tone === "danger"
-                    ? "text-rose-600 hover:bg-rose-50"
-                    : "text-zinc-700 hover:bg-apple-canvas"
-                }`}
-              >
-                {item.label}
-              </button>
-            </Fragment>
-          ))}
-        </div>
+        <RowActionMenu
+          variant="account"
+          top={rowMenu.top}
+          left={rowMenu.left}
+          items={rowMenu.items}
+          pending={pending}
+          onClose={() => setRowMenu(null)}
+        />
       ) : null}
     </div>
   );

@@ -9,7 +9,7 @@ import { withUserContext } from "@/lib/db/user-context";
 import { requireContextPermission } from "@/lib/permissions/server";
 
 export type GapStatus = "open" | "answered" | "closed";
-export type GapSource = "manual" | "qa_miss" | "expired";
+export type GapSource = "manual" | "qa_miss" | "chat_miss" | "expired";
 
 export interface GapView {
   id: string;
@@ -104,6 +104,60 @@ export async function addGap(
     });
 
     return created.rows[0].id;
+  });
+}
+
+/**
+ * /chat 未命中时沉淀知识缺口（source = chat_miss）。
+ *
+ * 与手动记缺口不同：这里只要求 knowledge:read（插入策略就是 can_read），
+ * 并做同部门同问题的去重，避免每轮对话都重复插入；失败由调用方吞掉，不影响对话。
+ */
+export async function recordChatMiss(
+  context: UserContext,
+  rawQuestion: string,
+): Promise<boolean> {
+  const question = rawQuestion.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (question.length < 4) {
+    return false;
+  }
+  const departmentId = context.activeDepartmentId;
+  if (!departmentId) {
+    return false;
+  }
+
+  return withUserContext(context, async (client) => {
+    // 单连接串行：先查重，再插入
+    const existing = await client.query<{ id: string }>(
+      `select id
+         from knowledge_gaps
+        where department_id = $1
+          and status = 'open'
+          and lower(btrim(question)) = lower(btrim($2))
+        limit 1`,
+      [departmentId, question],
+    );
+    if (existing.rows[0]) {
+      return false;
+    }
+
+    const created = await client.query<{ id: string }>(
+      `insert into knowledge_gaps (tenant_id, department_id, question, status, source)
+       values ($1, $2, $3, 'open', 'chat_miss')
+       returning id`,
+      [context.tenantId, departmentId, question],
+    );
+
+    await auditInTx(client, context, {
+      actorUserId: context.userId,
+      action: "knowledge.gap_added",
+      targetType: "knowledge_gap",
+      targetId: created.rows[0].id,
+      departmentId,
+      payload: { source: "chat_miss" },
+    });
+
+    return true;
   });
 }
 
