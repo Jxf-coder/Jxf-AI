@@ -243,6 +243,8 @@ services:
       NOTIFICATION_EMAIL_TO: ${NOTIFICATION_EMAIL_TO:-}
       # 指标端点保护（可选）：非空时 /api/metrics 要求 Bearer 令牌
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # 已合并档案核对页面的单用户白名单（逗号分隔用户 UUID）；留空即全员不可见
+      JXF_MERGE_ARCHIVE_USER_IDS: ${JXF_MERGE_ARCHIVE_USER_IDS:-}
     depends_on:
       postgres:
         condition: service_healthy
