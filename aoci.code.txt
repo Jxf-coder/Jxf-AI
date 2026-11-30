@@ -1180,7 +1180,7 @@ composeHtml.ts[CG4T]: F:写信 HTML 纯函数：文本转义、纯文本分段�
 sidebar-state.ts[CU4T]: F:侧栏折叠偏好的 Cookie 名常量，供客户端写入、服务端 layout 读取首屏初始状态 | R:code:src/components/shell/Shell.tsx,code:src/app/(app)/layout.tsx | A:应用导航 | S:名称固定为 jxf_sidebar_collapsed；服务端按 Cookie 直接渲染收起或展开，避免首屏先展开再收起闪烁；纯常量模块不含逻辑
 
 ===E:/JXF-AI/src/styles/===
-tokens.css[CU9S]: F:设计令牌唯一真源：品牌色、apple RGB 通道、语义圆角、阴影、表面、控件规格、层级与字号阶梯 | R:code:tailwind.config.ts,code:src/app/globals.css | A:全局样式 | S:原始颜色、尺寸、圆角、阴影、层级与字号只在此定义；Tailwind 通过 var(--...) 映射；apple-* 的 RGB 通道是透明度修饰符的唯一来源；错误色分 --error / --error-hover / --error-active 三档，danger 按钮直接引用；--radius-xl/lg/md/sm 仅为兼容别名；--workspace-max-w 默认 100% 跟随可用宽度
+tokens.css[CU9S]: F:设计令牌唯一真源：品牌色、apple RGB 通道、语义圆角、阴影、表面、控件规格、层级与字号阶梯 | R:code:tailwind.config.ts,code:src/app/globals.css | A:全局样式 | S:原始颜色、尺寸、圆角、阴影、层级与字号只在此定义；Tailwind 通过 var(--...) 映射；apple-* 的 RGB 通道是透明度修饰符的唯一来源；错误色分 --error / --error-hover / --error-active 三档，danger 按钮直接引用；Alert 的 info/success/warning 文字色由 --alert-*-fg 提供，与组件 10% 底色成对；--radius-xl/lg/md/sm 仅为兼容别名；--workspace-max-w 默认 100% 跟随可用宽度
 
 ===E:/JXF-AI/src/app/(app)/crm/accounts/merged/===
 MergedArchivesClient.tsx[EB6L]: F:已合并档案核对列表与详情：源/目标/归属人/合并时间与迁移计数表格，筛选、列宽拖拽、合并链路与审计字段对照抽屉，以及带备注的核对标记与撤销确认 | R:code:src/app/(app)/crm/accounts/merged/page.tsx,code:src/app/(app)/crm/accounts/merged/actions.ts,code:src/lib/crm/merge-archive.ts | A:客户档案 | S:只读详情不展示邮箱与电话；标记走 ConfirmDialog 二次确认并 toast；表格容器 overflow-x-auto；时间统一按 Asia/Shanghai 格式化，避免服务端 UTC 与浏览器时区不一致引发水合错误
