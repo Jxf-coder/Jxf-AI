@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import { alertError, alertInfo } from "@/components/knowledge/tokens";
+
 import { CloseIcon } from "./icons";
 
 export interface NoticeBarProps {
@@ -16,7 +18,7 @@ export interface NoticeBarProps {
  */
 export function NoticeBar({ kind = "info", children, onClose }: NoticeBarProps) {
   return (
-    <div className={`notice-bar ${kind === "error" ? "alert-error" : "alert-info"}`}>
+    <div className={`notice-bar ${kind === "error" ? alertError : alertInfo}`}>
       <span className="notice-text">{children}</span>
       <button type="button" className="notice-close" aria-label="关闭提示" onClick={onClose}>
         <CloseIcon size={14} />

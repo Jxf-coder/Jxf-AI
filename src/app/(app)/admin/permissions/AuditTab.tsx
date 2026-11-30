@@ -12,6 +12,7 @@ import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
+import { alertError } from "@/components/knowledge/tokens";
 
 import { buttonClassName } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
@@ -459,7 +460,7 @@ export async function AuditTab({
       </div>
 
       {!data.canReadAudit ? (
-        <div className="alert-error">无权查看审计日志：当前账号缺少「查看审计日志」权限。</div>
+        <div className={alertError}>无权查看审计日志：当前账号缺少「查看审计日志」权限。</div>
       ) : null}
 
       <div className="card">

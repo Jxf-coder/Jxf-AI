@@ -80,6 +80,12 @@ export const inputInline = "ui-control";
 /** 确认弹窗内的补充输入（如驳回原因）：小号次要文字标签 + 控件纵向排列 */
 export const confirmField =
   "mt-3.5 grid gap-1.5 text-[0.75rem] text-[color:var(--text-secondary)]";
+
+/** 页面级提示条：错误（块级说明）与信息（左侧文案 + 右侧操作） */
+export const alertError =
+  "mb-[1.125rem] rounded-control bg-[rgba(255,59,48,0.1)] px-4 py-3 text-[0.8125rem] text-[var(--error)]";
+export const alertInfo =
+  "mb-4 flex items-center justify-between gap-3 rounded-control bg-[rgba(0,113,227,0.1)] px-4 py-3 text-[0.8125rem] text-[rgb(10,99,196)]";
 /** 查重硬拦截命中时：字段描边转红，错误原因统一显示在弹窗底部按钮左侧 */
 export const inputInvalid = "border-rose-400 ring-2 ring-rose-100";
 export const fileInput =

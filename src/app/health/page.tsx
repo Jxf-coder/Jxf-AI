@@ -2,6 +2,7 @@ import { errorMessage } from "@/lib/logger";
 import { runReadinessChecks, type ReadinessReport } from "@/lib/health";
 import { Badge } from "@/components/ui/badge";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
+import { alertError } from "@/components/knowledge/tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export default async function HealthPage() {
         )}
       </header>
 
-      {failure ? <div className="alert-error">健康检查执行失败：{failure}</div> : null}
+      {failure ? <div className={alertError}>健康检查执行失败：{failure}</div> : null}
 
       {report ? (
         <>

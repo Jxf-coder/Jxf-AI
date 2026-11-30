@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/tabs";
+import { alertError } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { listCompanyLetterheads, type CompanyLetterhead } from "@/lib/crm/letterheads";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -207,13 +208,13 @@ export default async function OrganizationPage({
 
       <div className="perm-tab-body">
         {!context.accessLevel ? (
-          <div className="alert-error">
+          <div className={alertError}>
             当前账号没有任何有效任用。按 fail-closed 规则，以下查询结果全部为 0 行。
           </div>
         ) : null}
 
         {!data.canViewOrg ? (
-          <div className="alert-error">
+          <div className={alertError}>
             无权查看组织架构：当前账号缺少「查看组织架构」权限。
           </div>
         ) : null}
@@ -233,7 +234,7 @@ export default async function OrganizationPage({
               initialSearch={initialSearch}
             />
           ) : (
-            <div className="alert-error">仅具备「管理成员」权限者可进入员工管理。</div>
+            <div className={alertError}>仅具备「管理成员」权限者可进入员工管理。</div>
           )
         ) : tab === "company" ? (
           <CompanySettingsTab

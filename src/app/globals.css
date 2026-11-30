@@ -1122,15 +1122,6 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.75rem;
 }
 
-.alert-error {
-  margin-bottom: 1.125rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  background: rgba(255, 59, 48, 0.1);
-  color: var(--error);
-  font-size: 0.8125rem;
-}
-
 /* 表单 */
 .form-grid {
   display: grid;
@@ -1300,19 +1291,6 @@ a.nav-item-primary.is-active .nav-icon {
 
 .drag-hint {
   margin: -0.25rem 0 0.75rem;
-}
-
-.alert-info {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  background: rgba(0, 113, 227, 0.1);
-  color: #0a63c4;
-  font-size: 0.8125rem;
 }
 
 .notice-bar {
