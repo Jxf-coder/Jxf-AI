@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { usePermission } from "@/components/permissions/usePermission";
 import { SearchIcon } from "@/components/ui/icons";
+import { Overlay, useOverlaySession } from "@/components/ui/overlay";
 import type { PermissionKey } from "@/types/permission";
 import type { AccessLevel } from "@/types/profile";
 
@@ -83,6 +84,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
 
+  // 登记弹层栈并锁定 body 滚动，Escape 关闭由 useOverlaySession 统一处理（仅最上层响应）
+  useOverlaySession(open, onClose);
+
   const items = useMemo(() => {
     const allowed = ITEMS.filter(
       (item) =>
@@ -108,11 +112,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     setQuery("");
     setActive(0);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 30);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     return () => {
       window.clearTimeout(timer);
-      document.body.style.overflow = previous;
     };
   }, [open]);
 
@@ -121,10 +122,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       return;
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === "ArrowDown") {
+      if (event.key === "ArrowDown") {
         event.preventDefault();
         setActive((index) => (items.length === 0 ? 0 : (index + 1) % items.length));
       } else if (event.key === "ArrowUp") {
@@ -148,9 +146,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   }
 
   return (
-    <div className="palette-layer">
-      <button type="button" className="palette-backdrop" aria-label="关闭全局搜索" onClick={onClose} />
-      <div className="palette" role="dialog" aria-modal="true" aria-label="全局搜索">
+    <Overlay
+      onClose={onClose}
+      zClassName=""
+      layoutClassName="palette-layer"
+      backdropClassName="palette-backdrop"
+      ariaLabel="全局搜索"
+    >
+      <div className="palette">
         <div className="palette-input-row">
           <SearchIcon className="search-icon" />
           <input
@@ -195,6 +198,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
         <div className="palette-footer">↑↓ 选择 · ↵ 打开 · Esc 关闭 · 全文检索 P3 上线</div>
       </div>
-    </div>
+    </Overlay>
   );
 }

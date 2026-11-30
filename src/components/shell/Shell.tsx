@@ -7,6 +7,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePermission } from "@/components/permissions/usePermission";
 import { BrandMark } from "@/components/brand/BrandMark";
 import { AiIcon, ChatIcon, ChevronRightIcon, CloseIcon, KnowledgeIcon, LayersIcon, MenuIcon, PlugIcon, SearchIcon, SkillIcon, UserIcon } from "@/components/ui/icons";
+import { Overlay, useOverlaySession } from "@/components/ui/overlay";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { DepartmentSwitcher, type DepartmentOption } from "@/components/shell/DepartmentSwitcher";
 import { NavProgress } from "@/components/shell/NavProgress";
@@ -216,25 +217,14 @@ export function Shell({
         event.preventDefault();
         setPaletteOpen(true);
       }
-      if (event.key === "Escape") {
-        setDrawerOpen(false);
-      }
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  useEffect(() => {
-    if (!drawerOpen) {
-      return;
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previous;
-    };
-  }, [drawerOpen]);
+  // 移动端抽屉：Escape 与 body 滚动锁由共享弹层会话统一处理（仅最上层响应）
+  useOverlaySession(drawerOpen, () => setDrawerOpen(false));
 
   return (
     <div className="app-shell">
@@ -310,14 +300,14 @@ export function Shell({
       </div>
 
       {drawerOpen ? (
-        <div className="drawer-layer">
-          <button
-            type="button"
-            className="drawer-backdrop"
-            aria-label="关闭导航菜单"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <aside className="drawer" role="dialog" aria-modal="true" aria-label="导航">
+        <Overlay
+          onClose={() => setDrawerOpen(false)}
+          zClassName=""
+          layoutClassName="drawer-layer"
+          backdropClassName="drawer-backdrop"
+          ariaLabel="导航"
+        >
+          <aside className="drawer">
             <div className="drawer-header">
               <BrandMark size="sm" label={siteName} />
               <button type="button" className="drawer-close" aria-label="关闭" onClick={() => setDrawerOpen(false)}>
@@ -355,7 +345,7 @@ export function Shell({
               <ProfileMenu email={email} name={name} accessLevel={accessLevel} />
             </div>
           </aside>
-        </div>
+        </Overlay>
       ) : null}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
