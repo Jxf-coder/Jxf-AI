@@ -33,6 +33,12 @@
   --error-hover: #b02e27;
   --error-active: #9a2822;
 
+  /* Alert 提示条的文字色：与组件里的 10% 底色成对出现；
+     info 取旧 .alert-info 的 #0a63c4，success 复用 --ok，warning 与 .perm-risk-high 同值 */
+  --alert-info-fg: #0a63c4;
+  --alert-success-fg: var(--ok);
+  --alert-warning-fg: #b25e00;
+
   /* Tailwind apple 调色板：RGB 通道是唯一来源（hex 仅注释对照） */
   --apple-blue-rgb: 0 113 227; /* #0071e3 */
   --apple-blue-hover-rgb: 0 119 237; /* #0077ed */
