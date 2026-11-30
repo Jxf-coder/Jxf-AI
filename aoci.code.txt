@@ -564,7 +564,7 @@ route.ts[EW8S]: F:产线外部 Webhook 触发入口，用每产线独立令牌�
 ===E:/JXF-AI/src/app/===
 error.tsx[EO5T]: F:路由级错误边界，记录错误摘要并提供重试入口 | R:code:src/app/global-error.tsx | A:错误处理 | S:必须记录 digest 便于与服务器日志关联；不向用户暴露内部错误细节
 global-error.tsx[EO5T]: F:全局错误页，替换 root layout 渲染并自带 html 与 body | R:code:src/app/error.tsx | A:错误处理 | S:不依赖外部样式，全部内联，避免样式加载失败时页面不可读
-globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 layout 注入 --brand-*；下拉走 .ui-select，表单加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select；按钮/徽章/toast/确认弹窗/提示条/页面卡片样式已迁到 components/ui 与 tokens，本文件不再维护组件类；.notice-* 仍留在此处；末尾保留 prefers-reduced-motion 降级
+globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 layout 注入 --brand-*；下拉走 .ui-select，表单加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select；按钮/徽章/toast/确认弹窗/提示条/页面卡片/表单栅格已迁到 components/ui 与 tokens，不再维护组件类；.notice-* 仍留在此处；末尾保留 prefers-reduced-motion 降级
 layout.tsx[EC7T]: F:根布局，按数据库品牌生成元数据并把品牌色注入 CSS 变量（路径：src/app/layout.tsx） | R:code:src/lib/settings/store.ts,code:src/lib/settings/runtime-server.ts,code:src/app/globals.css | A:应用外壳 | S:force-dynamic；首个页面请求前要 ensureRuntimeSettings；品牌色已在服务端校验为 #RRGGBB 才可内联
 page.tsx[EU3T]: F:站点根路径，按登录状态跳转到 /crm/workbench 或 /login | R:code:src/auth.ts,code:src/app/(app)/crm/workbench/page.tsx | A:入口跳转 | S:force-dynamic；只做重定向；登录后的默认落地是 CRM 工作台
 
@@ -572,7 +572,7 @@ page.tsx[EU3T]: F:站点根路径，按登录状态跳转到 /crm/workbench 或 
 page.tsx[EO5S]: F:健康状态页面，调用就绪检查并展示实例信息与逐项结果 | R:code:src/lib/health.ts,code:src/app/api/health/route.ts | A:健康检查界面 | S:force-dynamic；检查抛错时展示 FAILED 而不是 500
 
 ===E:/JXF-AI/src/app/login/===
-LoginForm.tsx[EI6T]: F:登录表单，提交账号密码并区分凭证错误与其他失败 | R:code:src/app/login/page.tsx,code:src/auth.ts | A:登录界面 | S:使用 signIn 的 redirect:false 形式；登录成功后跳转 /crm/workbench；登录按钮靠 w-full 撑满表单，宽屏不依赖旧 .login-card .button 规则
+LoginForm.tsx[EI6T]: F:登录表单，提交账号密码并区分凭证错误与其他失败 | R:code:src/app/login/page.tsx,code:src/auth.ts | A:登录界面 | S:使用 signIn 的 redirect:false 形式；登录成功后跳转 /crm/workbench；表单用 formStack + mt-5 撑满卡片，输入框统一 input（ui-control），不再依赖旧 .login-card 上下文规则
 page.tsx[EI6T]: F:登录页面，按 reason 参数展示离职交接或停用提示并渲染登录表单（路径：src/app/login/page.tsx） | R:code:src/app/login/LoginForm.tsx,code:src/lib/settings/store.ts | A:登录界面 | S:force-dynamic；reason 只识别 pending_handover 与 disabled 两个值
 
 ===E:/JXF-AI/src/===
@@ -591,7 +591,7 @@ InlineMessage.tsx[CU4T]: F:操作回执提示条，按信息或错误语义渲�
 Pill.tsx[CU3T]: F:胶囊标签，状态徒章与选中态共用 | R:code:src/components/knowledge/tokens.ts | A:知识库界面 | S:active 优先于 tone，选中态固定蓝色
 SectionCard.tsx[CU4T]: F:通用卡片容器，提供标题行、计数徒章与说明 | R:code:src/components/knowledge/tokens.ts | A:知识库界面 | S:传入 right 时忽略 count
 StatTile.tsx[CU4T]: F:统计条单格，展示标签、数值与阈值提示，色调只影响描边和数值颜色 | R:code:src/app/(app)/knowledge/_components/StatBar.tsx | A:知识库界面 | S:无 tone 时使用中性灰描边
-tokens.ts[CU7S]: F:知识库与 CRM 共用 UI 设计令牌，集中导出 Tailwind 工具类字符串、三级导航样式、色调映射、等级徽章、卡片外壳 card/cardSurface、页面卡片 cardPanel*、确认弹窗字段 confirmField、提示条 alertError/alertInfo 与表格行/固定操作列样式 | R:code:src/components/knowledge/SectionCard.tsx,code:src/app/globals.css | A:设计令牌 | S:只含样式常量不含业务逻辑；input 自带 w-full，自定义宽度改用 inputInline；导航分三级 sectionNav/segmented/subNav；gradeBadge A紫/B蓝/C灰/D近黑；cardHover 仅给可交互卡片；表格用 tableRow/tableStickyCell，固定列需父级 group；查重硬拦截用 inputInvalid 给字段红框
+tokens.ts[CU7S]: F:知识库与 CRM 共用 UI 设计令牌：集中导出 Tailwind 工具类字符串、导航三级样式、色调映射、等级徽章、card/cardSurface 与 cardPanel*、confirmField、alertError/alertInfo、formStack/formLabel 与表格行样式 | R:code:src/components/knowledge/SectionCard.tsx,code:src/app/globals.css | A:设计令牌 | S:只含样式常量；input 自带 w-full，窄宽用 inputInline；导航分三级 sectionNav/segmented/subNav；gradeBadge A紫/B蓝/C灰/D近黑；cardHover 仅可交互卡片；表格用 tableRow/tableStickyCell，固定列需 group；查重拦截用 inputInvalid；表单栅格用 formStack/formLabel
 
 ===E:/JXF-AI/src/components/permissions/===
 Can.tsx[CI5T]: F:权限门控组件，有权限才渲染 children，否则渲染 fallback | R:code:src/components/permissions/usePermission.ts,code:src/lib/permissions/snapshot.ts | A:权限展示 | S:客户端判定只用于隐藏入口，不能替代服务端守卫
