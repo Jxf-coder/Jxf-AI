@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T08:41:30Z",
+  "updated_at": "2026-11-30T08:51:52Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "0ab24f3cad78df4975aefe16a6bf2ea45353e669318b0b20486c1e7f30479477",
-      "size": 404480,
-      "normalized_sha256": "0ab24f3cad78df4975aefe16a6bf2ea45353e669318b0b20486c1e7f30479477"
+      "sha256": "72a589a6aa629d4f7be4dd1b509c7268a180bacf79ee5a33760cc1bfb626b5cd",
+      "size": 405444,
+      "normalized_sha256": "72a589a6aa629d4f7be4dd1b509c7268a180bacf79ee5a33760cc1bfb626b5cd"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -2152,9 +2152,9 @@
     },
     "src/app/(app)/admin/organization/page.tsx": {
       "role": "index",
-      "sha256": "5cf87d0f848dd6d2665710617a5d5a7d39a3450e0ed304fa0aa2fdd3f4dcaf62",
-      "size": 12529,
-      "normalized_sha256": "5cf87d0f848dd6d2665710617a5d5a7d39a3450e0ed304fa0aa2fdd3f4dcaf62"
+      "sha256": "e68827406da9e0312abb5ae4dedbd5308144df3cb18d7744ad71f659c600fc49",
+      "size": 12146,
+      "normalized_sha256": "e68827406da9e0312abb5ae4dedbd5308144df3cb18d7744ad71f659c600fc49"
     },
     "src/app/(app)/admin/permissions/AuditTab.tsx": {
       "role": "index",
@@ -2236,9 +2236,9 @@
     },
     "src/app/(app)/admin/permissions/page.tsx": {
       "role": "index",
-      "sha256": "cd5a5802ce8226775cedfd50db2f70dfd0d0fa9a1f91ba31c0699d5b918d0457",
-      "size": 4563,
-      "normalized_sha256": "cd5a5802ce8226775cedfd50db2f70dfd0d0fa9a1f91ba31c0699d5b918d0457"
+      "sha256": "eae3b63c7d2f1d6d0721df8560400a56feee6112fa64cdcfca50bafcda5320fb",
+      "size": 4409,
+      "normalized_sha256": "eae3b63c7d2f1d6d0721df8560400a56feee6112fa64cdcfca50bafcda5320fb"
     },
     "src/app/(app)/admin/permissions/parts.tsx": {
       "role": "index",
@@ -2410,9 +2410,9 @@
     },
     "src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx": {
       "role": "index",
-      "sha256": "f93fdab00c3fe3563ab07fd398b75ee39422b2d95fa8aa80139c703d4ad9471d",
-      "size": 163937,
-      "normalized_sha256": "f93fdab00c3fe3563ab07fd398b75ee39422b2d95fa8aa80139c703d4ad9471d"
+      "sha256": "0b83ee69c6b04c529480249f0675b106a99e1766994eb8c89e89ef8b7a5a3984",
+      "size": 163527,
+      "normalized_sha256": "0b83ee69c6b04c529480249f0675b106a99e1766994eb8c89e89ef8b7a5a3984"
     },
     "src/app/(app)/crm/archives/[id]/AccountInsuranceTab.tsx": {
       "role": "index",
@@ -2794,9 +2794,9 @@
     },
     "src/app/(app)/crm/mail/settings/MailSettingsTab.tsx": {
       "role": "index",
-      "sha256": "f6f100f318e49c92e185b586971134957b473eb4670024d33f0762cd85dea11f",
-      "size": 54951,
-      "normalized_sha256": "f6f100f318e49c92e185b586971134957b473eb4670024d33f0762cd85dea11f"
+      "sha256": "6966b2f2d0f12b77d4ec45ec7a2088939a2a8cc44a3d87591b1462a19b0075a7",
+      "size": 54587,
+      "normalized_sha256": "6966b2f2d0f12b77d4ec45ec7a2088939a2a8cc44a3d87591b1462a19b0075a7"
     },
     "src/app/(app)/crm/mail/settings/MailSignatureCard.tsx": {
       "role": "index",
@@ -3322,9 +3322,9 @@
     },
     "src/app/(app)/design/design-demos.tsx": {
       "role": "index",
-      "sha256": "b647f2a0bb377c3118f463a93d00852ff5524af67fe89aede170380084c489e9",
-      "size": 12725,
-      "normalized_sha256": "b647f2a0bb377c3118f463a93d00852ff5524af67fe89aede170380084c489e9"
+      "sha256": "d7452475240ad65d9e474dc9e92dac436021c5a290a9253bd291020cb5581fe9",
+      "size": 13939,
+      "normalized_sha256": "d7452475240ad65d9e474dc9e92dac436021c5a290a9253bd291020cb5581fe9"
     },
     "src/app/(app)/design/page.tsx": {
       "role": "index",
@@ -4327,6 +4327,12 @@
       "sha256": "ae5cfb0f336e08032a20a2b1efcc768206017b4ff29e9e4e70099b9e14f193d1",
       "size": 1924,
       "normalized_sha256": "ae5cfb0f336e08032a20a2b1efcc768206017b4ff29e9e4e70099b9e14f193d1"
+    },
+    "src/components/ui/tabs.tsx": {
+      "role": "index",
+      "sha256": "c4e1d15499cba0bcea92bcae487e64a1954978b2a1bfb3d7dc840643a257cea0",
+      "size": 2799,
+      "normalized_sha256": "c4e1d15499cba0bcea92bcae487e64a1954978b2a1bfb3d7dc840643a257cea0"
     },
     "src/components/ui/toast.tsx": {
       "role": "index",
