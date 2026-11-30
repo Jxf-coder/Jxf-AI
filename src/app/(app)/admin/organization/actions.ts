@@ -15,7 +15,9 @@ import {
   type HandoverAsset,
 } from "@/lib/handover/registry";
 import { slugifyDepartmentName } from "@/lib/org/slug";
-import { requireContextPermission } from "@/lib/permissions/server";
+import { getPermissionModule, getPermissionNode, isPermissionKey } from "@/lib/permissions/catalog";
+import { requireProtectedCapability } from "@/lib/permissions/guard";
+import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
 
 const ACCESS_LEVELS = ["L1", "L2", "L3"] as const;
 
@@ -391,12 +393,17 @@ export async function addMember(
       departmentId,
     });
 
-    // 新增 L1 / L2 属于调整权限等级，必须单独校验（v1 仅 L1 通过）
+    // 新增 L1 / L2 属于调整权限等级，必须单独校验（v1 仅 L1 通过）；
+    // L1 是根账号载具，额外要求保护区能力 protected:root_account
     if (accessLevel !== "L3") {
       await requireContextPermission(client, context, "member:level", {
         kind: "membership",
         departmentId,
       });
+    }
+    if (accessLevel === "L1") {
+      const actor = await resolveContextPermissions(client, context);
+      requireProtectedCapability(actor, "protected:root_account");
     }
 
     // users 已启用 RLS：按手机号复用既有人员必须走 SECURITY DEFINER，
@@ -1284,6 +1291,318 @@ export async function moveMember(
 
     revalidateOrganization();
     return { ok: true };
+  } catch (error) {
+    return { ok: false, message: toActionMessage(error) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// P2-2 组织调整影响预览
+// 移动成员前，按真实数据算出「权限 / 数据范围」会怎么变；只读，不写库、不写审计。
+// ---------------------------------------------------------------------------
+
+/** 依赖部门基准的作用域：部门或部门子树一旦变化，这些授权实际生效范围也会跟着变 */
+const DEPT_DEPENDENT_SCOPES = new Set(["DEPT", "DEPT_TREE"]);
+
+type LevelText = "L1" | "L2" | "L3";
+
+export interface MoveImpactDept {
+  id: string;
+  name: string;
+  parentName: string | null;
+  /** 本部门在岗人数 */
+  headcount: number;
+  /** 含子部门在岗人数 */
+  subtreeHeadcount: number;
+}
+
+export interface MoveImpactModule {
+  key: string;
+  nameZh: string;
+  count: number;
+}
+
+export interface MemberMoveImpact {
+  memberName: string;
+  level: LevelText;
+  from: MoveImpactDept;
+  to: MoveImpactDept;
+  templateName: string | null;
+  /** 是否套用了专用角色模板（false 表示跟随等级默认模板） */
+  customTemplate: boolean;
+  /** 角色模板中作用域为部门 / 部门子树的节点数 */
+  deptScopedTemplateNodes: number;
+  /** 个人覆盖中作用域为部门 / 部门子树的节点数 */
+  deptScopedPersonalNodes: number;
+  /** 个人覆盖中全租户 / 仅本人的节点数（不随部门变化） */
+  unaffectedPersonalNodes: number;
+  /** 受影响节点按模块汇总 */
+  modules: MoveImpactModule[];
+  /** L1 为全租户，无需模拟；其余等级给出基于 RLS 的前后可见计数 */
+  visibility: {
+    accountsBefore: number;
+    accountsAfter: number;
+    cardsBefore: number;
+    cardsAfter: number;
+  } | null;
+  /** 单资源分享数量：指向具体资源，不随部门迁移 */
+  shares: number;
+  deptExceptions: Array<{
+    domain: string;
+    capability: string;
+    count: number;
+    includesTarget: boolean;
+  }>;
+}
+
+export type MemberMoveImpactResult =
+  | { ok: true; impact: MemberMoveImpact }
+  | { ok: false; message: string };
+
+function toUuidArrayValue(ids: string[]): string {
+  return `{${ids.join(",")}}`;
+}
+
+async function loadImpactDepartment(
+  client: PoolClient,
+  departmentId: string,
+): Promise<MoveImpactDept | null> {
+  const { rows } = await client.query<{
+    id: string;
+    name: string;
+    parent_name: string | null;
+    headcount: number;
+    subtree_headcount: number;
+  }>(
+    `select d.id, d.name, p.name as parent_name,
+            (select count(*)::int from memberships m
+              where m.department_id = d.id and m.status = 'active') as headcount,
+            (select count(*)::int from memberships m
+              where m.department_id = any(app.department_subtree_ids(d.id))
+                and m.status = 'active') as subtree_headcount
+       from departments d
+       left join departments p on p.id = d.parent_id
+      where d.id = $1`,
+    [departmentId],
+  );
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    parentName: row.parent_name,
+    headcount: row.headcount,
+    subtreeHeadcount: row.subtree_headcount,
+  };
+}
+
+/**
+ * 影响预览：移动成员前展示「组织规模 / 按部门生效的授权 / 数据可见范围」的变化。
+ * 可见计数在同一事务内把 RLS 上下文临时切到目标成员身份，用完立即恢复管理员上下文。
+ */
+export async function previewMemberMove(
+  membershipId: string,
+  targetDepartmentId: string,
+): Promise<MemberMoveImpactResult> {
+  if (!membershipId || !targetDepartmentId) {
+    return { ok: false, message: "成员或目标部门参数缺失" };
+  }
+
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const impact = await withUserContext(context, async (client) => {
+      const current = await client.query<{
+        department_id: string;
+        user_id: string;
+        access_level: LevelText;
+        role_template_key: string | null;
+        member_name: string | null;
+        member_phone: string | null;
+      }>(
+        `select m.department_id, m.user_id, m.access_level, m.role_template_key,
+                u.name as member_name, u.phone as member_phone
+           from memberships m
+           join users u on u.id = m.user_id
+          where m.id = $1 and m.status = 'active'`,
+        [membershipId],
+      );
+      const row = current.rows[0];
+      if (!row) {
+        throw new Error("成员任用不存在或已失效");
+      }
+      if (row.department_id === targetDepartmentId) {
+        throw new Error("目标部门与原部门相同");
+      }
+
+      await requireContextPermission(client, context, "member:manage", {
+        kind: "membership",
+        id: membershipId,
+        departmentId: row.department_id,
+      });
+      await requireContextPermission(client, context, "member:manage", {
+        kind: "department",
+        id: targetDepartmentId,
+        departmentId: targetDepartmentId,
+      });
+
+      const from = await loadImpactDepartment(client, row.department_id);
+      const to = await loadImpactDepartment(client, targetDepartmentId);
+      if (!from || !to) {
+        throw new Error("部门不存在或无权访问");
+      }
+
+      const templateId = row.role_template_key ?? row.access_level.toLowerCase();
+      const template = await client.query<{ name: string }>(
+        "select name from role_templates where id = $1",
+        [templateId],
+      );
+      const templateGrants = await client.query<{ permission_key: string; scope_type: string }>(
+        "select permission_key, scope_type from role_template_grants where template_id = $1",
+        [templateId],
+      );
+      const personalGrants = await client.query<{ permission_key: string; scope_type: string }>(
+        `select permission_key, scope_type
+           from user_permission_grants
+          where tenant_id = $1 and user_id = $2
+            and (expires_at is null or expires_at > now())`,
+        [context.tenantId, row.user_id],
+      );
+
+      const affectedKeys = new Set<string>();
+      let deptScopedTemplateNodes = 0;
+      let deptScopedPersonalNodes = 0;
+      let unaffectedPersonalNodes = 0;
+
+      for (const grant of templateGrants.rows) {
+        if (!DEPT_DEPENDENT_SCOPES.has(grant.scope_type)) {
+          continue;
+        }
+        deptScopedTemplateNodes += 1;
+        if (isPermissionKey(grant.permission_key)) {
+          affectedKeys.add(grant.permission_key);
+        }
+      }
+      for (const grant of personalGrants.rows) {
+        if (DEPT_DEPENDENT_SCOPES.has(grant.scope_type)) {
+          deptScopedPersonalNodes += 1;
+          if (isPermissionKey(grant.permission_key)) {
+            affectedKeys.add(grant.permission_key);
+          }
+        } else {
+          unaffectedPersonalNodes += 1;
+        }
+      }
+
+      const moduleCounts = new Map<string, { nameZh: string; count: number }>();
+      for (const key of affectedKeys) {
+        const node = getPermissionNode(key as Parameters<typeof getPermissionNode>[0]);
+        const module = getPermissionModule(node.module);
+        const bucket = moduleCounts.get(module.key) ?? { nameZh: module.nameZh, count: 0 };
+        bucket.count += 1;
+        moduleCounts.set(module.key, bucket);
+      }
+      const modules = [...moduleCounts.entries()]
+        .map(([key, value]) => ({ key, nameZh: value.nameZh, count: value.count }))
+        .sort((left, right) => right.count - left.count || left.nameZh.localeCompare(right.nameZh, "zh-CN"));
+
+      let visibility: MemberMoveImpact["visibility"] = null;
+      if (row.access_level !== "L1") {
+        const original = {
+          userId: context.userId,
+          level: context.accessLevel ?? "",
+          departmentIds: context.departmentIds,
+          activeDepartmentId: context.activeDepartmentId ?? "",
+        };
+        const countVisible = async (departmentId: string) => {
+          await client.query(
+            `select set_config('app.user_id', $1, true),
+                    set_config('app.access_level', $2, true),
+                    set_config('app.department_ids', $3, true),
+                    set_config('app.active_department_id', $4, true)`,
+            [row.user_id, row.access_level, toUuidArrayValue([departmentId]), departmentId],
+          );
+          const counted = await client.query<{ accounts: number; cards: number }>(
+            `select (select count(*)::int from crm_accounts) as accounts,
+                    (select count(*)::int from knowledge_cards) as cards`,
+          );
+          return counted.rows[0] ?? { accounts: 0, cards: 0 };
+        };
+
+        try {
+          const before = await countVisible(row.department_id);
+          const after = await countVisible(targetDepartmentId);
+          visibility = {
+            accountsBefore: before.accounts,
+            accountsAfter: after.accounts,
+            cardsBefore: before.cards,
+            cardsAfter: after.cards,
+          };
+        } finally {
+          // 该事务后续查询必须回到管理员身份，不能继续用被预览成员的作用域
+          await client.query(
+            `select set_config('app.user_id', $1, true),
+                    set_config('app.access_level', $2, true),
+                    set_config('app.department_ids', $3, true),
+                    set_config('app.active_department_id', $4, true)`,
+            [
+              original.userId,
+              original.level,
+              toUuidArrayValue(original.departmentIds),
+              original.activeDepartmentId,
+            ],
+          );
+        }
+      }
+
+      const shares = await client.query<{ count: number }>(
+        `select count(*)::int as count
+           from resource_shares
+          where tenant_id = $1 and grantee_user_id = $2
+            and (valid_until is null or valid_until > now())`,
+        [context.tenantId, row.user_id],
+      );
+
+      const exceptions = await client.query<{
+        domain: string;
+        capability: string;
+        refs: string[];
+      }>(
+        `select domain, capability, scope_refs as refs
+           from data_scope_grants
+          where tenant_id = $1 and grantee_user_id = $2
+            and scope_type = 'DEPARTMENTS'
+            and (valid_until is null or valid_until > now())`,
+        [context.tenantId, row.user_id],
+      );
+
+      return {
+        memberName: row.member_name?.trim() || row.member_phone || "未命名成员",
+        level: row.access_level,
+        from,
+        to,
+        templateName: template.rows[0]?.name ?? null,
+        customTemplate: row.role_template_key !== null,
+        deptScopedTemplateNodes,
+        deptScopedPersonalNodes,
+        unaffectedPersonalNodes,
+        modules,
+        visibility,
+        shares: shares.rows[0]?.count ?? 0,
+        deptExceptions: exceptions.rows.map((item) => ({
+          domain: item.domain,
+          capability: item.capability,
+          count: item.refs.length,
+          includesTarget: item.refs.includes(targetDepartmentId),
+        })),
+      } satisfies MemberMoveImpact;
+    });
+
+    return { ok: true, impact };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
   }

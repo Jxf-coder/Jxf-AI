@@ -30,12 +30,6 @@ interface EmailRow {
   created_at: Date;
 }
 
-interface DepartmentOption {
-  id: string;
-  name: string;
-  parentId: string | null;
-}
-
 /** pg 的 date 可能以 Date 或字符串返回，统一规范成 YYYY-MM-DD */
 function toDateOnly(value: Date | string | null): string | null {
   if (!value) {
@@ -106,12 +100,6 @@ export default async function ProfilePage({
       }));
     }
 
-    const departmentResult = await client.query<{
-      id: string;
-      name: string;
-      parent_id: string | null;
-    }>("select id, name, parent_id from departments order by sort_order, created_at");
-
     const profile: UserProfile = {
       id: user.id,
       name: user.name ?? "",
@@ -123,13 +111,7 @@ export default async function ProfilePage({
       memberships,
     };
 
-    const departments: DepartmentOption[] = departmentResult.rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      parentId: row.parent_id,
-    }));
-
-    return { profile, permissions, departments };
+    return { profile, permissions };
   });
 
   if (!data) {
@@ -170,7 +152,6 @@ export default async function ProfilePage({
           key={data.profile.id}
           profile={data.profile}
           permissions={data.permissions}
-          departments={data.departments}
           activeDepartmentId={context.activeDepartmentId}
         />
       )}

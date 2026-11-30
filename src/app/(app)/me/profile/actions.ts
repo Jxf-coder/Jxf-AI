@@ -35,7 +35,6 @@ interface MembershipRow {
   access_level: "L1" | "L2" | "L3";
 }
 
-const ACCESS_LEVELS = ["L1", "L2", "L3"] as const;
 const AVATAR_PATTERN = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 const AVATAR_MAX_CHARS = 400_000;
 
@@ -526,7 +525,7 @@ export async function updateSelfBirthday(formData: FormData): Promise<ActionResu
   }
 }
 
-/** 业务岗位 / 所属部门 / 权限等级：权限矩阵由应用层预判，数据库函数再次强制校验 */
+/** 业务岗位：权限矩阵由应用层预判，数据库函数再次强制校验。所属部门与权限等级已收口到组织管理（P2-1） */
 export async function updateMembershipAssignment(formData: FormData): Promise<ActionResult> {
   try {
     const session = await requireSession();
@@ -572,36 +571,12 @@ export async function updateMembershipAssignment(formData: FormData): Promise<Ac
         });
       }
 
-      if (permissions.canEditOrg && departmentInput) {
-        await requireContextPermission(client, context, "member:manage", {
-          kind: "membership",
-          id: membershipId,
-          departmentId: membership.department_id,
-          ownerUserId: membership.user_id,
-        });
-
-        const targetDepartment = await client.query<{ id: string }>(
-          "select id from departments where id = $1",
-          [departmentInput],
-        );
-        if (targetDepartment.rows.length === 0) {
-          throw new Error("目标部门不存在或无权访问");
-        }
-
-        await requireContextPermission(client, context, "member:manage", {
-          kind: "department",
-          id: departmentInput,
-          departmentId: departmentInput,
-        });
-      }
-
-      if (permissions.canEditOrg && accessLevelInput) {
-        await requireContextPermission(client, context, "member:level", {
-          kind: "membership",
-          id: membershipId,
-          departmentId: membership.department_id,
-          ownerUserId: membership.user_id,
-        });
+      // P2-1：部门与权限等级只走「组织管理」入口；这里只允许改业务岗位
+      const departmentChanged =
+        Boolean(departmentInput) && departmentInput !== membership.department_id;
+      const levelChanged = Boolean(accessLevelInput) && accessLevelInput !== membership.access_level;
+      if (departmentChanged || levelChanged) {
+        throw new Error("所属部门与权限等级请在「组织管理」中调整");
       }
 
       let title: string | null = null;
@@ -612,26 +587,14 @@ export async function updateMembershipAssignment(formData: FormData): Promise<Ac
         title = titleInput;
       }
 
-      let departmentId: string | null = null;
-      let accessLevel: string | null = null;
-      if (permissions.canEditOrg) {
-        departmentId = departmentInput || null;
-        if (accessLevelInput) {
-          if (!ACCESS_LEVELS.includes(accessLevelInput as (typeof ACCESS_LEVELS)[number])) {
-            throw new Error("权限等级非法");
-          }
-          accessLevel = accessLevelInput;
-        }
-      }
-
       await client.query("select app.update_membership_profile($1, $2, $3, $4)", [
         membershipId,
         title,
-        departmentId,
-        accessLevel,
+        null,
+        null,
       ]);
 
-      const effectiveDepartmentId = departmentId ?? membership.department_id;
+      const effectiveDepartmentId = membership.department_id;
       const departmentResult = await client.query<{ name: string }>(
         "select name from departments where id = $1",
         [effectiveDepartmentId],
@@ -646,11 +609,7 @@ export async function updateMembershipAssignment(formData: FormData): Promise<Ac
         payload: {
           title: title ?? membership.title,
           previousTitle: membership.title,
-          departmentId: effectiveDepartmentId,
-          previousDepartmentId: membership.department_id,
           departmentName: departmentResult.rows[0]?.name ?? null,
-          accessLevel: accessLevel ?? membership.access_level,
-          previousAccessLevel: membership.access_level,
         },
       });
     });

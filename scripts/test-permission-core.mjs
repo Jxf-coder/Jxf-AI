@@ -194,8 +194,31 @@ expectDenied(
   "未知",
 );
 
-expectAllowed("L1 可访问保护区", authorizeProtected(l1, "protected:secrets"));
-expectDenied("L2 不能访问保护区", authorizeProtected(l2, "protected:secrets"), "保护区");
+// 保护区：五项能力只绑定 L1，非 L1 一律拒绝（含「越权模板授予 platform:settings」的反例）
+const PROTECTED_KEYS = [
+  "protected:secrets",
+  "protected:root_account",
+  "protected:permission_grant",
+  "protected:tenant",
+  "protected:protected_path",
+];
+for (const key of PROTECTED_KEYS) {
+  expectAllowed(`L1 可访问 ${key}`, authorizeProtected(l1, key));
+  expectDenied(`L2 不能访问 ${key}`, authorizeProtected(l2, key), "保护区");
+  expectDenied(`L3 不能访问 ${key}`, authorizeProtected(l3, key), "保护区");
+}
+
+// 反例：非 L1 即便 grants 里被塞入 platform:settings，也拿不到 protected:secrets。
+// 说明「有 platform:settings 但没有 protected:secrets 的账号」在现有模型下不可能通过保护区校验。
+const l2WithPlatformSettings = {
+  ...l2,
+  grants: new Map([...l2.grants, ["platform:settings", "ALL"]]),
+};
+expectDenied(
+  "L2 持有 platform:settings 仍不能访问 protected:secrets",
+  authorizeProtected(l2WithPlatformSettings, "protected:secrets"),
+  "保护区",
+);
 
 // ---------------------------------------------------------------------------
 // guard

@@ -1,7 +1,7 @@
 /**
  * M5 切片 2：一键验收清单。
  *
- *   npm run verify:delivery            # guards + typecheck + 冒烟 + 设置面 + 心跳 + 产线 + 邮件 + 指标 + 授权体检
+ *   npm run verify:delivery            # guards + 目录自检 + 授权严格体检 + 冒烟 + 设置面 + 心跳 + 产线 + 邮件 + 指标
  *   npm run verify:delivery -- --quick # 跳过 typecheck
  *
  * 不执行破坏性数据库测试（test:runtime 会清理测试租户数据），需要时单独运行。
@@ -15,6 +15,9 @@ const quick = process.argv.includes("--quick");
 
 const steps = [
   { name: "权限守卫覆盖", args: ["run", "verify:guards"] },
+  { name: "权限目录自检", args: ["run", "test:permissions"] },
+  // --strict：除硬失败外，孤立账号 / 过期授权 / 未上线 AI 员工授权等告警也算失败
+  { name: "授权体检（严格）", args: ["run", "audit:grants", "--", "--strict"] },
   ...(quick ? [] : [{ name: "TypeScript 类型检查", args: ["run", "typecheck"] }]),
   { name: "部署冒烟", args: ["run", "smoke"] },
   { name: "安装向导校验", args: ["run", "test:setup"] },

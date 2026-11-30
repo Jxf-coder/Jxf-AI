@@ -68,6 +68,7 @@ export async function ScopeGrantsTab() {
          left join crm_accounts a on a.id = s.resource_id and s.resource_type = 'crm_account'
          left join users u on u.id = s.grantee_user_id
         where s.tenant_id = $1
+          and s.resource_type = 'crm_account'
         order by s.created_at desc`,
       [context.tenantId],
     );

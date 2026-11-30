@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
 import Link from "next/link";
 
@@ -8,16 +8,18 @@ import { usePermission } from "@/components/permissions/usePermission";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { NoticeBar } from "@/components/ui/notice-bar";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 
 import {
   checkMemberBlockers,
   deleteDepartment,
   moveMember,
+  previewMemberMove,
   removeMember,
   reorderDepartments,
   requestMemberRemoval,
+  type MemberMoveImpact,
 } from "./actions";
 
 export interface OrgDepartment {
@@ -72,11 +74,6 @@ interface PendingDepartmentDelete {
   departmentName: string;
 }
 
-interface Notice {
-  kind: "info" | "error";
-  text: string;
-}
-
 /** 树形渲染防爆：默认最多渲染 4 层，超深层级需手动展开 */
 const MAX_TREE_DEPTH = 4;
 /** 单次渲染的部门总量上限，防止极端数据量导致 DOM 过载 */
@@ -105,7 +102,6 @@ export function OrgTree({
 
   const [dragging, setDragging] = useState<DragItem | null>(null);
   const [hoverDepartmentId, setHoverDepartmentId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<Notice | null>(null);
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
   const [pendingHandover, setPendingHandover] = useState<PendingHandover | null>(null);
@@ -114,6 +110,39 @@ export function OrgTree({
     useState<PendingDepartmentDelete | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [expandedDeepIds, setExpandedDeepIds] = useState<ReadonlySet<string>>(new Set());
+
+  /** 移动成员前的影响预览：打开确认框时按真实数据计算，只读 */
+  const [moveImpact, setMoveImpact] = useState<MemberMoveImpact | null>(null);
+  const [moveImpactError, setMoveImpactError] = useState<string | null>(null);
+  const [moveImpactLoading, setMoveImpactLoading] = useState(false);
+
+  useEffect(() => {
+    if (!pendingMove) {
+      setMoveImpact(null);
+      setMoveImpactError(null);
+      setMoveImpactLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setMoveImpact(null);
+    setMoveImpactError(null);
+    setMoveImpactLoading(true);
+    void (async () => {
+      const result = await previewMemberMove(pendingMove.membershipId, pendingMove.toId);
+      if (cancelled) {
+        return;
+      }
+      if (result.ok) {
+        setMoveImpact(result.impact);
+      } else {
+        setMoveImpactError(result.message);
+      }
+      setMoveImpactLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingMove]);
 
   const departmentNames = useMemo(
     () => new Map(departments.map((department) => [department.id, department.name])),
@@ -225,7 +254,7 @@ export function OrgTree({
 
     if (item.kind === "member") {
       if (item.departmentId === target.id) {
-        setNotice({ kind: "info", text: `「${item.name}」已经在「${target.name}」，无需移动` });
+        toast(`「${item.name}」已经在「${target.name}」，无需移动`, "info");
         return;
       }
       // 跨部门属于高风险操作：先弹确认框，防止拖拽误触
@@ -243,7 +272,7 @@ export function OrgTree({
       return;
     }
     if (item.parentId !== target.parent_id) {
-      setNotice({ kind: "error", text: "只能在同一上级部门下拖动排序" });
+      toast("只能在同一上级部门下拖动排序", "error");
       return;
     }
 
@@ -252,9 +281,9 @@ export function OrgTree({
       try {
         const result = await reorderDepartments(item.id, target.id);
         if (result.ok) {
-          setNotice({ kind: "info", text: `已将「${item.name}」移到「${target.name}」前方` });
+          toast(`已将「${item.name}」移到「${target.name}」前方`, "success");
         } else {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
         }
       } finally {
         setIsPending(false);
@@ -272,12 +301,9 @@ export function OrgTree({
       try {
         const result = await moveMember(move.membershipId, move.toId);
         if (result.ok) {
-          setNotice({
-            kind: "info",
-            text: `已将「${move.memberName}」从「${move.fromName}」调整到「${move.toName}」`,
-          });
+          toast(`已将「${move.memberName}」从「${move.fromName}」调整到「${move.toName}」`, "success");
         } else {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
         }
       } finally {
         setPendingMove(null);
@@ -296,14 +322,11 @@ export function OrgTree({
       try {
         const result = await checkMemberBlockers(membershipId);
         if (!result.ok) {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
           return;
         }
         if (result.openWork > 0) {
-          setNotice({
-            kind: "error",
-            text: `「${memberName}」还有 ${result.openWork} 个运行中的工作，请先改派后再移出`,
-          });
+          toast(`「${memberName}」还有 ${result.openWork} 个运行中的工作，请先改派后再移出`, "error");
           return;
         }
         if (result.groups.length > 0) {
@@ -338,7 +361,7 @@ export function OrgTree({
       })),
     );
     if (assignments.some((item) => !item.toUserId)) {
-      setNotice({ kind: "error", text: "请为每一项资产选择接收人" });
+      toast("请为每一项资产选择接收人", "error");
       return;
     }
 
@@ -347,12 +370,9 @@ export function OrgTree({
       try {
         const result = await requestMemberRemoval(target.membershipId, assignments);
         if (result.ok) {
-          setNotice({
-            kind: "info",
-            text: `已提交「${target.memberName}」的离职交接审批，审批通过前该账号已冻结`,
-          });
+          toast(`已提交「${target.memberName}」的离职交接审批，审批通过前该账号已冻结`, "success");
         } else {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
         }
       } finally {
         setPendingHandover(null);
@@ -372,12 +392,9 @@ export function OrgTree({
       try {
         const result = await removeMember(removal.membershipId);
         if (result.ok) {
-          setNotice({
-            kind: "info",
-            text: `已将「${removal.memberName}」移出，可在「已停用成员」中恢复`,
-          });
+          toast(`已将「${removal.memberName}」移出，可在「已停用成员」中恢复`, "success");
         } else {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
         }
       } finally {
         setPendingRemoval(null);
@@ -396,9 +413,9 @@ export function OrgTree({
       try {
         const result = await deleteDepartment(target.departmentId);
         if (result.ok) {
-          setNotice({ kind: "info", text: `已删除部门「${target.departmentName}」` });
+          toast(`已删除部门「${target.departmentName}」`, "success");
         } else {
-          setNotice({ kind: "error", text: result.message });
+          toast(result.message, "error");
         }
       } finally {
         setPendingDepartmentDelete(null);
@@ -475,10 +492,7 @@ export function OrgTree({
                     departmentMembers.length > 0 ? `${departmentMembers.length} 名成员` : null,
                     children.length > 0 ? `${children.length} 个子部门` : null,
                   ].filter(Boolean);
-                  setNotice({
-                    kind: "error",
-                    text: `「${department.name}」下仍有${parts.join("、")}，请先清空后再删除该部门`,
-                  });
+                  toast(`「${department.name}」下仍有${parts.join("、")}，请先清空后再删除该部门`, "error");
                   return;
                 }
                 setPendingDepartmentDelete({
@@ -598,12 +612,6 @@ export function OrgTree({
         <p className="hint">当前为只读视图：{readOnlyReason || "缺少管理权限"}</p>
       )}
 
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       <ul className="role-tree">
         {roots.map((department) => renderDepartment(department, 0))}
       </ul>
@@ -617,11 +625,12 @@ export function OrgTree({
       {pendingMove ? (
         <ConfirmDialog
           open
+          cardClassName="handover-card"
           title="确认调整成员部门？"
           description={
             <>
               将「{pendingMove.memberName}」从「{pendingMove.fromName}」移动到「{pendingMove.toName}」。
-              调整后该成员的数据权限与知识库可见范围会随之变化。
+              调整后，按部门生效的权限与数据可见范围会立即改变。
             </>
           }
           confirmLabel="确定移动"
@@ -629,7 +638,115 @@ export function OrgTree({
           pending={isPending}
           onConfirm={confirmMove}
           onCancel={() => setPendingMove(null)}
-        />
+        >
+          {moveImpactLoading ? <p className="hint">正在计算影响范围…</p> : null}
+          {moveImpactError ? (
+            <p className="hint">影响预览暂不可用：{moveImpactError}。仍可继续移动。</p>
+          ) : null}
+          {moveImpact ? (
+            <div className="handover-groups">
+              <section className="handover-group">
+                <h4 className="handover-group-title">组织与人员</h4>
+                <div className="handover-item">
+                  <span className="handover-item-label">原部门 · 在岗（含子部门）</span>
+                  <span>
+                    {moveImpact.from.name} · {moveImpact.from.subtreeHeadcount} 人
+                  </span>
+                </div>
+                <div className="handover-item">
+                  <span className="handover-item-label">目标部门 · 在岗（含子部门）</span>
+                  <span>
+                    {moveImpact.to.name} · {moveImpact.to.subtreeHeadcount} 人
+                  </span>
+                </div>
+              </section>
+
+              <section className="handover-group">
+                <h4 className="handover-group-title">数据可见范围</h4>
+                {moveImpact.visibility ? (
+                  <>
+                    <div className="handover-item">
+                      <span className="handover-item-label">客户档案可见</span>
+                      <span>
+                        {moveImpact.visibility.accountsBefore} →{" "}
+                        {moveImpact.visibility.accountsAfter}
+                      </span>
+                    </div>
+                    <div className="handover-item">
+                      <span className="handover-item-label">知识库卡片可见</span>
+                      <span>
+                        {moveImpact.visibility.cardsBefore} → {moveImpact.visibility.cardsAfter}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="handover-item">
+                    <span className="handover-item-label">客户与知识库</span>
+                    <span>L1 全租户可见，不受部门调整影响</span>
+                  </div>
+                )}
+                <div className="handover-item">
+                  <span className="handover-item-label">单资源分享</span>
+                  <span>{moveImpact.shares} 项 · 指向具体资源，不随部门迁移</span>
+                </div>
+                {moveImpact.deptExceptions.length > 0 ? (
+                  moveImpact.deptExceptions.map((item) => (
+                    <div className="handover-item" key={`${item.domain}:${item.capability}`}>
+                      <span className="handover-item-label">
+                        部门级数据例外 · {item.domain} / {item.capability}
+                      </span>
+                      <span>
+                        {item.count} 个部门 ·{" "}
+                        {item.includesTarget ? "含目标部门" : "不含目标部门，需复核"}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="handover-item">
+                    <span className="handover-item-label">部门级数据例外</span>
+                    <span>无</span>
+                  </div>
+                )}
+              </section>
+
+              <section className="handover-group">
+                <h4 className="handover-group-title">受影响的权限</h4>
+                <div className="handover-item">
+                  <span className="handover-item-label">等级与角色模板（不随部门改变）</span>
+                  <span>
+                    {moveImpact.level} ·{" "}
+                    {moveImpact.customTemplate
+                      ? moveImpact.templateName ?? "专用模板"
+                      : "等级默认模板"}
+                  </span>
+                </div>
+                <div className="handover-item">
+                  <span className="handover-item-label">按部门生效的授权</span>
+                  <span>
+                    模板 {moveImpact.deptScopedTemplateNodes} 项 · 个人覆盖{" "}
+                    {moveImpact.deptScopedPersonalNodes} 项
+                  </span>
+                </div>
+                {moveImpact.modules.length > 0 ? (
+                  <div className="handover-item">
+                    <span className="handover-item-label">涉及模块</span>
+                    <span>
+                      {moveImpact.modules
+                        .map((module) => `${module.nameZh} ${module.count}`)
+                        .join(" · ")}
+                    </span>
+                  </div>
+                ) : null}
+                {moveImpact.unaffectedPersonalNodes > 0 ? (
+                  <div className="handover-item">
+                    <span className="handover-item-label">不受影响（全租户 / 仅本人）</span>
+                    <span>个人覆盖 {moveImpact.unaffectedPersonalNodes} 项</span>
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          ) : null}
+        </ConfirmDialog>
       ) : null}
 
       {pendingRemoval ? (

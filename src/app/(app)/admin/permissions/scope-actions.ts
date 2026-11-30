@@ -335,28 +335,41 @@ export async function unshareResource(input: { id: string }): Promise<ActionResu
 
       const row = await client.query<{
         resource_id: string;
+        resource_type: string;
         grantee_user_id: string;
+        grantee_name: string | null;
         capability: string;
       }>(
-        `select resource_id, grantee_user_id, capability
-           from resource_shares
-          where id = $1 and tenant_id = $2`,
+        `select s.resource_id, s.resource_type, s.grantee_user_id,
+                u.name as grantee_name, s.capability
+           from resource_shares s
+           left join users u on u.id = s.grantee_user_id
+          where s.id = $1 and s.tenant_id = $2`,
         [id, context.tenantId],
       );
       if (row.rowCount === 0) {
         throw new Error("共享记录不存在");
       }
-      await client.query("delete from resource_shares where id = $1", [id]);
+      const share = row.rows[0];
+      const removed = await client.query(
+        "delete from resource_shares where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (removed.rowCount === 0) {
+        // RLS 可能允许读但拒绝删：不能静默当作成功
+        throw new Error("共享记录不存在或你无权撤销");
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId: context.activeDepartmentId,
         action: "permission.resource_unshared",
-        targetType: "crm_account",
-        targetId: row.rows[0]?.resource_id,
+        targetType: share?.resource_type ?? "crm_account",
+        targetId: share?.resource_id,
         payload: {
-          granteeUserId: row.rows[0]?.grantee_user_id,
-          capability: row.rows[0]?.capability,
+          granteeUserId: share?.grantee_user_id,
+          granteeName: share?.grantee_name ?? null,
+          capability: share?.capability,
         },
       });
     });

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import {
   badge,
   btnBlue,
@@ -120,7 +121,6 @@ export function ScopeGrantsPanel({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const [scopeDialog, setScopeDialog] = useState<ScopeDialog>(null);
   const [shareDialog, setShareDialog] = useState<ShareDialog>(null);
@@ -174,7 +174,7 @@ export function ScopeGrantsPanel({
         validUntil: scopeDialog.validUntil,
         reason: scopeDialog.reason,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setScopeDialog(null);
         router.refresh();
@@ -195,7 +195,7 @@ export function ScopeGrantsPanel({
         validUntil: shareDialog.validUntil,
         reason: shareDialog.reason,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setShareDialog(null);
         router.refresh();
@@ -213,7 +213,7 @@ export function ScopeGrantsPanel({
         target.kind === "scope"
           ? await deleteScopeGrant({ id: target.row.id })
           : await unshareResource({ id: target.row.id });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       setRevokeTarget(null);
       if (result.ok) {
         router.refresh();
@@ -231,17 +231,6 @@ export function ScopeGrantsPanel({
 
   return (
     <div className="space-y-4">
-      {notice ? (
-        <p
-          className={`rounded-2xl px-4 py-3 text-[13px] ${
-            notice.kind === "error" ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
-          }`}
-          role="status"
-        >
-          {notice.text}
-        </p>
-      ) : null}
-
       <div className={`${card} mb-0`}>
         <div className={cardHead}>
           <div>

@@ -1,12 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { NoticeBar } from "@/components/ui/notice-bar";
-import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import type {
   AccessLevel,
   ProfilePermissions,
@@ -22,17 +22,6 @@ import {
   updateMembershipAssignment,
   updateSelfBirthday,
 } from "./actions";
-
-interface DepartmentOption {
-  id: string;
-  name: string;
-  parentId: string | null;
-}
-
-interface Notice {
-  kind: "info" | "error";
-  text: string;
-}
 
 function LevelBadge({ level }: { level: AccessLevel }) {
   return (
@@ -77,12 +66,10 @@ function formatTenure(hireDate: string | null): string {
 export function ProfileClient({
   profile,
   permissions,
-  departments,
   activeDepartmentId,
 }: {
   profile: UserProfile;
   permissions: ProfilePermissions;
-  departments: DepartmentOption[];
   activeDepartmentId: string | null;
 }) {
   const [name, setName] = useState(profile.name);
@@ -91,10 +78,7 @@ export function ProfileClient({
   const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
   const [emailInput, setEmailInput] = useState("");
   const [titleDraft, setTitleDraft] = useState<Record<string, string>>({});
-  const [deptDraft, setDeptDraft] = useState<Record<string, string>>({});
-  const [levelDraft, setLevelDraft] = useState<Record<string, string>>({});
   const [birthdayDraft, setBirthdayDraft] = useState(profile.birthday ?? "");
-  const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState<string | null>(null);
 
   const avatarSrc = avatarDraft === undefined ? profile.avatarUrl : avatarDraft;
@@ -113,11 +97,11 @@ export function ProfileClient({
       return;
     }
     if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      setNotice({ kind: "error", text: "头像仅支持 PNG / JPEG / WebP" });
+      toast("头像仅支持 PNG / JPEG / WebP", "error");
       return;
     }
     if (file.size > 300 * 1024) {
-      setNotice({ kind: "error", text: "头像图片需小于 300KB" });
+      toast("头像图片需小于 300KB", "error");
       return;
     }
     const reader = new FileReader();
@@ -149,11 +133,11 @@ export function ProfileClient({
     try {
       const result = await updateCoreProfile(formData);
       if (result.ok) {
-        setNotice({ kind: "info", text: "核心资料已保存" });
+        toast("核心资料已保存", "success");
         setAvatarDraft(undefined);
         setPassword("");
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -169,10 +153,7 @@ export function ProfileClient({
     setPending("birthday");
     try {
       const result = await updateSelfBirthday(formData);
-      setNotice({
-        kind: result.ok ? "info" : "error",
-        text: result.ok ? "生日已更新" : result.message,
-      });
+      toast(result.ok ? "生日已更新" : result.message, result.ok ? "success" : "error");
     } finally {
       setPending(null);
     }
@@ -191,10 +172,10 @@ export function ProfileClient({
     try {
       const result = await addEmailIdentity(formData);
       if (result.ok) {
-        setNotice({ kind: "info", text: `已添加邮箱「${emailInput.trim()}」` });
+        toast(`已添加邮箱「${emailInput.trim()}」`, "success");
         setEmailInput("");
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -213,9 +194,9 @@ export function ProfileClient({
     try {
       const result = await setPrimaryEmailIdentity(formData);
       if (result.ok) {
-        setNotice({ kind: "info", text: `已将「${email}」设为默认主邮箱` });
+        toast(`已将「${email}」设为默认主邮箱`, "success");
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -234,9 +215,9 @@ export function ProfileClient({
     try {
       const result = await removeEmailIdentity(formData);
       if (result.ok) {
-        setNotice({ kind: "info", text: `已解绑邮箱「${email}」` });
+        toast(`已解绑邮箱「${email}」`, "success");
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -248,22 +229,20 @@ export function ProfileClient({
     membership: UserMembershipSummary,
   ) {
     event.preventDefault();
-    if (!permissions.canEditTitle && !permissions.canEditOrg) {
+    if (!permissions.canEditTitle) {
       return;
     }
     const formData = new FormData();
     formData.set("membershipId", membership.id);
     formData.set("title", titleDraft[membership.id] ?? membership.title);
-    formData.set("departmentId", deptDraft[membership.id] ?? membership.departmentId);
-    formData.set("accessLevel", levelDraft[membership.id] ?? membership.accessLevel);
 
     setPending(`membership-${membership.id}`);
     try {
       const result = await updateMembershipAssignment(formData);
       if (result.ok) {
-        setNotice({ kind: "info", text: "组织与头衔已更新" });
+        toast("业务岗位已更新", "success");
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -272,12 +251,6 @@ export function ProfileClient({
 
   return (
     <>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       <section className="settings-group">
         <h2 className="settings-group-title">核心资料</h2>
         <form className="settings-card" onSubmit={handleCoreSubmit}>
@@ -387,10 +360,8 @@ export function ProfileClient({
             <p className="settings-empty">暂无有效任用</p>
           ) : (
             profile.memberships.map((membership) => {
-              const departmentValue = deptDraft[membership.id] ?? membership.departmentId;
-              const levelValue = levelDraft[membership.id] ?? membership.accessLevel;
               const titleValue = titleDraft[membership.id] ?? membership.title;
-              const editable = permissions.canEditTitle || permissions.canEditOrg;
+              const editable = permissions.canEditTitle;
 
               return (
                 <form
@@ -401,26 +372,17 @@ export function ProfileClient({
                   <div className="settings-row">
                     <span className="settings-label">所属部门</span>
                     <div className="settings-value">
+                      <span className="settings-static">
+                        {membership.departmentName} <span className="lock-tag">🔒</span>
+                      </span>
                       {permissions.canEditOrg ? (
-                        <Select
-                          className="settings-select-wrap"
-                          value={departmentValue}
-                          options={departments.map((department) => ({
-                            value: department.id,
-                            label: department.name,
-                          }))}
-                          onValueChange={(next) =>
-                            setDeptDraft((current) => ({
-                              ...current,
-                              [membership.id]: next,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <span className="settings-static">
-                          {membership.departmentName} <span className="lock-tag">🔒</span>
-                        </span>
-                      )}
+                        <Link
+                          className="settings-hint text-apple-blue hover:underline"
+                          href="/admin/organization"
+                        >
+                          调整部门请到「组织管理」
+                        </Link>
+                      ) : null}
                     </div>
                   </div>
 
@@ -451,28 +413,18 @@ export function ProfileClient({
                   <div className="settings-row">
                     <span className="settings-label">权限等级</span>
                     <div className="settings-value">
+                      <span className="settings-static">
+                        <LevelBadge level={membership.accessLevel} />
+                        <span className="lock-tag">🔒</span>
+                      </span>
                       {permissions.canEditOrg ? (
-                        <Select
-                          className="settings-select-wrap"
-                          value={levelValue}
-                          options={[
-                            { value: "L1", label: "L1 · 老板" },
-                            { value: "L2", label: "L2 · 管理者" },
-                            { value: "L3", label: "L3 · 普通成员" },
-                          ]}
-                          onValueChange={(next) =>
-                            setLevelDraft((current) => ({
-                              ...current,
-                              [membership.id]: next,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <span className="settings-static">
-                          <LevelBadge level={membership.accessLevel} />
-                          <span className="lock-tag">🔒</span>
-                        </span>
-                      )}
+                        <Link
+                          className="settings-hint text-apple-blue hover:underline"
+                          href="/admin/organization"
+                        >
+                          调整权限等级请到「组织管理」
+                        </Link>
+                      ) : null}
                     </div>
                   </div>
 
@@ -483,12 +435,12 @@ export function ProfileClient({
                         variant="secondary"
                         disabled={pending === `membership-${membership.id}`}
                       >
-                        {pending === `membership-${membership.id}` ? "保存中…" : "保存组织与头衔"}
+                        {pending === `membership-${membership.id}` ? "保存中…" : "保存业务岗位"}
                       </Button>
                     </div>
                   ) : (
                     <div className="settings-actions">
-                      <span className="lock-tag">🔒 仅 L1 可修改所属部门与权限等级</span>
+                      <span className="lock-tag">🔒 业务岗位只读</span>
                     </div>
                   )}
                 </form>
@@ -497,7 +449,7 @@ export function ProfileClient({
           )}
         </div>
         <p className="settings-group-hint">
-          业务岗位：L1 可改所有人，L2 仅可改下级 L3，L3 只读；所属部门与权限等级仅 L1 可修改。
+          业务岗位：L1 可改所有人，L2 仅可改下级 L3，L3 只读；所属部门与权限等级请在「组织管理」中调整。
         </p>
       </section>
 

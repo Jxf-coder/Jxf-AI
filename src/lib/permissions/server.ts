@@ -2,7 +2,7 @@
  * 服务端上下文鉴权：把 UserContext 解析成 ResolvedPermissions，并执行守卫。
  *
  * 所有写入口都应在 withUserContext 事务内调用 requireContextPermission。
- * 支持影子模式：JXF_PERMISSION_SHADOW=1 时只记录差异，不阻断（仅用于灰度）。
+ * 拒绝一律 fail-closed（抛 403）并记 permission_denied 日志；影子模式已于 P4-3 移除。
  */
 
 import type { PoolClient } from "pg";
@@ -80,10 +80,6 @@ export async function resolveContextPermissions(
   return resolved;
 }
 
-function shadowMode(): boolean {
-  return process.env.JXF_PERMISSION_SHADOW === "1";
-}
-
 export async function requireContextPermission(
   client: PoolClient,
   context: UserContext,
@@ -104,12 +100,8 @@ export async function requireContextPermission(
         resource_id: resource?.id ?? null,
         resource_department_id: resource?.departmentId ?? null,
         resource_owner_user_id: resource?.ownerUserId ?? null,
-        shadow: shadowMode(),
         request_id: context.requestId ?? null,
       });
-      if (shadowMode()) {
-        return error.result;
-      }
     }
     throw error;
   }
@@ -127,17 +119,9 @@ export async function requireContextPermission(
         resource_id: resource?.id ?? null,
         resource_department_id: resource?.departmentId ?? null,
         resource_owner_user_id: resource?.ownerUserId ?? null,
-        shadow: shadowMode(),
         request_id: context.requestId ?? null,
       });
-      if (shadowMode()) {
-        return error.result;
-      }
     }
     throw error;
   }
-}
-
-export function isPermissionShadowMode(): boolean {
-  return shadowMode();
 }

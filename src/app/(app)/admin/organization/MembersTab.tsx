@@ -5,11 +5,11 @@ import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { NoticeBar } from "@/components/ui/notice-bar";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
 
 import {
   addMember,
@@ -110,7 +110,6 @@ export function MembersTab({
   } | null>(null);
   const [transferToUserId, setTransferToUserId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const departmentOptions = useMemo(
     () => [{ value: "all", label: "全部部门" }, ...departments.map((d) => ({ value: d.id, label: d.name }))],
@@ -214,7 +213,7 @@ export function MembersTab({
     setBusy("add");
     try {
       const result = await addMember(formData);
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setAdding(false);
         router.refresh();
@@ -241,7 +240,7 @@ export function MembersTab({
         position: String(formData.get("position") ?? ""),
         managerUserId: String(formData.get("managerUserId") ?? ""),
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setEditing(null);
         router.refresh();
@@ -259,7 +258,7 @@ export function MembersTab({
     try {
       const result = await checkMemberPendingApprovals(row.membershipId);
       if (!result.ok) {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
         return;
       }
       if (result.count > 0) {
@@ -284,12 +283,12 @@ export function MembersTab({
         reassignToUserId ? { reassignToUserId } : undefined,
       );
       if (result.ok) {
-        setNotice({
-          kind: "info",
-          text: reassignToUserId
+        toast(
+          reassignToUserId
             ? "待处理审批单已转交，成员已移出"
             : "已移出，可在「已停用」中恢复",
-        });
+          "success",
+        );
         setRemovalTarget(null);
         setPendingBlock(null);
         setTransferToUserId("");
@@ -302,7 +301,7 @@ export function MembersTab({
         setPendingBlock({ row, count: result.pendingCount ?? 0 });
         return;
       }
-      setNotice({ kind: "error", text: result.message });
+      toast(result.message, "error");
     } finally {
       setBusy(null);
     }
@@ -315,7 +314,7 @@ export function MembersTab({
     setBusy(row.membershipId);
     try {
       const result = await restoreMember(row.membershipId);
-      setNotice({ kind: result.ok ? "info" : "error", text: result.ok ? "已恢复为在职" : result.message });
+      toast(result.ok ? "已恢复为在职" : result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -326,11 +325,6 @@ export function MembersTab({
 
   return (
     <div>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
 
       <div className="members-toolbar">
         <div className="perm-segmented" role="group" aria-label="员工状态">

@@ -1,14 +1,26 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import {
+  auditActionLabel,
+  auditCapabilityLabel,
+  auditDomainLabel,
+  auditScopeTypeLabel,
+  auditTargetLabel,
+} from "@/lib/audit/labels";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
+import { Pagination } from "@/components/ui/pagination";
+
 import { AuditTypeFilter } from "./AuditTypeFilter";
 
 export const dynamic = "force-dynamic";
+
+/** 审计日志单页条数 */
+const AUDIT_PAGE_SIZE = 50;
 
 interface AuditRow {
   id: number;
@@ -21,6 +33,11 @@ interface AuditRow {
   actor_name: string | null;
   actor_phone: string | null;
   actor_email: string | null;
+  /** 目标为客户档案时带出编号与名称，便于定位到具体档案 */
+  target_code: string | null;
+  target_name: string | null;
+  /** 同一次请求的标识：批量导入等同动作事件按此折叠展示 */
+  request_id: string | null;
 }
 
 function text(payload: Record<string, unknown> | null, key: string): string | null {
@@ -30,6 +47,59 @@ function text(payload: Record<string, unknown> | null, key: string): string | nu
 
 function flag(payload: Record<string, unknown> | null, key: string): boolean {
   return payload?.[key] === true;
+}
+
+/** 客户档案引用：优先「名称（编号）」，缺一回落，再缺返回 null */
+function accountRef(row: AuditRow): string | null {
+  const name = row.target_name?.trim();
+  const code = row.target_code?.trim();
+  if (name && code) {
+    return `${name}（${code}）`;
+  }
+  return name || code || null;
+}
+
+/** 同一次请求 + 同一动作的连续事件折叠为一组（如批量导入） */
+interface AuditGroup {
+  key: string;
+  row: AuditRow;
+  rows: AuditRow[];
+}
+
+function foldAuditRows(rows: AuditRow[]): AuditGroup[] {
+  const groups: AuditGroup[] = [];
+  for (const row of rows) {
+    const last = groups[groups.length - 1];
+    if (
+      last &&
+      row.request_id &&
+      last.row.request_id === row.request_id &&
+      last.row.action === row.action
+    ) {
+      last.rows.push(row);
+      continue;
+    }
+    groups.push({ key: `${row.request_id ?? "single"}-${row.id}`, row, rows: [row] });
+  }
+  return groups;
+}
+
+/** 批次大小：取导入时写入的 payload.batchSize，旧数据没有则回退本页条数 */
+function batchSizeOf(rows: AuditRow[]): number | null {
+  for (const row of rows) {
+    const value = row.payload?.batchSize;
+    if (typeof value === "number" && value > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+/** 折叠行的档案编号列表，用于一眼看到涉及哪些档案 */
+function codesOf(rows: AuditRow[]): string[] {
+  return rows
+    .map((row) => row.target_code ?? text(row.payload, "code") ?? row.target_name)
+    .filter((value): value is string => Boolean(value));
 }
 
 /**
@@ -47,6 +117,7 @@ function splitAuditTime(value: string): { display: string; full: string } {
 
 function describeAudit(row: AuditRow): { label: string; detail: string } {
   const payload = row.payload;
+  const account = accountRef(row);
   switch (row.action) {
     case "department.created":
       return { label: "新增部门", detail: text(payload, "name") ?? "—" };
@@ -196,10 +267,80 @@ function describeAudit(row: AuditRow): { label: string; detail: string } {
     }
     case "auth.login":
       return { label: "登录工作台", detail: "—" };
+    case "permission.resource_shared": {
+      const detail = [
+        account ?? text(payload, "accountName") ?? auditTargetLabel(row.target_type),
+        text(payload, "granteeName"),
+        auditCapabilityLabel(text(payload, "capability")),
+      ]
+        .filter((item) => item && item !== "—")
+        .join(" · ");
+      return { label: "共享客户资源", detail: detail || "—" };
+    }
+    case "permission.resource_unshared": {
+      const detail = [
+        account ?? auditTargetLabel(row.target_type),
+        text(payload, "granteeName") ?? "成员",
+        auditCapabilityLabel(text(payload, "capability")),
+      ]
+        .filter((item) => item !== "—")
+        .join(" · ");
+      return {
+        label: row.target_type === "mail_account" ? "撤销邮箱共享" : "撤销共享客户资源",
+        detail: detail || "—",
+      };
+    }
+    case "permission.scope_grant_created": {
+      const detail = [
+        text(payload, "granteeName") ?? "成员",
+        auditDomainLabel(text(payload, "domain")),
+        auditScopeTypeLabel(text(payload, "scopeType")),
+        auditCapabilityLabel(text(payload, "capability")),
+      ]
+        .filter((item) => item !== "—")
+        .join(" · ");
+      return { label: "新增数据范围例外", detail: detail || "—" };
+    }
+    case "permission.scope_grant_revoked": {
+      const detail = [
+        auditDomainLabel(text(payload, "domain")),
+        auditCapabilityLabel(text(payload, "capability")),
+      ]
+        .filter((item) => item !== "—")
+        .join(" · ");
+      return { label: "撤销数据范围例外", detail: detail || "—" };
+    }
+    case "crm.pool.claimed":
+      return { label: "领用公共池客户", detail: account ?? "客户档案" };
+    case "crm.pool.claim_requested":
+      return { label: "提交领用申请", detail: account ?? "客户档案" };
+    case "crm.pool.claim_approved":
+      return { label: "审批通过领用", detail: account ?? "客户档案" };
+    case "crm.pool.claim_rejected":
+      return { label: "驳回领用申请", detail: account ?? "客户档案" };
+    case "crm.pool.released":
+      return { label: "客户置入公共池", detail: account ?? "客户档案" };
+    case "crm.pool.assigned":
+      return { label: "分配客户", detail: account ?? "客户档案" };
+    case "crm.pool.key_confirmed": {
+      const detail = [account, text(payload, "reason")].filter(Boolean).join(" · ");
+      return { label: "确认重点客户", detail: detail || "—" };
+    }
+    case "crm.pool.key_downgraded": {
+      const detail = [account, text(payload, "reason")].filter(Boolean).join(" · ");
+      return { label: "重点客户降级", detail: detail || "—" };
+    }
+    case "crm.account.merged": {
+      const sourceCode = text(payload, "sourceCode");
+      return {
+        label: "合并客户档案",
+        detail: sourceCode ? `${sourceCode} → ${account ?? "客户档案"}` : account ?? "客户档案",
+      };
+    }
     default:
       return {
-        label: row.action,
-        detail: row.target_type ?? "—",
+        label: auditActionLabel(row.action),
+        detail: account ?? auditTargetLabel(row.target_type),
       };
   }
 }
@@ -208,9 +349,12 @@ function describeAudit(row: AuditRow): { label: string; detail: string } {
 export async function AuditTab({
   logType = "all",
   order = "desc",
+  page: requestedPage = 1,
 }: {
   logType?: "all" | "permission" | "system";
   order?: "asc" | "desc";
+  /** 页码：由 URL ?page= 决定，单页 50 条 */
+  page?: number;
 }) {
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -228,11 +372,26 @@ export async function AuditTab({
 
     const canReadAudit = actor ? authorize(actor, "audit:read").allowed : false;
     if (!canReadAudit) {
-      return { canReadAudit, rows: [] as AuditRow[] };
+      return { canReadAudit, rows: [] as AuditRow[], total: 0, page: 1, pageCount: 1 };
     }
 
+    const counted = await client.query<{ total: number }>(
+      `select count(*)::int as total
+         from audit_events a
+        where (
+          $1::text = 'all'
+          or ($1::text = 'permission' and a.action like 'permission.%')
+          or ($1::text = 'system' and a.action not like 'permission.%')
+        )`,
+      [logType],
+    );
+    const total = counted.rows[0]?.total ?? 0;
+    const pageCount = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
+    const page = Math.min(Math.max(1, Math.floor(requestedPage) || 1), pageCount);
+
     const result = await client.query<AuditRow>(
-      `select a.id, a.action, a.target_type, a.target_id, a.payload,
+      `select a.id, a.action, a.target_type, a.target_id, a.payload, a.request_id,
+              ca.code as target_code, ca.name as target_name,
               to_char(
                 a.created_at at time zone 'Asia/Shanghai',
                 'YYYY-MM-DD"T"HH24:MI:SS.MS'
@@ -242,16 +401,18 @@ export async function AuditTab({
          from audit_events a
          left join departments d on d.id = a.department_id
          left join users u on u.id = a.actor_user_id
+         left join crm_accounts ca
+                on a.target_type = 'crm_account' and ca.id = a.target_id
         where (
           $1::text = 'all'
           or ($1::text = 'permission' and a.action like 'permission.%')
           or ($1::text = 'system' and a.action not like 'permission.%')
         )
         order by a.created_at ${direction}, a.id ${direction}
-        limit 200`,
-      [logType],
+        limit $2 offset $3`,
+      [logType, AUDIT_PAGE_SIZE, (page - 1) * AUDIT_PAGE_SIZE],
     );
-    return { canReadAudit, rows: result.rows };
+    return { canReadAudit, rows: result.rows, total, page, pageCount };
   });
 
   const scopeText = !data.canReadAudit
@@ -261,6 +422,15 @@ export async function AuditTab({
       : context.accessLevel === "L2"
         ? "本人 + 本部门及下级部门的操作"
         : "无可见范围";
+
+  /** 服务端分页：保留当前筛选与排序，仅切换页码 */
+  function pageHref(target: number): string {
+    const search = new URLSearchParams({ tab: "audit", type: logType, order });
+    if (target > 1) {
+      search.set("page", String(target));
+    }
+    return `/admin/permissions?${search.toString()}`;
+  }
 
   return (
     <div>
@@ -296,30 +466,105 @@ export async function AuditTab({
           <p className="hint">暂无可见审计记录。</p>
         ) : (
           <ul className="audit-list">
-            {data.rows.map((row) => {
-              const { label, detail } = describeAudit(row);
-              const time = splitAuditTime(row.occurred_at);
-              const actor = row.actor_name || row.actor_phone || row.actor_email || "系统";
+            {foldAuditRows(data.rows).map((group) => {
+              const first = group.row;
+              const { label, detail } = describeAudit(first);
+              const time = splitAuditTime(first.occurred_at);
+              const actor =
+                first.actor_name || first.actor_phone || first.actor_email || "系统";
+              const meta = (
+                <div className="audit-meta">
+                  <span>{actor}</span>
+                  <span className="audit-dept">{first.department_name ?? "全局"}</span>
+                  <time dateTime={time.full} title={time.full}>
+                    {time.display}
+                  </time>
+                </div>
+              );
+
+              if (group.rows.length === 1) {
+                return (
+                  <li className="audit-item" key={group.key}>
+                    <div className="audit-main">
+                      <span className="audit-action" title={first.action}>
+                        {label}
+                      </span>
+                      <span className="audit-detail">{detail}</span>
+                    </div>
+                    {meta}
+                  </li>
+                );
+              }
+
+              const batch = batchSizeOf(group.rows);
+              const batchText =
+                batch && batch > group.rows.length
+                  ? `本批 ${batch} 条（本页 ${group.rows.length} 条）`
+                  : `本批 ${group.rows.length} 条`;
+              const codes = codesOf(group.rows);
+              const shownCodes = codes.slice(0, 6);
+              const codeText =
+                shownCodes.length > 0
+                  ? ` · ${shownCodes.join("、")}${codes.length > shownCodes.length ? " …" : ""}`
+                  : "";
               return (
-                <li className="audit-item" key={row.id}>
-                  <div className="audit-main">
-                    <span className="audit-action">{label}</span>
-                    <span className="audit-detail">{detail}</span>
+                <li className="audit-item" key={group.key}>
+                  <div className="min-w-0 flex-1">
+                    <details>
+                      <summary className="cursor-pointer">
+                        <div className="audit-main">
+                          <span className="audit-action" title={first.action}>
+                            {label}
+                          </span>
+                          <span className="audit-detail">
+                            {batchText}
+                            {codeText}
+                          </span>
+                        </div>
+                      </summary>
+                      <ul className="audit-list mt-2 pl-4">
+                        {group.rows.map((row) => {
+                          const rowTime = splitAuditTime(row.occurred_at);
+                          const line = row.payload?.line;
+                          const ref = accountRef(row) ?? text(row.payload, "code") ?? "—";
+                          return (
+                            <li className="audit-item" key={row.id}>
+                              <div className="audit-main">
+                                <span className="audit-detail">
+                                  {typeof line === "number" ? `第 ${line} 行 · ` : ""}
+                                  {ref}
+                                </span>
+                              </div>
+                              <div className="audit-meta">
+                                <time dateTime={rowTime.full} title={rowTime.full}>
+                                  {rowTime.display}
+                                </time>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </details>
                   </div>
-                  <div className="audit-meta">
-                    <span>{actor}</span>
-                    <span className="audit-dept">{row.department_name ?? "全局"}</span>
-                    <time dateTime={time.full} title={time.full}>
-                      {time.display}
-                    </time>
-                  </div>
+                  {meta}
                 </li>
               );
             })}
           </ul>
         )}
+        {data.canReadAudit && data.pageCount > 1 ? (
+          <Pagination
+            className="mt-4"
+            page={data.page}
+            pageCount={data.pageCount}
+            summary={`共 ${data.total} 条`}
+            prevHref={data.page > 1 ? pageHref(data.page - 1) : undefined}
+            nextHref={data.page < data.pageCount ? pageHref(data.page + 1) : undefined}
+          />
+        ) : null}
         <p className="hint">
-          按时间{order === "asc" ? "正序" : "倒序"}展示最近 200 条；更早记录可用上方导出按范围获取。
+          按时间{order === "asc" ? "正序" : "倒序"}每页展示 50 条；同一次请求的批量操作（如批量导入）
+          折叠为一条，点击可展开逐条明细。更早记录可用上方导出按范围获取。
           审计只追加，留存默认 365 天，由运维执行 <code>npm run audit:prune</code> 清理。
         </p>
       </div>

@@ -59,6 +59,28 @@ export function MemberPanel({
     [ceilings, selected],
   );
 
+  const templateName = selected?.roleTemplateKey
+    ? roleTemplates.find((item) => item.id === selected.roleTemplateKey)?.name ?? "专用模板"
+    : "等级默认模板";
+
+  /** 部门权限摘要：先按该等级默认模板统计「默认可见模块」，再补个人覆盖额外开启的模块 */
+  const selectedLevel = selected?.level;
+  const moduleSummary = useMemo(() => {
+    const templateMap = selectedLevel ? templates[selectedLevel] ?? {} : {};
+    const visible: AdminModule[] = [];
+    const personalOnly: AdminModule[] = [];
+    for (const module of modules) {
+      if (module.nodes.some((node) => templateMap[node.key]?.effect === "allow")) {
+        visible.push(module);
+        continue;
+      }
+      if (module.nodes.some((node) => draft[node.key]?.effect === "allow")) {
+        personalOnly.push(module);
+      }
+    }
+    return { visible, personalOnly };
+  }, [modules, templates, selectedLevel, draft]);
+
   const filteredMembers = useMemo(() => {
     const keyword = memberSearch.trim().toLowerCase();
     if (!keyword) {
@@ -173,6 +195,37 @@ export function MemberPanel({
                 </Button>
               </div>
             </div>
+
+            {selected.level !== "L1" ? (
+              <div className="perm-note">
+                <span>
+                  <strong>部门权限摘要</strong>：{selected.departmentName || "—"} · {selected.level} ·{" "}
+                  {templateName}
+                </span>
+                <br />
+                <span>
+                  默认可见 {moduleSummary.visible.length}/{modules.length} 个模块
+                  {moduleSummary.visible.length > 0
+                    ? `：${moduleSummary.visible.map((module) => module.nameZh).join("、")}`
+                    : ""}
+                </span>
+                <br />
+                <span>
+                  未开启{" "}
+                  {modules.length - moduleSummary.visible.length - moduleSummary.personalOnly.length}{" "}
+                  个模块 · 各节点实际范围仍按作用域（本部门 / 本部门及子部门等）计算
+                </span>
+                {moduleSummary.personalOnly.length > 0 ? (
+                  <>
+                    <br />
+                    <span>
+                      个人覆盖额外开启：
+                      {moduleSummary.personalOnly.map((module) => module.nameZh).join("、")}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
 
             {selected.level === "L1" ? (
               <p className="perm-note">L1 默认拥有全部非保护区权限，无需配置个人授权。</p>

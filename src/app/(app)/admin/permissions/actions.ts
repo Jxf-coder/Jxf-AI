@@ -7,6 +7,11 @@ import type { PoolClient } from "pg";
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import {
+  GRANT_CONFLICT_MESSAGE,
+  saveMemberGrantsGuarded,
+  saveTemplateGrantsGuarded,
+} from "@/lib/permissions/admin-save";
 import { getPermissionNode, isPermissionKey } from "@/lib/permissions/catalog";
 import { canGrant } from "@/lib/permissions/grant";
 import { requireProtectedCapability, toPermissionMessage } from "@/lib/permissions/guard";
@@ -112,6 +117,8 @@ function refreshPermissionViews(): void {
 export async function saveMemberGrants(input: {
   userId: string;
   grants: unknown;
+  /** 打开页面时的授权快照签名；传入后进行并发冲突检测 */
+  baseSignature?: string;
 }): Promise<ActionResult> {
   const session = await requireSession();
 
@@ -139,11 +146,16 @@ export async function saveMemberGrants(input: {
         input.grants,
       );
 
-      const saved = await client.query<{ version: string | number }>(
-        "select app.save_user_permission_grants($1, $2, $3::jsonb) as version",
-        [target.user_id, target.department_id, JSON.stringify(grants)],
-      );
-      const version = Number(saved.rows[0]?.version ?? 0);
+      const saved = await saveMemberGrantsGuarded(client, {
+        tenantId: context.tenantId,
+        userId: target.user_id,
+        departmentId: target.department_id,
+        grants,
+        baseSignature: typeof input.baseSignature === "string" ? input.baseSignature : undefined,
+      });
+      if (saved.conflict) {
+        return { conflict: true as const };
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
@@ -158,13 +170,16 @@ export async function saveMemberGrants(input: {
           departmentName: target.department_name,
           count: grants.length,
           grants,
-          version,
+          version: saved.version,
         },
       });
 
-      return { version, count: grants.length };
+      return { conflict: false as const, version: saved.version, count: saved.count };
     });
 
+    if (result.conflict) {
+      return { ok: false, message: GRANT_CONFLICT_MESSAGE };
+    }
     refreshPermissionViews();
     return {
       ok: true,
@@ -231,6 +246,8 @@ export async function resetMemberGrants(input: { userId: string }): Promise<Acti
 export async function saveTemplateGrants(input: {
   templateId: string;
   grants: unknown;
+  /** 打开页面时的模板授权快照签名；传入后进行并发冲突检测 */
+  baseSignature?: string;
 }): Promise<ActionResult> {
   const session = await requireSession();
 
@@ -265,18 +282,23 @@ export async function saveTemplateGrants(input: {
         input.grants,
       );
 
-      const saved = await client.query<{ count: number | string }>(
-        "select app.save_role_template_grants($1, $2::jsonb) as count",
-        [template.id, JSON.stringify(grants)],
-      );
-      const count = Number(saved.rows[0]?.count ?? 0);
+      const saved = await saveTemplateGrantsGuarded(client, {
+        templateId: template.id,
+        grants,
+        baseSignature: typeof input.baseSignature === "string" ? input.baseSignature : undefined,
+      });
+      if (saved.conflict) {
+        return { conflict: true as const };
+      }
+      const count = saved.count;
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId: context.activeDepartmentId,
         action: "permission.template_updated",
         targetType: "role_template",
-        targetId: template.id,
+        // 角色模板 id 是文本（l1/l2/l3/fd），audit_events.target_id 为 uuid 列，改由 payload 记录模板信息
+        targetId: null,
         payload: {
           templateName: template.name,
           level: template.level,
@@ -285,9 +307,12 @@ export async function saveTemplateGrants(input: {
         },
       });
 
-      return { count };
+      return { conflict: false as const, count };
     });
 
+    if (result.conflict) {
+      return { ok: false, message: GRANT_CONFLICT_MESSAGE };
+    }
     refreshPermissionViews();
     return { ok: true, message: `已保存角色模板（${result.count} 项）` };
   } catch (error) {

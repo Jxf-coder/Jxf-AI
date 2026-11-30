@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { auditActionLabel, auditTargetLabel } from "@/lib/audit/labels";
 import { exportAuditEvents, type AuditExportType } from "@/lib/audit-export";
 import { resolveUserContext } from "@/lib/db/user-context";
 import { errorMessage, log } from "@/lib/logger";
@@ -74,10 +75,12 @@ export async function GET(request: Request): Promise<Response> {
       const header = [
         "时间",
         "动作",
+        "动作（中文）",
         "操作人",
         "邮箱",
         "部门",
         "目标类型",
+        "目标类型（中文）",
         "目标ID",
         "请求ID",
         "详情",
@@ -88,10 +91,12 @@ export async function GET(request: Request): Promise<Response> {
           [
             row.createdAt,
             row.action,
+            auditActionLabel(row.action),
             row.actorName ?? "",
             row.actorEmail ?? "",
             row.departmentName ?? "",
             row.targetType ?? "",
+            auditTargetLabel(row.targetType),
             row.targetId ?? "",
             row.requestId ?? "",
             row.payload,

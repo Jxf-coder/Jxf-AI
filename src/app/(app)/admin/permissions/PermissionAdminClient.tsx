@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { NoticeBar } from "@/components/ui/notice-bar";
+import { toast } from "@/components/ui/toast";
+import { grantSignature } from "@/lib/permissions/grant-signature";
 import type {
   AdminGrant,
   AdminGrantMap,
@@ -58,6 +59,17 @@ function grantsEqual(a: AdminGrantMap, b: AdminGrantMap): boolean {
   });
 }
 
+/** 保存时带上打开页面时的基线，服务端据此判断是否已被其他管理员修改 */
+function signatureOf(map: AdminGrantMap): string {
+  return grantSignature(
+    Object.entries(map).map(([permissionKey, grant]) => ({
+      permissionKey,
+      scope: grant.scope,
+      effect: grant.effect,
+    })),
+  );
+}
+
 export function PermissionAdminClient({
   mode,
   modules,
@@ -96,13 +108,22 @@ export function PermissionAdminClient({
   const [selectedMemberId, setSelectedMemberId] = useState(initialMemberId);
 
   const [pending, setPending] = useState<string | null>(null);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
   const [templateSaving, setTemplateSaving] = useState(false);
   const [templateKeys, setTemplateKeys] = useState<Record<string, string | null>>(() =>
     Object.fromEntries(members.map((member) => [member.userId, member.roleTemplateKey])),
   );
   const [confirming, setConfirming] = useState<PendingConfirm>(null);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  /**
+   * 关闭开关前的授权暂存（仅前端内存，键为「角色等级:权限节点」）。
+   * 同一轮未保存编辑里重新开启时优先恢复，避免作用域被重置为默认值。
+   */
+  const templateGrantMemory = useRef<Record<string, AdminGrant>>({});
+
+  function clearTemplateGrantMemory() {
+    templateGrantMemory.current = {};
+  }
 
   const selectedMember = members.find((member) => member.userId === selectedMemberId) ?? null;
   const activeTemplate = templates.find((template) => template.level === templateLevel) ?? null;
@@ -115,6 +136,7 @@ export function PermissionAdminClient({
   const templateDirty = !grantsEqual(templateDraft, savedTemplateDraft);
   const memberDirty = !grantsEqual(memberDraft, savedMemberDraft);
   const dirty = mode === "roles" ? templateDirty : memberDirty;
+  const saveReadOnly = mode === "roles" ? templateLevel === "L1" : selectedMember?.level === "L1";
 
   const nodesByKey = useMemo(() => {
     const map = new Map<PermissionKey, AdminModule["nodes"][number]>();
@@ -138,6 +160,43 @@ export function PermissionAdminClient({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  /**
+   * 站内导航离开保护：有未保存改动时拦截页面内的链接点击，改用确认层询问。
+   * App Router 没有原生路由拦截，这里只处理 a[href] 的站内跳转；
+   * 刷新 / 关闭标签由 beforeunload 负责，浏览器后退不在拦截范围内。
+   */
+  useEffect(() => {
+    if (!dirty || pendingHref !== null) {
+      return;
+    }
+    function onClick(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) {
+        return;
+      }
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) {
+        return;
+      }
+      // 同页面仅改 hash 的锚点不视为离开
+      if (url.pathname === window.location.pathname && url.search === window.location.search) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingHref(`${url.pathname}${url.search}${url.hash}`);
+    }
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [dirty, pendingHref]);
+
   function changeTemplateLevel(level: AccessLevel) {
     if (level === templateLevel) {
       return;
@@ -147,7 +206,7 @@ export function PermissionAdminClient({
       return;
     }
     setTemplateLevel(level);
-    setNotice(null);
+    clearTemplateGrantMemory();
   }
 
   function selectMember(userId: string) {
@@ -159,7 +218,7 @@ export function PermissionAdminClient({
       return;
     }
     setSelectedMemberId(userId);
-    setNotice(null);
+    clearTemplateGrantMemory();
   }
 
   function updateTemplateGrant(key: PermissionKey, grant: AdminGrant | null) {
@@ -191,7 +250,19 @@ export function PermissionAdminClient({
     if (!node) {
       return;
     }
-    updateTemplateGrant(key, enabled ? { scope: defaultScope(node), effect: "allow" } : null);
+    const memoryKey = `${templateLevel}:${key}`;
+    if (enabled) {
+      // 重新开启：优先恢复关闭前的授权，只有从未授权过才用默认作用域
+      const restored = templateDrafts[templateLevel]?.[key] ?? templateGrantMemory.current[memoryKey];
+      updateTemplateGrant(key, restored ?? { scope: defaultScope(node), effect: "allow" });
+      return;
+    }
+    // 关闭：记录当前授权（草稿优先，其次已保存值），供本轮编辑内重新开启时恢复
+    const current = templateDrafts[templateLevel]?.[key] ?? savedTemplates[templateLevel]?.[key];
+    if (current) {
+      templateGrantMemory.current[memoryKey] = current;
+    }
+    updateTemplateGrant(key, null);
   }
 
   function changeTemplateScope(key: PermissionKey, scope: PermissionScope) {
@@ -246,20 +317,22 @@ export function PermissionAdminClient({
 
     setPending("template");
     try {
-      const result = await saveTemplateGrants({ templateId: activeTemplate.id, grants });
+      const result = await saveTemplateGrants({
+        templateId: activeTemplate.id,
+        grants,
+        baseSignature: signatureOf(savedTemplateDraft),
+      });
       if (result.ok) {
         const savedMap = Object.fromEntries(
           grants.map((grant) => [grant.permissionKey, { scope: grant.scope, effect: grant.effect }]),
         ) as AdminGrantMap;
         setSavedTemplates((current) => ({ ...current, [templateLevel]: savedMap }));
         setTemplateDrafts((current) => ({ ...current, [templateLevel]: savedMap }));
-        setNotice({
-          kind: "info",
-          text: "角色权限已更新，已登录的相关用户将在下一次页面刷新或重新加载时生效",
-        });
+        clearTemplateGrantMemory();
+        toast("角色权限已更新，已登录的相关用户将在下一次页面刷新或重新加载时生效", "success");
         router.refresh();
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -281,7 +354,11 @@ export function PermissionAdminClient({
 
     setPending("member");
     try {
-      const result = await saveMemberGrants({ userId: selectedMember.userId, grants });
+      const result = await saveMemberGrants({
+        userId: selectedMember.userId,
+        grants,
+        baseSignature: signatureOf(savedMemberDraft),
+      });
       if (result.ok) {
         const savedMap = Object.fromEntries(
           grants.map((grant) => [grant.permissionKey, { scope: grant.scope, effect: grant.effect }]),
@@ -294,10 +371,10 @@ export function PermissionAdminClient({
           ...current,
           [selectedMember.userId]: savedMap,
         }));
-        setNotice({ kind: "info", text: result.message });
+        toast(result.message, "success");
         router.refresh();
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setPending(null);
@@ -322,10 +399,10 @@ export function PermissionAdminClient({
       if (result.ok) {
         setMemberDrafts((current) => ({ ...current, [selectedMember.userId]: {} }));
         setSavedMemberGrants((current) => ({ ...current, [selectedMember.userId]: {} }));
-        setNotice({ kind: "info", text: result.message });
+        toast(result.message, "success");
         router.refresh();
       } else {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     } finally {
       setResetting(false);
@@ -342,7 +419,7 @@ export function PermissionAdminClient({
         userId: selectedMember.userId,
         templateKey,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setTemplateKeys((current) => ({
           ...current,
@@ -367,7 +444,7 @@ export function PermissionAdminClient({
         [selectedMemberId]: { ...savedMemberGrants[selectedMemberId] },
       }));
     }
-    setNotice(null);
+    clearTemplateGrantMemory();
   }
 
   function saveActiveTab() {
@@ -407,12 +484,12 @@ export function PermissionAdminClient({
     }
     if (current.kind === "template") {
       setTemplateLevel(current.level);
-      setNotice(null);
+      clearTemplateGrantMemory();
       return;
     }
     if (current.kind === "member") {
       setSelectedMemberId(current.userId);
-      setNotice(null);
+      clearTemplateGrantMemory();
       return;
     }
     void performResetMember();
@@ -420,12 +497,6 @@ export function PermissionAdminClient({
 
   return (
     <div className="perm-root">
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       {mode === "roles" ? (
         <>
           <div className="perm-toolbar">
@@ -498,29 +569,30 @@ export function PermissionAdminClient({
         />
       )}
 
-      {dirty ? (
-        <div className="perm-savebar">
-          <div className="perm-savebar-text">
-            <strong>未保存的更改</strong>
-            <span>
-              {mode === "roles"
-                ? `角色模板 ${templateLevel}`
-                : `成员「${selectedMember?.name || selectedMember?.phone || ""}」`}
-            </span>
-          </div>
-          <div className="perm-savebar-actions">
-            <Button variant="ghost" onClick={discardChanges}>
-              放弃
-            </Button>
-            <Button
-              onClick={saveActiveTab}
-              disabled={pending !== null || (mode === "roles" && templateLevel === "L1")}
-            >
-              {pending === "template" || pending === "member" ? "保存中…" : "保存更改"}
-            </Button>
-          </div>
+      <div className="perm-savebar">
+        <div className="perm-savebar-text">
+          <strong>
+            {saveReadOnly ? "当前视图只读" : dirty ? "未保存的更改" : "暂无未保存更改"}
+          </strong>
+          <span>
+            {mode === "roles"
+              ? `角色模板 ${templateLevel}`
+              : `成员「${selectedMember?.name || selectedMember?.phone || ""}」`}
+          </span>
         </div>
-      ) : null}
+        <div className="perm-savebar-actions">
+          <Button
+            variant="ghost"
+            onClick={discardChanges}
+            disabled={!dirty || pending !== null || saveReadOnly}
+          >
+            放弃
+          </Button>
+          <Button onClick={saveActiveTab} disabled={!dirty || pending !== null || saveReadOnly}>
+            {pending === "template" || pending === "member" ? "保存中…" : "保存更改"}
+          </Button>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={confirming !== null}
@@ -531,6 +603,23 @@ export function PermissionAdminClient({
         pending={resetting}
         onConfirm={handleConfirm}
         onCancel={() => setConfirming(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingHref !== null}
+        title="放弃未保存的更改并离开？"
+        description="当前有未保存的授权更改，离开本页后将丢失这些更改。"
+        confirmLabel="放弃并离开"
+        danger
+        onConfirm={() => {
+          const href = pendingHref;
+          setPendingHref(null);
+          discardChanges();
+          if (href) {
+            router.push(href);
+          }
+        }}
+        onCancel={() => setPendingHref(null)}
       />
     </div>
   );

@@ -199,6 +199,10 @@ const WHITELIST = new Map([
     "src/app/(app)/crm/quotes/approval-actions.ts::decideQuoteApproval",
     "写状态只经 SECURITY DEFINER 函数 app.quote_decide：库内校验审批等级、部门写范围与不得自审",
   ],
+  [
+    "src/app/(app)/crm/accounts/merged/actions.ts::fetchMergeAuditChanges",
+    "已合并档案审计变更只读：先过 JXF_MERGE_ARCHIVE_USER_IDS 单用户白名单，再经 withUserContext + RLS 读 crm_accounts，越权按不存在处理",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;
