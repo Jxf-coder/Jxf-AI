@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T06:41:39Z",
+  "updated_at": "2026-11-30T07:24:54Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "6e5a8700397faafb948c1518370767f7bca3e0b09a6fe26f54f42115f7c3296f",
-      "size": 403055,
-      "normalized_sha256": "6e5a8700397faafb948c1518370767f7bca3e0b09a6fe26f54f42115f7c3296f"
+      "sha256": "bf2487732de0d1cc9488bd3bde0b36250093da1bfb74d8de089246be2075fffc",
+      "size": 403274,
+      "normalized_sha256": "bf2487732de0d1cc9488bd3bde0b36250093da1bfb74d8de089246be2075fffc"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -3286,9 +3286,9 @@
     },
     "src/app/(app)/crm/workbench/WorkbenchClient.tsx": {
       "role": "index",
-      "sha256": "9f18002108742c152a3b543fbbb3f638d92bc9d9e74d012c5f4180c51bfc4522",
-      "size": 18515,
-      "normalized_sha256": "9f18002108742c152a3b543fbbb3f638d92bc9d9e74d012c5f4180c51bfc4522"
+      "sha256": "c3e2de5e4053da7171c3219f31d2d31eae7d12147c461c102b6f03525e84726c",
+      "size": 21007,
+      "normalized_sha256": "c3e2de5e4053da7171c3219f31d2d31eae7d12147c461c102b6f03525e84726c"
     },
     "src/app/(app)/crm/workbench/WorkbenchTrend.tsx": {
       "role": "index",
@@ -3304,9 +3304,9 @@
     },
     "src/app/(app)/crm/workbench/page.tsx": {
       "role": "index",
-      "sha256": "45dcda1aef24009f794b34df02945dff6483eef140c8207aa85fe1fa44ff3e70",
-      "size": 10677,
-      "normalized_sha256": "45dcda1aef24009f794b34df02945dff6483eef140c8207aa85fe1fa44ff3e70"
+      "sha256": "79a29f679e5830bb6557ebaaed7611ce81e7cdab835608295d20b6d67d78b872",
+      "size": 13278,
+      "normalized_sha256": "79a29f679e5830bb6557ebaaed7611ce81e7cdab835608295d20b6d67d78b872"
     },
     "src/app/(app)/crm/workbench/prefs-actions.ts": {
       "role": "index",
@@ -3316,9 +3316,9 @@
     },
     "src/app/(app)/crm/workbench/widgets.ts": {
       "role": "index",
-      "sha256": "0361e30782f945c6986d00f7f6e225fc04dd733f8a695eb177d6252044434354",
-      "size": 2299,
-      "normalized_sha256": "0361e30782f945c6986d00f7f6e225fc04dd733f8a695eb177d6252044434354"
+      "sha256": "725ce47aac003ef6f8e03e417a10ad5d388aa16d950f15de464d355547f8d6d4",
+      "size": 2769,
+      "normalized_sha256": "725ce47aac003ef6f8e03e417a10ad5d388aa16d950f15de464d355547f8d6d4"
     },
     "src/app/(app)/design/design-demos.tsx": {
       "role": "index",
