@@ -69,11 +69,12 @@ function percent(value: number): string {
   return `${(value * 100).toFixed(value >= 0.1 ? 0 : 1)}%`;
 }
 
+/** 固定时区：服务端与浏览器输出一致，避免列表时间造成水合不一致 */
 function formatTime(value: string | null): string {
   if (!value) {
     return "—";
   }
-  return new Date(value).toLocaleString("zh-CN", { hour12: false });
+  return new Date(value).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
 }
 
 function SummaryCard({

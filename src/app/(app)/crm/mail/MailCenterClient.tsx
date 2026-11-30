@@ -166,6 +166,12 @@ function formatDateTime(value: string): string {
   return parts ? `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}` : "—";
 }
 
+/** 仅日期：与 formatDateTime 同一套固定时区口径，避免服务端/浏览器日期不一致 */
+function formatDay(value: string): string {
+  const parts = mailTimeParts(value);
+  return parts ? `${parts.year}/${parts.month}/${parts.day}` : "—";
+}
+
 function mailFolderLabel(folder: string): string {
   if (folder === "sent") return "已发送";
   if (folder === "draft" || folder === "outbox") return "草稿 / 发件箱";
@@ -1897,8 +1903,7 @@ export function MailCenterClient({
                           <p className="mt-0.5 truncate text-[10px] text-zinc-400">
                             {task.crmAccountName || "未关联客户"} · {task.domain} ·{" "}
                             {task.phase === "inbox" ? "补收件箱" : "补已发送"} ·{" "}
-                            {new Date(task.windowStart).toLocaleDateString("zh-CN")} 至{" "}
-                            {new Date(task.windowEnd).toLocaleDateString("zh-CN")}
+                            {formatDay(task.windowStart)} 至 {formatDay(task.windowEnd)}
                           </p>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">

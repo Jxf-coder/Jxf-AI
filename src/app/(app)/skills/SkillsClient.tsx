@@ -422,7 +422,10 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
                       </td>
                       <td className="text-[12px] text-zinc-500">{run.createdByName ?? "—"}</td>
                       <td className="text-[12px] text-zinc-500">
-                        {new Date(run.createdAt).toLocaleString("zh-CN")}
+                        {new Date(run.createdAt).toLocaleString("zh-CN", {
+                          hour12: false,
+                          timeZone: "Asia/Shanghai",
+                        })}
                       </td>
                     </tr>
                   ))}

@@ -1309,7 +1309,9 @@ export function MailSettingsTab({
                       <p className="mt-0.5 truncate text-[11px] text-zinc-400">
                         {CAPABILITY_LABEL[share.capability]}
                         {share.validUntil
-                          ? ` · 有效期至 ${new Date(share.validUntil).toLocaleDateString("zh-CN")}`
+                          ? ` · 有效期至 ${new Date(share.validUntil).toLocaleDateString("zh-CN", {
+                              timeZone: "Asia/Shanghai",
+                            })}`
                           : " · 长期有效"}
                       </p>
                     </div>

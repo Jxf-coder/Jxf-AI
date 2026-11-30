@@ -138,7 +138,9 @@ export function MailBlocklistCard({
                     ) : null}
                   </div>
                   <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
-                    {new Date(entry.createdAt).toLocaleDateString("zh-CN")}
+                    {new Date(entry.createdAt).toLocaleDateString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                    })}
                   </span>
                 </div>
               </li>
@@ -188,6 +190,7 @@ export function MailBlocklistCard({
                     day: "2-digit",
                     hour: "2-digit",
                     minute: "2-digit",
+                    timeZone: "Asia/Shanghai",
                   })}
                 </dd>
               </div>

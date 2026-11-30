@@ -339,7 +339,11 @@ export function DistributePanel({ view, canManage }: DistributePanelProps) {
                   <div>
                     <p className="text-[13px] font-medium text-zinc-900">{item.title}</p>
                     <p className={`mt-1 ${meta}`}>
-                      {item.platforms.join(" / ")} · {new Date(item.createdAt).toLocaleString("zh-CN")}
+                      {item.platforms.join(" / ")} ·{" "}
+                      {new Date(item.createdAt).toLocaleString("zh-CN", {
+                        hour12: false,
+                        timeZone: "Asia/Shanghai",
+                      })}
                       {item.aiGenerated ? " · AI 生成" : ""}
                     </p>
                   </div>

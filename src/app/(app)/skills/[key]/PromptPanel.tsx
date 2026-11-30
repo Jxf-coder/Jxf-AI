@@ -178,7 +178,12 @@ export function PromptPanel({ skill, runs }: PromptPanelProps) {
                     <span className={badge(run.status === "done" ? "ok" : run.status === "failed" ? "error" : "warn")}>
                       {run.status === "done" ? "完成" : run.status === "failed" ? "失败" : "执行中"}
                     </span>
-                    <span className={meta}>{new Date(run.createdAt).toLocaleString("zh-CN")}</span>
+                    <span className={meta}>
+                      {new Date(run.createdAt).toLocaleString("zh-CN", {
+                        hour12: false,
+                        timeZone: "Asia/Shanghai",
+                      })}
+                    </span>
                   </div>
                   <button
                     type="button"
