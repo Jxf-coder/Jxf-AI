@@ -10,7 +10,13 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { cardPanel, confirmField } from "@/components/knowledge/tokens";
+import {
+  cardPanel,
+  confirmField,
+  formLabel,
+  formStack,
+  input,
+} from "@/components/knowledge/tokens";
 
 import {
   addMember,
@@ -624,25 +630,44 @@ export function MembersTab({
         >
           <form
             id="add-member-form"
-            className="form-grid"
+            className={formStack}
             onSubmit={(event) => {
               event.preventDefault();
               void handleAdd(new FormData(event.currentTarget));
             }}
           >
-              <label>
+              <label className={formLabel}>
                 姓名
-                <input name="name" required maxLength={40} placeholder="真实姓名" />
+                <input
+                  name="name"
+                  required
+                  maxLength={40}
+                  placeholder="真实姓名"
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 手机号
-                <input name="phone" required inputMode="tel" maxLength={20} placeholder="13800000000" />
+                <input
+                  name="phone"
+                  required
+                  inputMode="tel"
+                  maxLength={20}
+                  placeholder="13800000000"
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 邮箱（选填）
-                <input name="email" type="email" maxLength={254} placeholder="user@example.com" />
+                <input
+                  name="email"
+                  type="email"
+                  maxLength={254}
+                  placeholder="user@example.com"
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 所属部门
                 <Select
                   className="form-select-block"
@@ -655,11 +680,16 @@ export function MembersTab({
                   }))}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 岗位/职位（选填）
-                <input name="position" maxLength={40} placeholder="例如：交付经理、HRBP" />
+                <input
+                  name="position"
+                  maxLength={40}
+                  placeholder="例如：交付经理、HRBP"
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 直属主管（选填）
                 <Select
                   className="form-select-block"
@@ -676,17 +706,22 @@ export function MembersTab({
                   ]}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 工号（选填）
-                <input name="employeeNo" maxLength={32} placeholder="留空自动生成，如 JXF-0001" />
+                <input
+                  name="employeeNo"
+                  maxLength={32}
+                  placeholder="留空自动生成，如 JXF-0001"
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 入职日期（选填）
-                <input name="hireDate" type="date" />
+                <input name="hireDate" type="date" className={input} />
               </label>
-              <label>
+              <label className={formLabel}>
                 生日（选填）
-                <input name="birthday" type="date" />
+                <input name="birthday" type="date" className={input} />
               </label>
             </form>
         </Modal>
@@ -716,17 +751,23 @@ export function MembersTab({
         >
           <form
             id="edit-member-form"
-            className="form-grid"
+            className={formStack}
             onSubmit={(event) => {
               event.preventDefault();
               void handleEdit(new FormData(event.currentTarget));
             }}
           >
-              <label>
+              <label className={formLabel}>
                 姓名
-                <input name="name" required maxLength={40} defaultValue={editing.name} />
+                <input
+                  name="name"
+                  required
+                  maxLength={40}
+                  defaultValue={editing.name}
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 手机号
                 <input
                   name="phone"
@@ -734,9 +775,10 @@ export function MembersTab({
                   inputMode="tel"
                   maxLength={20}
                   defaultValue={editing.phone}
+                  className={input}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 所属部门
                 <Select
                   className="form-select-block"
@@ -749,31 +791,43 @@ export function MembersTab({
                   }))}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 岗位/职位（选填）
                 <input
                   name="position"
                   maxLength={40}
                   defaultValue={editing.position || editing.title}
                   placeholder="例如：交付经理、HRBP"
+                  className={input}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 工号（选填）
                 <input
                   name="employeeNo"
                   maxLength={32}
                   defaultValue={editing.employeeNo}
                   placeholder="留空自动生成，如 JXF-0001"
+                  className={input}
                 />
               </label>
-              <label>
+              <label className={formLabel}>
                 入职日期（选填）
-                <input name="hireDate" type="date" defaultValue={editing.hireDate ?? ""} />
+                <input
+                  name="hireDate"
+                  type="date"
+                  defaultValue={editing.hireDate ?? ""}
+                  className={input}
+                />
               </label>
-              <label>
+              <label className={formLabel}>
                 生日（选填）
-                <input name="birthday" type="date" defaultValue={editing.birthday ?? ""} />
+                <input
+                  name="birthday"
+                  type="date"
+                  defaultValue={editing.birthday ?? ""}
+                  className={input}
+                />
               </label>
             </form>
         </Modal>

@@ -9,6 +9,9 @@ import {
   cardPanel,
   cardPanelDivider,
   cardPanelTitle,
+  formLabel,
+  formStack,
+  input,
 } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { listCompanyLetterheads, type CompanyLetterhead } from "@/lib/crm/letterheads";
@@ -265,8 +268,8 @@ export default async function OrganizationPage({
                   <p className="hint">需要「管理组织架构」权限。</p>
                 ) : (
                   <>
-                    <form action={createDepartment} className="form-grid">
-                      <label>
+                    <form action={createDepartment} className={formStack}>
+                      <label className={formLabel}>
                         上级部门
                         <Select
                           className="form-select-block"
@@ -279,9 +282,15 @@ export default async function OrganizationPage({
                           }))}
                         />
                       </label>
-                      <label>
+                      <label className={formLabel}>
                         部门名称
-                        <input name="name" required maxLength={80} placeholder="例如：华东交付组" />
+                        <input
+                          name="name"
+                          required
+                          maxLength={80}
+                          placeholder="例如：华东交付组"
+                          className={input}
+                        />
                       </label>
                       <Button type="submit" className="mt-0.5 justify-self-start">
                         新建部门
@@ -291,8 +300,8 @@ export default async function OrganizationPage({
                     <div className={cardPanelDivider} />
 
                     <h2 className={cardPanelTitle}>管理部门</h2>
-                    <form action={updateDepartment} className="form-grid">
-                      <label>
+                    <form action={updateDepartment} className={formStack}>
+                      <label className={formLabel}>
                         选择部门
                         <Select
                           className="form-select-block"
@@ -304,9 +313,15 @@ export default async function OrganizationPage({
                           }))}
                         />
                       </label>
-                      <label>
+                      <label className={formLabel}>
                         新名称
-                        <input name="name" required maxLength={80} placeholder="新的部门名称" />
+                        <input
+                          name="name"
+                          required
+                          maxLength={80}
+                          placeholder="新的部门名称"
+                          className={input}
+                        />
                       </label>
                       <Button type="submit" variant="secondary" className="mt-0.5 justify-self-start">
                         保存修改

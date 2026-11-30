@@ -4,7 +4,7 @@ import { signIn } from "next-auth/react";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { alertError } from "@/components/knowledge/tokens";
+import { alertError, formLabel, formStack, input } from "@/components/knowledge/tokens";
 
 export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
@@ -37,14 +37,26 @@ export function LoginForm() {
       {error ? <div className={alertError}>{error}</div> : null}
 
       {/* method=post 仅用于水合前的兜底：避免原生表单把口令拼进 URL 与访问日志 */}
-      <form onSubmit={onSubmit} method="post" className="form-grid">
-        <label>
+      <form onSubmit={onSubmit} method="post" className={`${formStack} mt-5`}>
+        <label className={formLabel}>
           邮箱或手机号
-          <input name="identifier" type="text" autoComplete="username" required />
+          <input
+            name="identifier"
+            type="text"
+            autoComplete="username"
+            required
+            className={input}
+          />
         </label>
-        <label>
+        <label className={formLabel}>
           密码
-          <input name="password" type="password" autoComplete="current-password" required />
+          <input
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            className={input}
+          />
         </label>
         <Button type="submit" className="mt-1.5 w-full" disabled={pending}>
           {pending ? "登录中…" : "登录"}

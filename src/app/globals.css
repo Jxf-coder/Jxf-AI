@@ -1104,50 +1104,6 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.75rem;
 }
 
-/* 表单 */
-.form-grid {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.form-grid label {
-  display: grid;
-  gap: 0.375rem;
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
-/* 旧表单栅格：不再自绘一套灰底输入，直接引用控件变量，与 .ui-control 同规格 */
-.form-grid input,
-.form-grid select {
-  width: 100%;
-  height: var(--control-h);
-  padding: 0 var(--control-px);
-  border: 1px solid var(--control-border);
-  border-radius: var(--control-radius);
-  background: var(--control-bg);
-  color: var(--control-text);
-  font-family: inherit;
-  font-size: var(--control-font);
-  line-height: var(--control-leading);
-  outline: none;
-  transition: var(--control-transition);
-}
-
-.form-grid input:hover,
-.form-grid select:hover {
-  border-color: var(--control-border-hover);
-}
-
-.form-grid input:focus,
-.form-grid select:focus {
-  outline: none;
-  border-color: var(--control-border-focus);
-  background: var(--control-bg);
-  box-shadow: var(--control-ring);
-}
-
 /* ------------------------------------------------------------------------- */
 /* 下拉框：业务代码统一使用 ui/select（select.ui-select + 自绘 chevron）        */
 /* 具体间距在 .ui-select 定义处维护，此处不再用 !important 兜底                 */
@@ -2620,10 +2576,6 @@ select.ui-select {
   backdrop-filter: blur(30px) saturate(180%);
   -webkit-backdrop-filter: blur(30px) saturate(180%);
   box-shadow: var(--shadow-card), var(--hairline);
-}
-
-.login-card .form-grid {
-  margin-top: 1.25rem;
 }
 
 .login-title {

@@ -77,6 +77,11 @@ export const tableStickyTd =
   "sticky right-0 z-[2] bg-white shadow-[inset_1px_0_0_rgba(0,0,0,0.05)] transition-colors group-hover:bg-apple-hover-tint";
 
 export const formGrid = "grid gap-3.5 sm:grid-cols-2";
+/** 单列堆叠表单：与旧 .form-grid 同栅格（grid + 0.75rem 行距），字段与控件用 formLabel / input */
+export const formStack = "grid gap-3";
+/** 堆叠表单里的字段标签：文字在上、控件在下 */
+export const formLabel =
+  "grid gap-1.5 text-[0.75rem] font-medium text-[color:var(--text-secondary)]";
 export const fieldLabel = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500";
 /**
  * 全站控件统一规格（v2）：统一由 globals.css 的 `.ui-control` 提供，
