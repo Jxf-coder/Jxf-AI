@@ -288,7 +288,7 @@ export function WorkbenchClient({
                           className="flex items-start justify-between gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint"
                         >
                           <span className="min-w-0">
-                            <span className="block truncate text-[12.5px] font-medium text-zinc-900">
+                            <span className="block truncate text-[12px] font-medium text-zinc-900">
                               {item.summary}
                             </span>
                             <span className="mt-0.5 block truncate text-[11px] text-zinc-500">
