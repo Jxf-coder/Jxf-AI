@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T09:01:05Z",
+  "updated_at": "2026-11-30T09:53:26Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "76a87c47bc92886d17d5186e4d84ba441523278579520703238fa5bc5ab09854",
-      "size": 405939,
-      "normalized_sha256": "76a87c47bc92886d17d5186e4d84ba441523278579520703238fa5bc5ab09854"
+      "sha256": "651d3296326756499f157f1e9c71b2ece5507a7b81ea41c11c52024086847ee9",
+      "size": 406426,
+      "normalized_sha256": "651d3296326756499f157f1e9c71b2ece5507a7b81ea41c11c52024086847ee9"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -2656,9 +2656,9 @@
     },
     "src/app/(app)/crm/mail/MailCenterClient.tsx": {
       "role": "index",
-      "sha256": "8928a8c12e647f4009b1cdce9540291d4bd82b2a5935c6e9129ca7b397621a22",
-      "size": 83042,
-      "normalized_sha256": "8928a8c12e647f4009b1cdce9540291d4bd82b2a5935c6e9129ca7b397621a22"
+      "sha256": "2ba9172497c740e69efa268823e067e7a1aece8f5813747be56c8f7718623e7c",
+      "size": 83219,
+      "normalized_sha256": "2ba9172497c740e69efa268823e067e7a1aece8f5813747be56c8f7718623e7c"
     },
     "src/app/(app)/crm/mail/MailComposeDrawer.tsx": {
       "role": "index",
@@ -2698,9 +2698,9 @@
     },
     "src/app/(app)/crm/mail/bulk/tasks/CampaignTasksClient.tsx": {
       "role": "index",
-      "sha256": "26aaa4ae00387c9302c2d85e8c278c28332f52edbd7173dc8a8981a7a6b3a0ef",
-      "size": 15479,
-      "normalized_sha256": "26aaa4ae00387c9302c2d85e8c278c28332f52edbd7173dc8a8981a7a6b3a0ef"
+      "sha256": "dbfe436b9ae167bb94579c24cdeeb98cb5968c0a431891d2653b77aa97d66563",
+      "size": 15604,
+      "normalized_sha256": "dbfe436b9ae167bb94579c24cdeeb98cb5968c0a431891d2653b77aa97d66563"
     },
     "src/app/(app)/crm/mail/bulk/tasks/loading.tsx": {
       "role": "index",
@@ -2782,9 +2782,9 @@
     },
     "src/app/(app)/crm/mail/settings/MailBlocklistCard.tsx": {
       "role": "index",
-      "sha256": "991ce6a4e980697cbb7dd56b1732fb4d149b88c85105ad9b960464f507c3291e",
-      "size": 10397,
-      "normalized_sha256": "991ce6a4e980697cbb7dd56b1732fb4d149b88c85105ad9b960464f507c3291e"
+      "sha256": "b618b9cf72906a183faffcd4f66ca0e42c1f23a34e249c4a494c38bba9fa8c97",
+      "size": 10518,
+      "normalized_sha256": "b618b9cf72906a183faffcd4f66ca0e42c1f23a34e249c4a494c38bba9fa8c97"
     },
     "src/app/(app)/crm/mail/settings/MailQuickReplyCard.tsx": {
       "role": "index",
@@ -2794,9 +2794,9 @@
     },
     "src/app/(app)/crm/mail/settings/MailSettingsTab.tsx": {
       "role": "index",
-      "sha256": "6966b2f2d0f12b77d4ec45ec7a2088939a2a8cc44a3d87591b1462a19b0075a7",
-      "size": 54587,
-      "normalized_sha256": "6966b2f2d0f12b77d4ec45ec7a2088939a2a8cc44a3d87591b1462a19b0075a7"
+      "sha256": "c11bf777583ecd6488936c10f6fb45e0b9cf21e05b05f4a7ebe065be8abe0988",
+      "size": 54677,
+      "normalized_sha256": "c11bf777583ecd6488936c10f6fb45e0b9cf21e05b05f4a7ebe065be8abe0988"
     },
     "src/app/(app)/crm/mail/settings/MailSignatureCard.tsx": {
       "role": "index",
@@ -2806,9 +2806,9 @@
     },
     "src/app/(app)/crm/mail/settings/MailSuppressionCard.tsx": {
       "role": "index",
-      "sha256": "d6a0e78d4b38240cbdf257ad46906934365ba004aefc8b0e0f4dd53dad9eb7ed",
-      "size": 12853,
-      "normalized_sha256": "d6a0e78d4b38240cbdf257ad46906934365ba004aefc8b0e0f4dd53dad9eb7ed"
+      "sha256": "4f6a0569a981b01749e295257ae0163e777617f16ca099d09026c0c8838a74e1",
+      "size": 12974,
+      "normalized_sha256": "4f6a0569a981b01749e295257ae0163e777617f16ca099d09026c0c8838a74e1"
     },
     "src/app/(app)/crm/mail/settings/MailTemplateCard.tsx": {
       "role": "index",
@@ -3730,15 +3730,15 @@
     },
     "src/app/(app)/skills/SkillsClient.tsx": {
       "role": "index",
-      "sha256": "f8aa08fe313836d9fd040b3b01a2aaaa449cc5e912709bc41eb0cb6844394c1f",
-      "size": 15990,
-      "normalized_sha256": "f8aa08fe313836d9fd040b3b01a2aaaa449cc5e912709bc41eb0cb6844394c1f"
+      "sha256": "cbe38ecaf63343bc6065c6a351f474ce62bc588510be83db9e36493d5dde0bdb",
+      "size": 16113,
+      "normalized_sha256": "cbe38ecaf63343bc6065c6a351f474ce62bc588510be83db9e36493d5dde0bdb"
     },
     "src/app/(app)/skills/[key]/DistributePanel.tsx": {
       "role": "index",
-      "sha256": "d88a772f7868339338b3461763074cf46befebf604173db1b31f7e29e845a958",
-      "size": 14788,
-      "normalized_sha256": "d88a772f7868339338b3461763074cf46befebf604173db1b31f7e29e845a958"
+      "sha256": "3ad64d7b53f29a43e3f34830a39b0f55d4801cf36ec811cd261e5f4507098ba0",
+      "size": 14932,
+      "normalized_sha256": "3ad64d7b53f29a43e3f34830a39b0f55d4801cf36ec811cd261e5f4507098ba0"
     },
     "src/app/(app)/skills/[key]/MetaPanel.tsx": {
       "role": "index",
@@ -3748,9 +3748,9 @@
     },
     "src/app/(app)/skills/[key]/PromptPanel.tsx": {
       "role": "index",
-      "sha256": "f588f7490460292c363f372e748bac989414a60a6438c1df9a8381fa076fcd3b",
-      "size": 7423,
-      "normalized_sha256": "f588f7490460292c363f372e748bac989414a60a6438c1df9a8381fa076fcd3b"
+      "sha256": "947b6a071743412e0f435415ee8d7c86cad01d537569ff4810f39e3208902acb",
+      "size": 7584,
+      "normalized_sha256": "947b6a071743412e0f435415ee8d7c86cad01d537569ff4810f39e3208902acb"
     },
     "src/app/(app)/skills/[key]/page.tsx": {
       "role": "index",
