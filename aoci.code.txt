@@ -591,7 +591,7 @@ InlineMessage.tsx[CU4T]: F:操作回执提示条，按信息或错误语义渲�
 Pill.tsx[CU3T]: F:胶囊标签，状态徒章与选中态共用 | R:code:src/components/knowledge/tokens.ts | A:知识库界面 | S:active 优先于 tone，选中态固定蓝色
 SectionCard.tsx[CU4T]: F:通用卡片容器，提供标题行、计数徒章与说明 | R:code:src/components/knowledge/tokens.ts | A:知识库界面 | S:传入 right 时忽略 count
 StatTile.tsx[CU4T]: F:统计条单格，展示标签、数值与阈值提示，色调只影响描边和数值颜色 | R:code:src/app/(app)/knowledge/_components/StatBar.tsx | A:知识库界面 | S:无 tone 时使用中性灰描边
-tokens.ts[CU7S]: F:知识库与 CRM 共用 UI 设计令牌，集中导出 Tailwind 工具类字符串、三级导航样式、色调映射、等级徒章与表格行/固定操作列样式 | R:code:src/components/knowledge/SectionCard.tsx,code:src/app/globals.css | A:设计令牌 | S:只含样式常量不含业务逻辑；input 自带 w-full，自定义宽度改用 inputInline；导航分三级 sectionNav/segmented/subNav；gradeBadge A紫/B蓝/C灰/D近黑；cardHover 仅给可交互卡片；表格用 tableRow/tableStickyCell，固定列需父级 group；查重硬拦截用 inputInvalid 给字段红框
+tokens.ts[CU7S]: F:知识库与 CRM 共用 UI 设计令牌，集中导出 Tailwind 工具类字符串、三级导航样式、色调映射、等级徽章、卡片外壳 card/cardSurface 与表格行/固定操作列样式 | R:code:src/components/knowledge/SectionCard.tsx,code:src/app/globals.css | A:设计令牌 | S:只含样式常量不含业务逻辑；input 自带 w-full，自定义宽度改用 inputInline；导航分三级 sectionNav/segmented/subNav；gradeBadge A紫/B蓝/C灰/D近黑；cardHover 仅给可交互卡片；表格用 tableRow/tableStickyCell，固定列需父级 group；查重硬拦截用 inputInvalid 给字段红框
 
 ===E:/JXF-AI/src/components/permissions/===
 Can.tsx[CI5T]: F:权限门控组件，有权限才渲染 children，否则渲染 fallback | R:code:src/components/permissions/usePermission.ts,code:src/lib/permissions/snapshot.ts | A:权限展示 | S:客户端判定只用于隐藏入口，不能替代服务端守卫
