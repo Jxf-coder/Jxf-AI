@@ -8,8 +8,7 @@
 
 import type { Client } from "pg";
 
-import { errorMessage, log } from "@/lib/logger";
-import { notifyMailUnreplied } from "@/lib/notifications/events";
+import { log } from "@/lib/logger";
 
 import { unrepliedMailCondition } from "./unreplied";
 
@@ -66,27 +65,7 @@ export async function remindUnrepliedMail(owner: Client): Promise<MailReminderSu
     return { detected: rows.length, reminded: 0 };
   }
 
-  try {
-    await notifyMailUnreplied({
-      items: fresh.map((row) => ({
-        subject: row.subject?.trim() || "(无主题)",
-        fromAddr: row.from_addr ?? "",
-        accountEmail: row.account_email,
-        crmAccountName: row.crm_account_name?.trim() || "",
-        receivedAt: row.received_at.toISOString(),
-      })),
-    });
-  } catch (error) {
-    // 投递异常时撤销去重标记，下一轮可重试
-    await owner
-      .query("delete from mail_reply_reminders where message_id = any($1::uuid[])", [
-        fresh.map((row) => row.id),
-      ])
-      .catch(() => undefined);
-    log("warn", "mail_reply_reminder_failed", { error: errorMessage(error) });
-    return { detected: rows.length, reminded: 0 };
-  }
-
-  log("info", "mail_reply_reminder_sent", { count: fresh.length });
-  return { detected: rows.length, reminded: fresh.length };
+  // 外部投递已并入 CRM 提醒（crm_reminder 事件）；这里只保留去重标记，避免过渡期重复外发。
+  log("info", "mail_reply_reminder_delegated", { count: fresh.length });
+  return { detected: rows.length, reminded: 0 };
 }
