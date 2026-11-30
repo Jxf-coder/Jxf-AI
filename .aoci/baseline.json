@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T08:14:49Z",
+  "updated_at": "2026-11-30T08:32:12Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "953cdf791e4ae179b7fd35b53fc63c8534084d89df741ee8debf0e5ee4a1d178",
-      "size": 403664,
-      "normalized_sha256": "953cdf791e4ae179b7fd35b53fc63c8534084d89df741ee8debf0e5ee4a1d178"
+      "sha256": "0ab856ae79cfb612cf708328128af8450e98c99739d47bfa2ce7143931ec6ae1",
+      "size": 404105,
+      "normalized_sha256": "0ab856ae79cfb612cf708328128af8450e98c99739d47bfa2ce7143931ec6ae1"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -2044,9 +2044,9 @@
     },
     "scripts/ui-baseline.json": {
       "role": "index",
-      "sha256": "be8551fa6428307fa5e9144de92a986b93da60494b767cfc21590628d372761e",
-      "size": 4501,
-      "normalized_sha256": "be8551fa6428307fa5e9144de92a986b93da60494b767cfc21590628d372761e"
+      "sha256": "2f1df03fdcbaa3a11e7d26f92a2ba8589bcbf8195a687a3c4a60c3ed7771a1e7",
+      "size": 4383,
+      "normalized_sha256": "2f1df03fdcbaa3a11e7d26f92a2ba8589bcbf8195a687a3c4a60c3ed7771a1e7"
     },
     "scripts/ui-design-baseline.json": {
       "role": "index",
@@ -4072,9 +4072,9 @@
     },
     "src/components/crm/ProductInterestPicker.tsx": {
       "role": "index",
-      "sha256": "77f3368189ff30f9b7aaa5d73654eac817860cbeab81d431b051f85443859cfb",
-      "size": 8980,
-      "normalized_sha256": "77f3368189ff30f9b7aaa5d73654eac817860cbeab81d431b051f85443859cfb"
+      "sha256": "6b41b4d44c36066c6212ebc7f4e18b9944ed06fb3b751c092740fe8718a6807e",
+      "size": 2116,
+      "normalized_sha256": "6b41b4d44c36066c6212ebc7f4e18b9944ed06fb3b751c092740fe8718a6807e"
     },
     "src/components/crm/SocialLinksEditor.tsx": {
       "role": "index",
@@ -4288,9 +4288,9 @@
     },
     "src/components/ui/searchable-select.tsx": {
       "role": "index",
-      "sha256": "214ee59c71f0e0b459b270824915ca599bb33ed66450a1aee8067128c61f7400",
-      "size": 7752,
-      "normalized_sha256": "214ee59c71f0e0b459b270824915ca599bb33ed66450a1aee8067128c61f7400"
+      "sha256": "b03e73d04a751717462c564903c655ad3f56d093ae2090dd9174afa0e059805c",
+      "size": 13285,
+      "normalized_sha256": "b03e73d04a751717462c564903c655ad3f56d093ae2090dd9174afa0e059805c"
     },
     "src/components/ui/select.tsx": {
       "role": "index",

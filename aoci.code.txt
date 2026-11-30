@@ -358,7 +358,7 @@ test-product-image.mjs[TB6M]: F:产品图片上传真实回归：登录后 multi
 test-trade-quote-rls.mjs[TB6L]: F:报价域 RLS 验收：真实 PostgreSQL + jxf_app 验证 L1/L2/L3 可见范围、写入边界、敏感列收口与敏感函数读写 | R:code:db/policies/067_trade_quotes.sql,code:db/policies/068_trade_quote_engagement.sql,code:scripts/test-trade-product-rls.mjs | A:报价 RLS 验收 | S:使用独立租户并在运行前后清理同租户数据；L3 断言依赖报价/明细策略拆分后的 SELECT 语义；新增客户确认证据与相关文档的跟随报价可见性断言，覆盖本人可写、他人拒绝与跨部门不可见
 test-trade-contract-rls.mjs[TB6L]: F:合同域 RLS 验收：真实 PostgreSQL + jxf_app 验证 L1/L2/L3 可见范围、明细/版本/出货/文件/计划/收款计划/应收/回款跟随、敏感列收口与报价转合同敏感字段搬运 | R:code:db/policies/069_trade_contracts.sql,code:db/policies/070_trade_contract_execution.sql,code:db/policies/072_trade_contract_plans_receivables.sql | A:合同 RLS 验收 | S:使用独立租户 77777777 并在运行前后清理合同/报价/客户；计划与应收随合同级联删除；新增四类 fixture 后共 41 项断言
 ui-audit.mjs[TQ7L]: F:UI 基础设施审计脚本：按 A 级确定性规则逐文件计数并对比 scripts/ui-baseline.json，只对新增违规失败，B 级启发式规则只输出报告 | R:code:scripts/ui-baseline.json,code:scripts/verify-ui-controls.mjs,code:scripts/verify-ui-duplication.mjs | A:质量验收 | S:A 级为 A1 原生 select、A2 ui-control 叠加配色、A3 半像素字号、A4 任意圆角、A5 任意层级 z、A6 裸色值；只有 --write-baseline 才写基线且需人工执行，--accept-increase 必须配 --reason；豁免必须写明 reason/owner/reviewBy；不修改任何业务代码
-ui-baseline.json[TQ6S]: F:UI A 级规则的逐文件计数基线，记录版本、生成时间与每条规则的总数与文件分布 | R:code:scripts/ui-audit.mjs | A:质量验收 | S:只由 ui-audit.mjs --write-baseline 生成；修复后要同步下调计数，上调必须有人工批准理由；基线缺失的文件会被当作新增违规
+ui-baseline.json[TQ6S]: F:UI A 级规则的逐文件计数基线，记录版本、生成时间与每条规则的总数与文件分布 | R:code:scripts/ui-audit.mjs | A:质量验收 | S:只由 ui-audit.mjs --write-baseline 生成；修复后要同步下调计数，上调必须有人工批准理由；基线缺失的文件会被当作新增违规；比较是按文件进行的，把带任意值的写法搬到另一个文件也会触发，应改用等值语义类或经批准迁移计数
 ui-design-baseline.json[TQ3T]: F:/design 组件目录的豁免登记，声明不适合作无业务样张的组件及理由 | R:code:scripts/verify-ui-catalog.mjs | A:质量验收 | S:新增组件不得直接登记豁免，须先出现在 /design 或同步更新说明；当前两项均为空
 ui-duplication-baseline.json[TQ4T]: F:重复实现守卫的计数基线：手写弹层、手写确认层、手写分页与内联脉冲动画四类 | R:code:scripts/verify-ui-duplication.mjs | A:质量验收 | S:只允许减少，新增同类写法会让 CI 失败；修复后必须同步下调计数；当前基线 handwritten-dialog=0、handwritten-confirm-layer=0、handwritten-pager=0、inline-pulse=1
 verify-apple-alpha.mjs[TQ6M]: F:本地验收 apple 色透明度兼容：把 tokens.css 的 channels 变量与源码中带透明度修饰符的 apple-* 类逐一对齐，并抽样验证无修饰符的类仍按默认不透明度输出 | R:code:src/styles/tokens.css,code:scripts/verify-ui-controls.mjs | A:质量验收 | S:必须先 npm run build 再运行，否则 .next 产物缺失直接失败；只做本地验收，不接入 verify:ui 与 CI；退出码 0 全通过、1 存在缺失类或 alpha 不匹配
@@ -625,7 +625,7 @@ drawer.tsx[CU5S]: F:右侧抽屉与内联面板组件：浮层形态复用 Overl
 overlay.tsx[CU7S]: F:弹层基础组件：统一遮罩、role=dialog、焦点栈与 Tab 循环，并在关闭后把焦点归还触发元素 | R:code:src/components/ui/drawer.tsx,code:src/components/ui/modal.tsx,code:src/components/ui/confirm-dialog.tsx | A:UI 基础组件 | S:焦点陷阱只作用于最上层弹层；Escape 关闭后必须归还焦点；遮罩按钮不进入 Tab 序列
 pagination.tsx[CU6M]: F:分页组件：pageWindow 计算页码窗口，渲染上一页、下一页与页码跳转 | R:code:src/components/ui/button.tsx | A:UI 基础组件 | S:pageWindow 对超大页数折叠为省略号；页码从 1 开始；不自行请求数据
 row-action-menu.tsx[CU5T]: F:行操作浮层：fixed 定位加 role=menu，支持紧凑与宽版两种视觉变体 | R:code:src/components/ui/icons.tsx | A:UI 基础组件 | S:紧凑变体层级用语义 token z-drawer（80），宽版沿用 z-50，不要写任意 z-[N] 以免触发 UI 守卫；保留 data-row-menu 供外部点击关闭；选中前先关闭再执行；禁用项不发事件
-searchable-select.tsx[CU6M]: F:可搜索下拉：输入过滤与弹出面板定位，选项与选中值由调用方提供 | R:code:src/components/ui/use-combobox-panel.ts,code:src/components/ui/select.tsx | A:UI 基础组件 | S:面板定位与翻转复用 useComboboxPanel；portal 浮层必须用 z-popover 语义层级（高于 dialog 与 toast），不要再写内联 z-index；选中后回写 value 并清空搜索；无匹配项时展示空态
+searchable-select.tsx[CU6M]: F:可搜索下拉（Combobox）：单选与多选共用触发器、portal 浮层与检索交互，多选值以逗号拼接入隐藏 input | R:code:src/components/ui/use-combobox-panel.ts,code:src/components/ui/select.tsx | A:UI 基础组件 | S:面板定位与翻转复用 useComboboxPanel；portal 浮层用 z-popover 语义层级，不要写内联 z-index；多选模式内部维护勾选状态，触发器 chip 默认最多 2 个再以 +N 折叠，底部「已选 N 项/清空」，勾选不关闭浮层，单选选中即回写并关闭；候选为空与过滤无结果分别用 emptyOptionsText / emptyText
 skeleton.tsx[CU3T]: F:骨架屏组件：Skeleton 单块与带读屏标签的 SkeletonGroup | R:code:src/components/ui/table-skeleton.tsx | A:UI 基础组件 | S:label 用于读屏播报
 table-preset.module.css[CU4T]: F:表格预设样式：表头、单元格、行悬停与末行分隔线 | R:code:src/components/ui/table.tsx | A:UI 基础组件 | S:只作用于 .table 类；颜色走设计令牌；不在页面覆盖
 table-skeleton.tsx[CU4T]: F:表格骨架：按列数与行数渲染占位，结构对齐真实表格 | R:code:src/components/ui/table.tsx,code:src/components/ui/skeleton.tsx | A:UI 基础组件 | S:行列数由调用方传入；骨架列宽应与真实列一致，避免加载跳动
@@ -1167,7 +1167,7 @@ route.ts[EN5T]: F:报价信纸 LOGO 读取路由：按 key 返回当前租户 co
 
 ===E:/JXF-AI/src/components/crm/===
 CountrySelect.tsx[CU3T]: F:客户国家/地区下拉组件：统一渲染国家选项并回写选中的国家值 | R:code:src/components/ui/select.tsx,code:src/lib/crm/dictionary.ts | A:客户查询 | S:客户端受控组件，统一用 ui/select；空值表示未选
-ProductInterestPicker.tsx[EU6M]: F:客户关注产品选择器：按产品类别浏览并多选产品，回写为编码集合 | R:code:src/lib/crm/dictionary.ts,code:src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx | A:客户档案 | S:客户端组件；多选结果以编码数组提交，与字典 customer_product 口径一致；portal 浮层必须用 z-popover 语义层级，不要再写内联 z-index；选项过多时需分页或搜索，不能一次全量拉取
+ProductInterestPicker.tsx[EU6T]: F:客户「感兴趣产品」多选下拉的薄封装：复用共享 SearchableSelect 的多选模式，提交逗号拼接的类别名文本 | R:code:src/components/ui/searchable-select.tsx,code:src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx | A:客户档案 | S:客户端组件；提交值是逗号分隔的类别名文本（隐藏 input），不是编码数组；历史文本值作为可移除标签保留；字段标题由本文件渲染以维持原有排版，传给 SearchableSelect 的只是 ariaLabel，不要再传 label 造成双标题
 SocialLinksEditor.tsx[EU5S]: F:客户社媒链接编辑器：动态增删平台、链接与备注三列，供建档与档案编辑复用 | R:code:src/app/(app)/crm/accounts/AccountsClient.tsx,code:src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx | A:客户档案 | S:每条结构固定为 { platform, url, note }；容器 min-w-0 加 flex-wrap，窄屏不得横向溢出；空行不提交
 
 ===E:/JXF-AI/src/components/mail/===
