@@ -3,8 +3,10 @@ import type { PoolClient } from "pg";
 /**
  * 资产交接适配器。
  *
- * M2（知识库）/ M3（运行时）尚未建表，适配器先按「表/列存在才生效」实现：
- * 表不存在时返回空列表，移出流程不受影响；建表后无需改审批状态机。
+ * 按「表/列存在才生效」实现：知识资产（M2 `assets`）与智能体（M2 `ai_employees`）
+ * 的表与 `created_by` 列已在 `db/migrations/0008_knowledge_base.sql` 建立，RLS 已在
+ * `db/policies/017_knowledge_rls.sql` 启用，因此正常情况下直接按 `created_by` 列出与转移；
+ * 仅当表/列缺失（旧库或隔离环境）时返回空列表，移出流程不受影响，且无需改审批状态机。
  */
 export interface HandoverAsset {
   assetType: string;

@@ -205,7 +205,7 @@ export function CardItem({ card, selected, onToggle, canWrite, canConfirm }: Car
         ) : (
           <p className={`${meta} mt-2`}>
             {card.status === "pending"
-              ? "暂无证据。需要人工修订或补充证据后才能确认。"
+              ? "暂无证据：AI 抽取的卡片需先改正文或来源后才能确认；人工撰写的卡片可直接确认。"
               : "暂无关联证据。"}
           </p>
         )}

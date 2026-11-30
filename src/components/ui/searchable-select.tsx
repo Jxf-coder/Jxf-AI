@@ -128,9 +128,8 @@ export function SearchableSelect({
               width: position.width,
               top: position.top,
               bottom: position.bottom,
-              zIndex: 100,
             }}
-            className="flex max-h-[300px] flex-col overflow-hidden rounded-xl bg-white p-1 shadow-[0_2px_8px_rgba(0,0,0,0.10),0_30px_80px_rgba(0,0,0,0.24)] ring-1 ring-black/[0.06]"
+            className="z-popover flex max-h-[300px] flex-col overflow-hidden rounded-xl bg-white p-1 shadow-[0_2px_8px_rgba(0,0,0,0.10),0_30px_80px_rgba(0,0,0,0.24)] ring-1 ring-black/[0.06]"
           >
             <div className="p-1">
               <input
