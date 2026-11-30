@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import Link from "next/link";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/tabs";
 import { requireSession } from "@/lib/auth/session";
@@ -189,7 +189,7 @@ export default async function OrganizationPage({
             等级 {context.accessLevel ?? "无"} · 当前部门 {context.activeDepartmentName ?? "无"}
           </p>
         </div>
-        <Link className="button button-secondary" href="/admin/permissions">
+        <Link className={buttonClassName("secondary")} href="/admin/permissions">
           我的权限
         </Link>
       </header>

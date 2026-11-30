@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { buttonClassName } from "@/components/ui/button";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -133,11 +134,11 @@ export default async function ProfilePage({
           </p>
         </div>
         {data.permissions.isSelf ? (
-          <Link className="button button-secondary" href="/admin/organization">
+          <Link className={buttonClassName("secondary")} href="/admin/organization">
             返回组织架构
           </Link>
         ) : (
-          <Link className="button button-secondary" href="/me/profile">
+          <Link className={buttonClassName("secondary")} href="/me/profile">
             返回我的资料
           </Link>
         )}

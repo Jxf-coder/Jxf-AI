@@ -3,6 +3,7 @@
 import { useRef } from "react";
 
 import { switchActiveDepartment } from "@/app/(app)/actions";
+import { buttonClassName } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 
 export interface DepartmentOption {
@@ -47,7 +48,7 @@ export function DepartmentSwitcher({
         }))}
       />
       <noscript>
-        <button type="submit" className="button button-secondary">
+        <button type="submit" className={buttonClassName("secondary")}>
           切换
         </button>
       </noscript>

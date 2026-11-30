@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import {
@@ -110,7 +110,7 @@ export function QuoteApprovals({ requests }: { requests: QuoteApprovalItem[] }) 
                 <span className="settings-label">操作</span>
                 <div className="settings-value approval-actions">
                   <Link
-                    className="button button-ghost"
+                    className={buttonClassName("ghost")}
                     href={`/crm/quotes?q=${encodeURIComponent(item.code)}`}
                   >
                     查看报价

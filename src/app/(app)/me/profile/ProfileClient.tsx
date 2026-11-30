@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import type {
   AccessLevel,
@@ -267,7 +267,7 @@ export function ProfileClient({
               </span>
               {permissions.canEditCore ? (
                 <>
-                  <label className="button button-secondary profile-upload">
+                  <label className={buttonClassName("secondary", "profile-upload")}>
                     上传 / 更换头像
                     <input
                       type="file"

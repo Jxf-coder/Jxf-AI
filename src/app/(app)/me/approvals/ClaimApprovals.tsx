@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import {
@@ -94,7 +94,7 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
             <div className="settings-row">
               <span className="settings-label">操作</span>
               <div className="settings-value approval-actions">
-                <Link className="button button-ghost" href="/crm/pool">
+                <Link className={buttonClassName("ghost")} href="/crm/pool">
                   去公共池处理
                 </Link>
                 <Button

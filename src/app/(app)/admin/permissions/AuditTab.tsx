@@ -13,6 +13,7 @@ import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
+import { buttonClassName } from "@/components/ui/button";
 import { Pagination } from "@/components/ui/pagination";
 
 import { AuditTypeFilter } from "./AuditTypeFilter";
@@ -440,13 +441,13 @@ export async function AuditTab({
           {data.canReadAudit ? (
             <>
               <a
-                className="button button-ghost"
+                className={buttonClassName("ghost")}
                 href={`/api/audit/export?type=${logType}&format=csv`}
               >
                 导出 CSV
               </a>
               <a
-                className="button button-ghost"
+                className={buttonClassName("ghost")}
                 href={`/api/audit/export?type=${logType}&format=jsonl`}
               >
                 导出 JSONL

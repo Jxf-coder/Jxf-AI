@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 
@@ -125,7 +125,7 @@ export function ApprovalsClient({
                 <span className="settings-label">操作</span>
                 <div className="settings-value approval-actions">
                   <a
-                    className="button button-ghost"
+                    className={buttonClassName("ghost")}
                     href={`/api/handover/export?membershipId=${item.membershipId}`}
                   >
                     导出交接包

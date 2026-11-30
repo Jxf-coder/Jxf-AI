@@ -14,10 +14,18 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
   danger: "button button-danger",
 };
 
+/**
+ * 供链接、label 等非 button 元素复用同一套按钮类，
+ * 避免业务代码继续散写 `.button*` 字面量（UI-08 删除旧 CSS 的前置）。
+ */
+export function buttonClassName(variant: ButtonVariant = "primary", className?: string): string {
+  return className ? `${VARIANT_CLASS[variant]} ${className}` : VARIANT_CLASS[variant];
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
 }
 
 export function Button({ variant = "primary", className, ...rest }: ButtonProps) {
-  return <button {...rest} className={className ? `${VARIANT_CLASS[variant]} ${className}` : VARIANT_CLASS[variant]} />;
+  return <button {...rest} className={buttonClassName(variant, className)} />;
 }
