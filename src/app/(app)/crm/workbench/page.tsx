@@ -8,6 +8,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 
 import { parseWidgetPrefs, WORKBENCH_PAGE_KEY } from "./widgets";
 import { WorkbenchClient } from "./WorkbenchClient";
+import { reminderRuleByKey } from "@/lib/crm/reminder-rules";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,7 @@ export default async function WorkbenchPage() {
     const canReceivable = permissions.grants.has("trade:receivable_read");
     const canMail = permissions.grants.has("mail:account_read");
     const canReminder = permissions.grants.has("crm:reminder_read");
+    const isL1 = context.accessLevel === "L1";
     const isManager = context.accessLevel === "L1" || context.accessLevel === "L2";
 
     const prefRow = await client.query<{ prefs: unknown }>(
@@ -126,6 +128,67 @@ export default async function WorkbenchPage() {
           [context.tenantId],
         )
       : null;
+
+    // 红线告警（仅 L1）：未处理且 severity=critical、或已升级到 L1 的提醒
+    const redline =
+      isL1 && canReminder
+        ? await (async () => {
+            const rows = await client.query<{
+              id: string;
+              rule_key: string;
+              summary: string;
+              due_at: string | null;
+              severity: string;
+            }>(
+              `select r.id, r.rule_key, r.summary, r.due_at::text as due_at, r.severity
+                 from reminders r
+                where r.tenant_id = $1
+                  and r.status in ('open', 'snoozed')
+                  and (r.snoozed_until is null or r.snoozed_until <= now())
+                  and (
+                    r.severity = 'critical'
+                    or exists (
+                      select 1 from memberships m
+                       where m.tenant_id = r.tenant_id
+                         and m.user_id = r.assignee_user_id
+                         and m.status = 'active'
+                         and m.access_level = 'L1'
+                    )
+                  )
+                order by (r.severity = 'critical') desc, r.due_at asc nulls last, r.created_at asc
+                limit 5`,
+              [context.tenantId],
+            );
+            const totalRow = await client.query<{ total: number }>(
+              `select count(*)::int as total
+                 from reminders r
+                where r.tenant_id = $1
+                  and r.status in ('open', 'snoozed')
+                  and (r.snoozed_until is null or r.snoozed_until <= now())
+                  and (
+                    r.severity = 'critical'
+                    or exists (
+                      select 1 from memberships m
+                       where m.tenant_id = r.tenant_id
+                         and m.user_id = r.assignee_user_id
+                         and m.status = 'active'
+                         and m.access_level = 'L1'
+                    )
+                  )`,
+              [context.tenantId],
+            );
+            return {
+              total: totalRow.rows[0]?.total ?? 0,
+              items: rows.rows.map((row) => ({
+                id: row.id,
+                ruleLabel: reminderRuleByKey(row.rule_key)?.label ?? row.rule_key,
+                summary: row.summary,
+                dueAt: row.due_at,
+                severity: row.severity,
+              })),
+            };
+          })()
+        : null;
 
     const overdueReceivables = canReceivable
       ? await client.query<{ total: number }>(
@@ -249,6 +312,7 @@ export default async function WorkbenchPage() {
         overdueReceivables: overdueReceivables?.rows[0]?.total ?? null,
         unrepliedMails: unrepliedMails?.rows[0]?.total ?? null,
       },
+      redline,
       followUps: followUps.rows.map((row) => ({
         id: row.id,
         accountId: row.account_id,
@@ -280,6 +344,7 @@ export default async function WorkbenchPage() {
       widgets={data.widgets}
       myAccounts={data.myAccounts}
       todo={data.todo}
+      redline={data.redline}
       followUps={data.followUps}
       team={data.team}
       trendDaily={data.trendDaily}

@@ -27,6 +27,7 @@ import {
   type WorkbenchFollowUp,
   type WorkbenchGradeBucket,
   type WorkbenchMyAccounts,
+  type WorkbenchRedline,
   type WorkbenchTeam,
   type WorkbenchTodo,
   type WorkbenchTrendPoint,
@@ -143,6 +144,7 @@ export function WorkbenchClient({
   widgets,
   myAccounts,
   todo,
+  redline,
   followUps,
   team,
   trendDaily,
@@ -152,6 +154,7 @@ export function WorkbenchClient({
   widgets: string[];
   myAccounts: WorkbenchMyAccounts | null;
   todo: WorkbenchTodo;
+  redline: WorkbenchRedline | null;
   followUps: WorkbenchFollowUp[];
   team: WorkbenchTeam | null;
   trendDaily: WorkbenchTrendPoint[];
@@ -257,6 +260,51 @@ export function WorkbenchClient({
                   </Link>
                 ))}
               </div>
+            </section>
+          ) : null}
+
+          {visible.has("redline") && redline ? (
+            <section className={`${panel} lg:col-span-12`}>
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-base font-semibold tracking-tight text-zinc-900">红线告警</h2>
+                <Link href="/crm/reminders?status=open" className="text-[12px] text-apple-blue hover:underline">
+                  进入提醒中心
+                </Link>
+              </div>
+              {redline.total === 0 ? (
+                <p className={cardDesc}>当前没有需要 L1 关注的红线告警。</p>
+              ) : (
+                <>
+                  <p className="mt-2 text-[11px] text-zinc-500">
+                    共{" "}
+                    <span className="font-semibold tabular-nums text-zinc-800">{redline.total}</span>{" "}
+                    条未处理红线告警，显示前 {redline.items.length} 条。
+                  </p>
+                  <ul className="mt-2 divide-y divide-black/[0.04]">
+                    {redline.items.map((item) => (
+                      <li key={item.id}>
+                        <Link
+                          href="/crm/reminders?status=open"
+                          className="flex items-start justify-between gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-apple-hover-tint"
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate text-[12.5px] font-medium text-zinc-900">
+                              {item.summary}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[11px] text-zinc-500">
+                              {item.ruleLabel}
+                              {item.dueAt ? ` · 到期 ${item.dueAt.slice(0, 16).replace("T", " ")}` : ""}
+                            </span>
+                          </span>
+                          <span className={badge(item.severity === "critical" ? "warn" : "muted")}>
+                            {item.severity === "critical" ? "红线" : "升级"}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
           ) : null}
 
@@ -429,7 +477,8 @@ export function WorkbenchClient({
         }
       >
         <ul className="space-y-2">
-          {WORKBENCH_WIDGETS.map((widget) => {
+          {WORKBENCH_WIDGETS.filter((widget) => widget.key !== "redline" || redline !== null).map(
+            (widget) => {
             const checked = draft.includes(widget.key);
             return (
               <li key={widget.key}>

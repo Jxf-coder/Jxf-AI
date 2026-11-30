@@ -18,6 +18,20 @@ export interface WorkbenchTodo {
   unrepliedMails: number | null;
 }
 
+/** 红线告警：未处理且 severity=critical、或已升级到 L1 的提醒 */
+export interface WorkbenchRedlineItem {
+  id: string;
+  ruleLabel: string;
+  summary: string;
+  dueAt: string | null;
+  severity: string;
+}
+
+export interface WorkbenchRedline {
+  total: number;
+  items: WorkbenchRedlineItem[];
+}
+
 export interface WorkbenchFollowUp {
   id: string;
   accountId: string;
@@ -49,6 +63,11 @@ export interface WorkbenchGradeBucket {
 
 export const WORKBENCH_WIDGETS: { key: string; label: string; desc: string }[] = [
   { key: "quick", label: "快捷入口", desc: "常用页面与新建动作的快捷跳转" },
+  {
+    key: "redline",
+    label: "红线告警",
+    desc: "未处理且严重级别为 critical、或已升级到 L1 的提醒（仅 L1 可见）",
+  },
   { key: "myAccounts", label: "我的客户", desc: "私海客户、重点客户与本月新增" },
   { key: "todo", label: "待办提醒", desc: "待审批合同、领用申请、提醒中心、逾期应收与未回复邮件" },
   { key: "followUps", label: "今日跟进", desc: "计划跟进时间已到或今天到期的联系记录" },
