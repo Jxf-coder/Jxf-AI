@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T13:29:10Z",
+  "updated_at": "2026-11-30T13:50:51Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "3a55e275f8d9119908728ce0bc40848cd2741fbcc7fe7f19fac436f403df4a23",
-      "size": 406985,
-      "normalized_sha256": "3a55e275f8d9119908728ce0bc40848cd2741fbcc7fe7f19fac436f403df4a23"
+      "sha256": "fd887a5996ac1b130f84ba1bfc3d6633ab0df7cbea41746c70bfff0bb1873f47",
+      "size": 407731,
+      "normalized_sha256": "fd887a5996ac1b130f84ba1bfc3d6633ab0df7cbea41746c70bfff0bb1873f47"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -872,6 +872,12 @@
       "size": 1291,
       "normalized_sha256": "be1eda0e07023a9487b39d0585ab17e7f08ae387c376215a2367ecd0db12d951"
     },
+    "db/migrations/0108_handover_membership_unique.sql": {
+      "role": "index",
+      "sha256": "d14c84f8257eb69f579112b3703f68bfca411945f25be79322a6afb2faeba05e",
+      "size": 952,
+      "normalized_sha256": "d14c84f8257eb69f579112b3703f68bfca411945f25be79322a6afb2faeba05e"
+    },
     "db/migrations/meta/0001_snapshot.json": {
       "role": "index",
       "sha256": "b43b8b347200a1fd70721cd4718b8cdbd08217428b186389ba78cec50d96a7df",
@@ -970,9 +976,9 @@
     },
     "db/migrations/meta/_journal.json": {
       "role": "index",
-      "sha256": "a4be05e1a4f34d057abd79b2bcbbc8e6d584e27e11e6d12874e568c5f7822fc8",
-      "size": 15870,
-      "normalized_sha256": "a4be05e1a4f34d057abd79b2bcbbc8e6d584e27e11e6d12874e568c5f7822fc8"
+      "sha256": "cb1456469f7e76113c5667c1b70f9ae90a4ab3f6634b915856996dedf167c29c",
+      "size": 16026,
+      "normalized_sha256": "cb1456469f7e76113c5667c1b70f9ae90a4ab3f6634b915856996dedf167c29c"
     },
     "db/ops/aoci-evidence-visibility.sql": {
       "role": "index",
@@ -1624,9 +1630,9 @@
     },
     "db/schema/memberships.ts": {
       "role": "index",
-      "sha256": "e59105b9f8b1e0af373e6b21d33937c4aaac389be602358be571ee5b4be39d8a",
-      "size": 2391,
-      "normalized_sha256": "e59105b9f8b1e0af373e6b21d33937c4aaac389be602358be571ee5b4be39d8a"
+      "sha256": "f7e659ea2fa4c9e596a3d7f13e49520f7481fd1cd370eb591c474d303c96f961",
+      "size": 2686,
+      "normalized_sha256": "f7e659ea2fa4c9e596a3d7f13e49520f7481fd1cd370eb591c474d303c96f961"
     },
     "db/schema/permission-grants.ts": {
       "role": "index",
@@ -2140,9 +2146,9 @@
     },
     "src/app/(app)/admin/organization/actions.ts": {
       "role": "index",
-      "sha256": "3181ac6bc88275abe86ec6f541f8c977f938da7aa0fd7a30401325384bf15e11",
-      "size": 55609,
-      "normalized_sha256": "3181ac6bc88275abe86ec6f541f8c977f938da7aa0fd7a30401325384bf15e11"
+      "sha256": "8bb889939722e4f8acb4b02999cde661e542b7ff6c954e3111db7ef4c2713394",
+      "size": 56360,
+      "normalized_sha256": "8bb889939722e4f8acb4b02999cde661e542b7ff6c954e3111db7ef4c2713394"
     },
     "src/app/(app)/admin/organization/letterhead-actions.ts": {
       "role": "index",
@@ -2660,12 +2666,6 @@
       "size": 83203,
       "normalized_sha256": "faa1c2e77087f02f0a9d5dc46c61a12ce4656fa3e10280e5867a66046f2553d6"
     },
-    "src/app/(app)/crm/mail/MailComposeDrawer.tsx": {
-      "role": "index",
-      "sha256": "8e8ee055248bda9dd636935e8e1383f20448f7fb677b97517299a709d78205d3",
-      "size": 23183,
-      "normalized_sha256": "8e8ee055248bda9dd636935e8e1383f20448f7fb677b97517299a709d78205d3"
-    },
     "src/app/(app)/crm/mail/actions.ts": {
       "role": "index",
       "sha256": "f20247a72e08a82333f493e45efb1b0d6af1ba109321c3b461e4e44e3cbea35f",
@@ -2995,12 +2995,6 @@
       "sha256": "ad4af6d2f7591245c2446c3e8cc41cac4e2d0844d59b5e9ef87fa5ef8a0c8f08",
       "size": 12770,
       "normalized_sha256": "ad4af6d2f7591245c2446c3e8cc41cac4e2d0844d59b5e9ef87fa5ef8a0c8f08"
-    },
-    "src/app/(app)/crm/quotes/QuoteSendModal.tsx": {
-      "role": "index",
-      "sha256": "6482829658b38d2a9b0b082a82437b46c033279ad0f9127bcedd7125f6d24875",
-      "size": 8213,
-      "normalized_sha256": "6482829658b38d2a9b0b082a82437b46c033279ad0f9127bcedd7125f6d24875"
     },
     "src/app/(app)/crm/quotes/QuotesClient.tsx": {
       "role": "index",
@@ -3680,12 +3674,6 @@
       "size": 29972,
       "normalized_sha256": "2ed785fd478fe6683c1f27b7095ce466cc64dce9808dccace7850ae64d27b3a0"
     },
-    "src/app/(app)/settings/mcp/McpDrawer.tsx": {
-      "role": "index",
-      "sha256": "fd760b4befd7ad57e4e24974a37236a5b90efc7b668255434c7473e7f4bea8e3",
-      "size": 1088,
-      "normalized_sha256": "fd760b4befd7ad57e4e24974a37236a5b90efc7b668255434c7473e7f4bea8e3"
-    },
     "src/app/(app)/settings/mcp/OutboundPanel.tsx": {
       "role": "index",
       "sha256": "94c05f5d339671ce398af49a68471684b6280ed5cb32f0d9515d1b3a1714b458",
@@ -4099,12 +4087,6 @@
       "sha256": "320ee8ede191884d7168be30f62c5a13702aaa0a5568ac02c8cf8c908d4e3e91",
       "size": 480,
       "normalized_sha256": "320ee8ede191884d7168be30f62c5a13702aaa0a5568ac02c8cf8c908d4e3e91"
-    },
-    "src/components/knowledge/InlineMessage.tsx": {
-      "role": "index",
-      "sha256": "2570b4d1f47a29a4850712034394c3b3a0f8e5d3058594a06ec2647f71ac51da",
-      "size": 575,
-      "normalized_sha256": "2570b4d1f47a29a4850712034394c3b3a0f8e5d3058594a06ec2647f71ac51da"
     },
     "src/components/knowledge/Pill.tsx": {
       "role": "index",
@@ -5501,7 +5483,7 @@
   },
   "managed_scope": {
     "version": "managed-scope-baseline/v1",
-    "policy_identity": "9486ae814d7b9518d7950de578b8ad6c82512d85b12647802ae996783b32610d",
+    "policy_identity": "2b0ba3c0b4f59c1dbd88bbf3ce9beeac7e774c0f22ff6829b9e5ebd2908a6792",
     "observe_change_policy": "review_required",
     "budget_policy_identity": "15e9b37a6c57e9bf03c9df3d0d049eb5b9a7f5540f9d34960408114e2538a32d",
     "budget_policy": {

@@ -195,6 +195,17 @@
         "created_by": "Jxf-AI",
         "order": 205,
         "enabled": true
+      },
+      {
+        "rule_id": "docs-local-only",
+        "action": "exclude",
+        "pattern": "docs",
+        "pattern_kind": "directory",
+        "reason": "docs/ 为本地评审与规划资料，只保留在工作区，不进入共享认知卷",
+        "source": "user",
+        "created_by": "L1",
+        "order": 206,
+        "enabled": true
       }
     ]
   },
