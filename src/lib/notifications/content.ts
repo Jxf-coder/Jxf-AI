@@ -7,7 +7,14 @@
  * - 企微：markdown 消息
  */
 
-export const SUBSCRIPTION_EVENTS = ["mcp_health", "ops_task", "pipeline", "mail_reminder", "mail_sync_failed"] as const;
+export const SUBSCRIPTION_EVENTS = [
+  "mcp_health",
+  "ops_task",
+  "pipeline",
+  "mail_reminder",
+  "mail_sync_failed",
+  "crm_reminder",
+] as const;
 
 export type SubscriptionEventKey = (typeof SUBSCRIPTION_EVENTS)[number];
 
@@ -18,8 +25,9 @@ export const SUBSCRIPTION_EVENT_LABELS: Record<SubscriptionEventKey, string> = {
   mcp_health: "连接器异常/恢复",
   ops_task: "运维任务失败",
   pipeline: "产线失败",
-  mail_reminder: "客户邮件未回复",
+  mail_reminder: "客户邮件未回复（历史事件，已并入 CRM 提醒）",
   mail_sync_failed: "邮箱同步连续失败",
+  crm_reminder: "CRM 客户提醒",
 };
 
 export type NotificationSeverity = "info" | "warn" | "error";
@@ -81,6 +89,18 @@ export interface MailSyncFailureLike {
   failures: number;
   reason: string;
   at: string;
+}
+
+export interface CrmReminderItem {
+  /** 规则中文标签（来自规则目录） */
+  ruleLabel: string;
+  /** 提醒对象摘要 */
+  summary: string;
+  severity: string;
+}
+
+export interface CrmReminderLike {
+  items: CrmReminderItem[];
 }
 
 const PREFIX = "[Jxf-AI]";
@@ -239,6 +259,40 @@ export function buildMailSyncFailure(input: MailSyncFailureLike): NotificationCo
       `时间：${formatUtc(input.at)}`,
       "",
       "请到「邮件设置」核对账号、密码与应用专用密码后重新启用同步。",
+      "",
+      "此消息由系统自动发送，请勿直接回复。",
+    ]),
+  };
+}
+
+/** CRM 提醒汇总：按租户 + 规则聚合后统一投递 */
+export function buildCrmReminder(input: CrmReminderLike): NotificationContent {
+  const count = input.items.length;
+  const labels = [...new Set(input.items.map((item) => item.ruleLabel))];
+  const severities = new Set(input.items.map((item) => item.severity));
+  const severity: NotificationSeverity = severities.has("critical") ? "error" : "warn";
+  const summary = `有 ${count} 条 CRM 提醒待处理：${labels.join("、")}。`;
+  const fields: NotificationField[] = input.items.slice(0, 5).map((item) => ({
+    label: item.ruleLabel,
+    value: item.summary,
+  }));
+  if (count > fields.length) {
+    fields.push({ label: "其余", value: `还有 ${count - fields.length} 条未列出` });
+  }
+  return {
+    event: "crm_reminder",
+    title: `CRM 提醒（${count}）`,
+    severity,
+    summary,
+    fields,
+    path: "/crm/reminders",
+    text: joinText([
+      summary,
+      "",
+      ...input.items.slice(0, 5).map((item) => `- [${item.ruleLabel}] ${item.summary}`),
+      count > 5 ? `- 其余 ${count - 5} 条请到提醒中心查看` : null,
+      "",
+      "可在提醒中心确认、稍后提醒或完成处理；处理完成后提醒会自动关闭。",
       "",
       "此消息由系统自动发送，请勿直接回复。",
     ]),

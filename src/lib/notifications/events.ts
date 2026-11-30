@@ -11,6 +11,7 @@ import { errorMessage, log } from "@/lib/logger";
 
 import { resolveChannelTargets, type ChannelTargets } from "./config";
 import {
+  buildCrmReminder,
   buildHealthAlert,
   buildMailSyncFailure,
   buildMailUnreplied,
@@ -18,6 +19,7 @@ import {
   buildPipelineFailure,
   isSubscribed,
   toEmailMessage,
+  type CrmReminderLike,
   type HealthAlertLike,
   type MailSyncFailureLike,
   type MailUnrepliedLike,
@@ -165,4 +167,12 @@ export async function notifyMailUnreplied(input: MailUnrepliedLike): Promise<voi
 
 export async function notifyMailSyncFailed(input: MailSyncFailureLike): Promise<void> {
   await dispatchNotification(buildMailSyncFailure(input));
+}
+
+/** CRM 提醒投递：返回各渠道结果，供调用方判断是否需要重试 */
+export async function notifyCrmReminder(
+  input: CrmReminderLike,
+  options: DispatchOptions = {},
+): Promise<DispatchResult[]> {
+  return dispatchNotification(buildCrmReminder(input), options);
 }
