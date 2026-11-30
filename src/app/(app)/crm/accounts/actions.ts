@@ -5,13 +5,32 @@ import { headers } from "next/headers";
 import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
+import { invalidateShellBellCounts } from "@/lib/bell-counts";
 import {
   buildMergeChanges,
   sanitizeMergeChoices,
   summarizeMerge,
   type MergeStats,
 } from "@/lib/crm/account-merge";
+import {
+  REJECT_REASON_REQUIRED_MESSAGE,
+  clampRejectReason,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 import { scoreIcp } from "@/lib/crm/icp";
+import {
+  crmDedupLock,
+  dedupBlockOf,
+  dedupWarningSummary,
+  mergeDedupWarnings,
+  normalizeDedupEmail,
+  normalizeDedupPhone,
+  probeDedup,
+  probeDedupFuzzy,
+  toDedupWarnings,
+  type DedupField,
+  type DedupWarning,
+} from "@/lib/crm/dedup";
 import {
   normalizeSocialLinks,
   socialLinksSummary,
@@ -22,11 +41,45 @@ import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 
-export type AccountActionResult = { ok: true; message: string } | { ok: false; message: string };
+/** 查重失败的结构化信息：前端据此定位字段并决定是否弹确认框 */
+export interface DedupAwareFailure {
+  code?: "dedup_block" | "dedup_warning";
+  field?: DedupField;
+  warnings?: DedupWarning[];
+}
+
+export type AccountActionResult =
+  | { ok: true; message: string }
+  | ({ ok: false; message: string } & DedupAwareFailure);
 /** 新建联系人会回传 id，供邮件认领等场景直接选中新联系人 */
 export type ContactActionResult =
   | { ok: true; message: string; contactId: string }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & DedupAwareFailure);
+
+class DedupBlockedError extends Error {
+  constructor(
+    public field: DedupField,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+class DedupWarningError extends Error {
+  constructor(public warnings: DedupWarning[]) {
+    super(dedupWarningSummary(warnings));
+  }
+}
+
+function dedupFailure(error: unknown): DedupAwareFailure {
+  if (error instanceof DedupBlockedError) {
+    return { code: "dedup_block", field: error.field };
+  }
+  if (error instanceof DedupWarningError) {
+    return { code: "dedup_warning", warnings: error.warnings };
+  }
+  return {};
+}
 
 /** 名称归一：去空白、标点与大小写，用于查重 */
 function normalizeName(value: string): string {
@@ -40,6 +93,8 @@ const CONTACT_STATUS = ["untouched", "mailed", "wechat", "replied", "no_reply", 
 const DEAL_STATUS = ["potential", "quoting", "negotiating", "won", "lost"];
 const CONTACT_ROLE = ["decision", "tech", "purchase", "finance", "other"];
 const GRADE_VALUES = ["A", "B", "C", "D"];
+/** 模糊相似只在名称 / 邮箱 / 国家变化时触发，电话变化不参与 */
+const DEDUP_FUZZY_KEYS = new Set(["email", "name", "region"]);
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const INTERACTION_DIRECTION = ["in", "out", "internal"];
 const INTERACTION_CHANNEL = ["call", "mail", "wechat", "whatsapp", "meeting", "note", "task"];
@@ -130,6 +185,8 @@ export async function createAccount(input: {
   product: string;
   /** 社媒链接（JSONB 数组，服务端再归一化一次） */
   socialLinks: SocialLink[];
+  /** 强提醒确认后重提：同一批只弹一次 */
+  confirmWarnings?: boolean;
 }): Promise<AccountActionResult> {
   try {
     const session = await requireSession();
@@ -185,27 +242,27 @@ export async function createAccount(input: {
         departmentId,
       });
 
-      const duplicate = await client.query<{ id: string; name: string; code: string }>(
-        `select id, name, code
-           from crm_accounts
-          where tenant_id = $1
-            and name_norm = $2
-            and archived_at is null
-          limit 1`,
-        [context.tenantId, nameNorm],
-      );
-      if (duplicate.rowCount && duplicate.rows[0]) {
-        const hit = duplicate.rows[0];
-        throw new Error(`疑似重复客户：${hit.name}（${hit.code}）`);
+      // 查重：邮箱（企业域）/ 电话硬拦截；名称 + 国家相同强提醒；名称单独重复只记录不再拦截
+      await crmDedupLock(client, context.tenantId, [
+        `email:${normalizeDedupEmail(email)}`,
+        `phone:${normalizeDedupPhone(input.phone)}`,
+      ]);
+      const probe = await probeDedup(client, {
+        scope: "account",
+        email,
+        phone: input.phone,
+        name,
+        region: country,
+      });
+      const blocked = dedupBlockOf(probe);
+      if (blocked) {
+        throw new DedupBlockedError(blocked.field, blocked.message);
       }
-
-      // 可见范围内没有命中时，再按租户全量比对一次（跨部门同名不漏判，且不返回对方名称）
-      const tenantDuplicate = await client.query<{ duplicated: boolean }>(
-        "select app.crm_account_name_exists($1) as duplicated",
-        [nameNorm],
-      );
-      if (tenantDuplicate.rows[0]?.duplicated) {
-        throw new Error("租户内已有同名客户（可能在其他部门），请先与主管核对");
+      // 精确提醒（短号 / 名称 + 国家相同）与模糊提醒（名称 / 邮箱高度相似）合并去重
+      const fuzzy = await probeDedupFuzzy(client, { name, region: country, email });
+      const warnings = mergeDedupWarnings(toDedupWarnings(probe), toDedupWarnings(fuzzy));
+      if (warnings.length > 0 && !input.confirmWarnings) {
+        throw new DedupWarningError(warnings);
       }
 
       const codeResult = await client.query<{ code: string }>(
@@ -288,7 +345,7 @@ export async function createAccount(input: {
     revalidatePath("/crm/archives");
     return { ok: true, message: `已建档：${name}` };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: toPermissionMessage(error), ...dedupFailure(error) };
   }
 }
 
@@ -298,6 +355,8 @@ export async function updateAccount(input: {
   fields: Record<string, string>;
   /** 社媒链接：传入即以整组覆盖，不传则不改动 */
   socialLinks?: SocialLink[];
+  /** 强提醒确认后重提：同一批只弹一次 */
+  confirmWarnings?: boolean;
 }): Promise<AccountActionResult> {
   try {
     const session = await requireSession();
@@ -400,6 +459,79 @@ export async function updateAccount(input: {
         return;
       }
 
+      // 查重：只在联系方式 / 名称 / 国家等关键字段真正变化时触发，改备注与跟进状态不打断
+      let syncedPrimaryEmail: { id: string; from: string; to: string } | null = null;
+      const dedupKeys = new Set(["email", "phone", "name", "region"]);
+      if (diff.some((change) => dedupKeys.has(change.key))) {
+        const nextEmail = diff.find((change) => change.key === "email")?.value ?? currentOf("email");
+        const nextPhone = diff.find((change) => change.key === "phone")?.value ?? currentOf("phone");
+        const nextName = diff.find((change) => change.key === "name")?.value ?? currentOf("name");
+        const nextRegion = diff.find((change) => change.key === "region")?.value ?? currentOf("region");
+
+        await crmDedupLock(client, context.tenantId, [
+          `email:${normalizeDedupEmail(nextEmail)}`,
+          `phone:${normalizeDedupPhone(nextPhone)}`,
+        ]);
+        const probe = await probeDedup(client, {
+          scope: "account",
+          email: nextEmail,
+          phone: nextPhone,
+          name: nextName,
+          region: nextRegion,
+          excludeAccountId: accountId,
+        });
+        const blocked = dedupBlockOf(probe);
+        if (blocked) {
+          throw new DedupBlockedError(blocked.field, blocked.message);
+        }
+        let warnings = toDedupWarnings(probe);
+
+        // 模糊相似只比较名称 / 邮箱，且要求同国家 / 地区；同名同邮箱由精确规则负责
+        if (diff.some((change) => DEDUP_FUZZY_KEYS.has(change.key))) {
+          const fuzzy = await probeDedupFuzzy(client, {
+            name: nextName,
+            region: nextRegion,
+            email: nextEmail,
+            excludeAccountId: accountId,
+          });
+          warnings = mergeDedupWarnings(warnings, toDedupWarnings(fuzzy));
+        }
+
+        // 档案邮箱变更同步主联系人：仅当主联系人邮箱仍等于档案旧邮箱（由档案带出）时同步；
+        // 同步后的新邮箱若命中硬拦截，整个保存中止，档案邮箱也不改，避免静默写脏
+        const oldEmailNorm = normalizeDedupEmail(currentOf("email"));
+        const newEmailNorm = normalizeDedupEmail(nextEmail);
+        if (newEmailNorm && newEmailNorm !== oldEmailNorm) {
+          const primary = await client.query<{ id: string; email: string | null }>(
+            `select id, email
+               from crm_contacts
+              where account_id = $1 and is_primary
+              order by created_at asc, id asc
+              limit 1`,
+            [accountId],
+          );
+          const primaryRow = primary.rows[0];
+          if (primaryRow && normalizeDedupEmail(primaryRow.email) === oldEmailNorm) {
+            const contactProbe = await probeDedup(client, {
+              scope: "contact",
+              email: nextEmail,
+              excludeAccountId: accountId,
+              excludeContactId: primaryRow.id,
+            });
+            const contactBlocked = dedupBlockOf(contactProbe);
+            if (contactBlocked) {
+              throw new DedupBlockedError("email", `同步到主联系人时：${contactBlocked.message}`);
+            }
+            warnings = mergeDedupWarnings(warnings, toDedupWarnings(contactProbe));
+            syncedPrimaryEmail = { id: primaryRow.id, from: currentOf("email"), to: nextEmail };
+          }
+        }
+
+        if (warnings.length > 0 && !input.confirmWarnings) {
+          throw new DedupWarningError(warnings);
+        }
+      }
+
       const params: unknown[] = [accountId];
       const assignments: string[] = [];
       for (const change of diff) {
@@ -434,6 +566,14 @@ export async function updateAccount(input: {
       }
       saved = diff.length + (linksChanged ? 1 : 0);
 
+      // 档案邮箱已确认可写后，再同步主联系人，保证两者在同一事务内一起生效
+      if (syncedPrimaryEmail) {
+        await client.query(
+          "update crm_contacts set email = $2, updated_at = now() where id = $1",
+          [syncedPrimaryEmail.id, syncedPrimaryEmail.to],
+        );
+      }
+
       const auditChanges = diff.map((change) => ({
         field: change.key,
         label: ACCOUNT_FIELDS[change.key],
@@ -446,6 +586,14 @@ export async function updateAccount(input: {
           label: "社媒链接",
           from: socialLinksSummary(currentLinks),
           to: socialLinksSummary(nextLinks ?? []),
+        } as (typeof auditChanges)[number]);
+      }
+      if (syncedPrimaryEmail) {
+        auditChanges.push({
+          field: "primary_contact_email",
+          label: "主联系人邮箱（随档案同步）",
+          from: syncedPrimaryEmail.from,
+          to: syncedPrimaryEmail.to,
         } as (typeof auditChanges)[number]);
       }
 
@@ -463,7 +611,7 @@ export async function updateAccount(input: {
     revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: saved > 0 ? `已保存 ${saved} 项修改` : "没有变化" };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: toPermissionMessage(error), ...dedupFailure(error) };
   }
 }
 
@@ -478,6 +626,8 @@ export async function createContact(input: {
   wechat: string;
   whatsapp: string;
   isPrimary: boolean;
+  /** 强提醒确认后重提：同一批只弹一次 */
+  confirmWarnings?: boolean;
 }): Promise<ContactActionResult> {
   try {
     const session = await requireSession();
@@ -513,6 +663,34 @@ export async function createContact(input: {
         departmentId: accountRow.department_id,
         ownerUserId: accountRow.owner_user_id,
       });
+
+      // 联系人查重：跨档案邮箱/电话硬拦截，同档案邮箱重复硬拦截；纯短号强提醒
+      const contactEmail = text(input.email);
+      const contactPhone = text(input.phone);
+      const contactMobile = text(input.mobile);
+      const contactWhatsapp = text(input.whatsapp);
+      await crmDedupLock(client, context.tenantId, [
+        `email:${normalizeDedupEmail(contactEmail)}`,
+        `phone:${normalizeDedupPhone(contactPhone)}`,
+        `phone:${normalizeDedupPhone(contactMobile)}`,
+        `phone:${normalizeDedupPhone(contactWhatsapp)}`,
+      ]);
+      const probe = await probeDedup(client, {
+        scope: "contact",
+        email: contactEmail,
+        phone: contactPhone,
+        mobile: contactMobile,
+        whatsapp: contactWhatsapp,
+        excludeAccountId: accountId,
+      });
+      const blocked = dedupBlockOf(probe);
+      if (blocked) {
+        throw new DedupBlockedError(blocked.field, blocked.message);
+      }
+      const warnings = toDedupWarnings(probe);
+      if (warnings.length > 0 && !input.confirmWarnings) {
+        throw new DedupWarningError(warnings);
+      }
 
       if (input.isPrimary) {
         await client.query("update crm_contacts set is_primary = false where account_id = $1", [accountId]);
@@ -558,7 +736,7 @@ export async function createContact(input: {
     revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: `已添加联系人：${name}`, contactId };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: toPermissionMessage(error), ...dedupFailure(error) };
   }
 }
 
@@ -574,6 +752,8 @@ export async function updateContact(input: {
   wechat: string;
   whatsapp: string;
   isPrimary: boolean;
+  /** 强提醒确认后重提：同一批只弹一次 */
+  confirmWarnings?: boolean;
 }): Promise<ContactActionResult> {
   try {
     const session = await requireSession();
@@ -616,6 +796,36 @@ export async function updateContact(input: {
         departmentId: currentRow.department_id,
         ownerUserId: currentRow.owner_user_id,
       });
+
+      // 编辑联系人同样按组查重；排除本联系人与本档案自身，避免自撞
+      const contactEmail = text(input.email);
+      const contactPhone = text(input.phone);
+      const contactMobile = text(input.mobile);
+      const contactWhatsapp = text(input.whatsapp);
+      await crmDedupLock(client, context.tenantId, [
+        `email:${normalizeDedupEmail(contactEmail)}`,
+        `phone:${normalizeDedupPhone(contactPhone)}`,
+        `phone:${normalizeDedupPhone(contactMobile)}`,
+        `phone:${normalizeDedupPhone(contactWhatsapp)}`,
+      ]);
+      const probe = await probeDedup(client, {
+        scope: "contact",
+        email: contactEmail,
+        phone: contactPhone,
+        mobile: contactMobile,
+        whatsapp: contactWhatsapp,
+        excludeAccountId: accountId,
+        excludeContactId: contactId,
+      });
+      const blocked = dedupBlockOf(probe);
+      if (blocked) {
+        throw new DedupBlockedError(blocked.field, blocked.message);
+      }
+      const warnings = toDedupWarnings(probe);
+      if (warnings.length > 0 && !input.confirmWarnings) {
+        throw new DedupWarningError(warnings);
+      }
+
       // 主联系人身份不会被编辑取消：勾选时降级其他联系人，未勾选时保持原状
       const nextPrimary = Boolean(input.isPrimary) || Boolean(currentRow.is_primary);
 
@@ -660,7 +870,7 @@ export async function updateContact(input: {
     revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: `已更新联系人：${name}`, contactId };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, message: toPermissionMessage(error), ...dedupFailure(error) };
   }
 }
 
@@ -694,6 +904,11 @@ export async function deleteContact(input: {
         departmentId: accountRow.department_id,
         ownerUserId: accountRow.owner_user_id,
       });
+
+      // 业务要求：联系人删除仅 L1 可执行，其余职级即使有写权限也不允许
+      if (context.accessLevel !== "L1") {
+        throw new Error("仅 L1 职级可以删除联系人");
+      }
 
       const target = await client.query<{ is_primary: boolean; contact_count: number }>(
         `select c.is_primary,
@@ -800,8 +1015,12 @@ export async function mergeAccount(input: {
     let pendingCode = "";
 
     await withUserContext(context, async (client) => {
-      const source = await client.query<{ department_id: string; owner_user_id: string | null }>(
-        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
+      const source = await client.query<{
+        department_id: string;
+        owner_user_id: string | null;
+        name: string;
+      }>(
+        "select department_id, owner_user_id, name from crm_accounts where id = $1 and archived_at is null",
         [sourceId],
       );
       const sourceRow = source.rows[0];
@@ -857,8 +1076,8 @@ export async function mergeAccount(input: {
       }
 
       // L1：直接执行。审计挂在主档案上，合并后只有它还保留在档案列表里
-      const target = await client.query<{ department_id: string }>(
-        "select department_id from crm_accounts where id = $1 and archived_at is null",
+      const target = await client.query<{ department_id: string; name: string }>(
+        "select department_id, name from crm_accounts where id = $1 and archived_at is null",
         [targetId],
       );
       const targetDepartmentId = target.rows[0]?.department_id;
@@ -867,10 +1086,15 @@ export async function mergeAccount(input: {
       }
 
       const result = await client.query<{ result: MergeStats }>(
-        "select app.crm_merge_accounts($1, $2, $3, $4::jsonb) as result",
-        [sourceId, targetId, reason, JSON.stringify(choices)],
+        "select app.crm_merge_accounts($1, $2, $3, $4::jsonb, $5) as result",
+        [sourceId, targetId, reason, JSON.stringify(choices), context.userId],
       );
       stats = result.rows[0]?.result ?? {};
+      // 摘要优先展示客户名称，编码仅作兜底
+      stats.source_name = sourceRow.name;
+      if (target.rows[0]?.name) {
+        stats.target_name = target.rows[0].name;
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
@@ -896,6 +1120,7 @@ export async function mergeAccount(input: {
     revalidatePath("/crm/archives");
     revalidatePath(`/crm/archives/${sourceId}`);
     revalidatePath(`/crm/archives/${targetId}`);
+    invalidateShellBellCounts();
 
     if (pending) {
       return {
@@ -1001,9 +1226,13 @@ export async function decideClaimRequest(input: {
     const requestId = (await headers()).get("x-request-id") ?? undefined;
     const context = await resolveUserContext(session.userId, requestId);
     const claimRequestId = text(input.requestId);
-    const note = text(input.note ?? "");
+    const note = clampRejectReason(input.note ?? "");
     if (!claimRequestId) {
       throw new Error("缺少申请标识");
+    }
+    // 驳回原因必填：与审批中心四类审批的客户端校验保持一致，避免绕过界面直接调用
+    if (!input.approve && !isRejectReasonFilled(note)) {
+      return { ok: false, message: REJECT_REASON_REQUIRED_MESSAGE };
     }
 
     await withUserContext(context, async (client) => {
@@ -1667,13 +1896,18 @@ export async function updateInteraction(input: {
 export interface ImportRowResult {
   line: number;
   name: string;
-  status: "ok" | "error";
+  /** conflict = 命中已有档案，导入时跳过（不阻断其余行） */
+  status: "ok" | "error" | "conflict";
   errors: string[];
+  /** 重复命中：字段与负责人掩码（不回显联系方式） */
+  conflict?: { field: "email"; ownerMasked: string } | null;
+  /** 强提醒（不阻断导入） */
+  warnings: string[];
 }
 
 export interface ImportPreview {
   rows: ImportRowResult[];
-  summary: { total: number; ok: number; error: number };
+  summary: { total: number; ok: number; error: number; conflict: number };
 }
 
 export type ImportPreviewResult =
@@ -1681,10 +1915,10 @@ export type ImportPreviewResult =
   | { ok: false; message: string };
 
 export type ImportCommitResult =
-  | { ok: true; message: string; preview: ImportPreview }
+  | { ok: true; message: string; preview: ImportPreview; imported: number; skipped: number }
   | { ok: false; message: string };
 
-const IMPORT_COLUMNS: { key: string; label: string }[] = [
+const IMPORT_COLUMNS: { key: string; label: string; aliases?: string[] }[] = [
   { key: "name", label: "客户名称" },
   { key: "companyName", label: "公司名称" },
   { key: "country", label: "国家" },
@@ -1692,7 +1926,7 @@ const IMPORT_COLUMNS: { key: string; label: string }[] = [
   { key: "source", label: "客户来源" },
   { key: "grade", label: "客户等级" },
   { key: "customerType", label: "客户类型" },
-  { key: "email", label: "邮箱" },
+  { key: "email", label: "邮箱", aliases: ["电子邮箱"] },
   { key: "website", label: "网址" },
   { key: "note", label: "备注" },
 ];
@@ -1791,7 +2025,7 @@ async function analyzeImport(
     return hit ? { ok: true, canonical: hit.code } : { ok: false, canonical: value };
   };
 
-  const labels = IMPORT_COLUMNS.map((column) => column.label);
+  const labels = IMPORT_COLUMNS.flatMap((column) => [column.label, ...(column.aliases ?? [])]);
   const hasHeader = grid[0].some((cell) => labels.includes(cell) || cell === "名称");
   const header = hasHeader ? grid[0] : null;
   const body = hasHeader ? grid.slice(1) : grid;
@@ -1810,6 +2044,12 @@ async function analyzeImport(
     const exact = header.findIndex((cell) => cell === label);
     if (exact >= 0) {
       return exact;
+    }
+    // 兼容表单字段名等别名（如「电子邮箱」）
+    const aliases = IMPORT_COLUMNS.find((column) => column.key === key)?.aliases ?? [];
+    const aliasIndex = header.findIndex((cell) => aliases.includes(cell));
+    if (aliasIndex >= 0) {
+      return aliasIndex;
     }
     return header.findIndex((cell) => cell === "名称" && key === "name");
   };
@@ -1904,7 +2144,14 @@ async function analyzeImport(
         }
       });
     }
-    const result: ImportRowResult = { line, name, status: errors.length ? "error" : "ok", errors };
+    const result: ImportRowResult = {
+      line,
+      name,
+      status: errors.length ? "error" : "ok",
+      errors,
+      conflict: null,
+      warnings: [],
+    };
     rows.push(result);
     if (errors.length === 0) {
       valid.push({ line, values, extra });
@@ -1929,12 +2176,59 @@ async function analyzeImport(
       [pendingNameChecks.map((item) => item.nameNorm)],
     );
     const taken = new Set(existing.rows.map((row) => row.name_norm));
+    // 名称单独重复只做提醒（不阻断导入），硬拦截只针对邮箱/电话
     for (const item of pendingNameChecks) {
       if (!taken.has(item.nameNorm)) continue;
-      item.row.errors.push("租户内已存在同名客户");
-      item.row.status = "error";
-      const index = valid.findIndex((entry) => entry.line === item.row.line);
-      if (index >= 0) valid.splice(index, 1);
+      item.row.warnings.push("租户内已存在同名客户，请确认是否重复建档");
+    }
+  }
+
+  // 查重：邮箱命中存量档案 → 标记为「重复（导入时跳过）」，不阻断其余行
+  if (valid.length > 0) {
+    const emailNorms = Array.from(
+      new Set(valid.map((row) => normalizeDedupEmail(row.values.email)).filter(Boolean)),
+    );
+
+    if (emailNorms.length > 0) {
+      const freeDomains = new Set(
+        (
+          await client.query<{ domain: string }>(
+            "select domain from trade_dedup_domains where tenant_id = $1 and enabled",
+            [tenantId],
+          )
+        ).rows.map((row) => row.domain),
+      );
+      const hits = await client.query<{ email_norm: string; owner_mask: string }>(
+        "select email_norm, owner_mask from app.crm_dedup_email_owners($1::text[])",
+        [emailNorms],
+      );
+
+      const ownerByEmail = new Map<string, string>();
+      for (const hit of hits.rows) {
+        if (!ownerByEmail.has(hit.email_norm)) {
+          ownerByEmail.set(hit.email_norm, hit.owner_mask);
+        }
+      }
+
+      const rowByLine = new Map(rows.map((row) => [row.line, row]));
+      const kept: typeof valid = [];
+      for (const entry of valid) {
+        const emailNorm = normalizeDedupEmail(entry.values.email);
+        const domain = emailNorm.includes("@") ? emailNorm.split("@")[1] : "";
+        const ownerMasked =
+          domain && !freeDomains.has(domain) ? ownerByEmail.get(emailNorm) : undefined;
+        if (!ownerMasked) {
+          kept.push(entry);
+          continue;
+        }
+        const target = rowByLine.get(entry.line);
+        if (target) {
+          target.status = "conflict";
+          target.conflict = { field: "email", ownerMasked };
+        }
+      }
+      valid.length = 0;
+      valid.push(...kept);
     }
   }
 
@@ -1943,7 +2237,11 @@ async function analyzeImport(
 
 function summarize(rows: ImportRowResult[]): ImportPreview {
   const ok = rows.filter((row) => row.status === "ok").length;
-  return { rows, summary: { total: rows.length, ok, error: rows.length - ok } };
+  const conflict = rows.filter((row) => row.status === "conflict").length;
+  return {
+    rows,
+    summary: { total: rows.length, ok, error: rows.length - ok - conflict, conflict },
+  };
 }
 
 export async function previewAccountImport(input: { csv: string }): Promise<ImportPreviewResult> {
@@ -1974,7 +2272,7 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
     const requestId = (await headers()).get("x-request-id") ?? undefined;
     const context = await resolveUserContext(session.userId, requestId);
 
-    const preview = await withUserContext(context, async (client) => {
+    const outcome = await withUserContext(context, async (client) => {
       await requireContextPermission(client, context, "crm:import", {
         kind: "department",
         id: context.activeDepartmentId ?? undefined,
@@ -1991,9 +2289,22 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
         throw new Error("当前账号没有有效任用，无法导入");
       }
 
+      // 先粗跑一次拿到锁键，再在锁内重算：避免预览到提交之间被并发写入重复档案
+      const firstPass = await analyzeImport(client, text(input.csv), context.tenantId);
+      await crmDedupLock(
+        client,
+        context.tenantId,
+        firstPass.valid.map((row) => `email:${normalizeDedupEmail(row.values.email)}`),
+      );
+
       const analysis = await analyzeImport(client, text(input.csv), context.tenantId);
+      const skipped = analysis.rows.filter((row) => row.status === "conflict").length;
       if (analysis.valid.length === 0) {
-        throw new Error("没有可导入的行，请先修正错误");
+        if (skipped === 0) {
+          throw new Error("没有可导入的行，请先修正错误");
+        }
+        // 全部行都命中重复：确认后返回 0 导入 / N 跳过，而不是报错
+        return { preview: summarize(analysis.rows), imported: 0, skipped };
       }
 
       const pending = analysis.valid;
@@ -2083,7 +2394,12 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
             "crm_account",
             row.id,
             requestId ?? context.requestId ?? null,
-            JSON.stringify({ code: row.code, name: row.name, line: lineByCode.get(row.code) ?? null }),
+            JSON.stringify({
+              code: row.code,
+              name: row.name,
+              line: lineByCode.get(row.code) ?? null,
+              batchSize: inserted.rows.length,
+            }),
           );
           return `(${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}::jsonb)`;
         });
@@ -2095,15 +2411,20 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
         );
       }
 
-      return summarize(analysis.rows);
+      return { preview: summarize(analysis.rows), imported: pending.length, skipped };
     });
 
     revalidatePath("/crm/accounts");
     revalidatePath("/crm/archives");
     return {
       ok: true,
-      message: `已导入 ${preview.summary.ok} 条客户`,
-      preview,
+      message:
+        outcome.skipped > 0
+          ? `已导入 ${outcome.imported} 条客户，跳过重复 ${outcome.skipped} 条`
+          : `已导入 ${outcome.imported} 条客户`,
+      preview: outcome.preview,
+      imported: outcome.imported,
+      skipped: outcome.skipped,
     };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };

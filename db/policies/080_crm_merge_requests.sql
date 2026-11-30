@@ -26,10 +26,11 @@ declare
   v_source record;
   v_target record;
   v_reason text := nullif(btrim(coalesce(p_reason, '')), '');
-  v_choices jsonb := case
+  v_raw_choices jsonb := case
     when jsonb_typeof(p_field_choices) = 'object' then p_field_choices
     else '{}'::jsonb
   end;
+  v_choices jsonb := '{}'::jsonb;
   v_id uuid;
 begin
   if v_user is null or v_tenant is null then
@@ -46,6 +47,15 @@ begin
   end if;
   if length(v_reason) > 200 then
     raise exception 'merge reason too long' using errcode = '22023';
+  end if;
+
+  -- 字段选择归一化：联系方式按组存储。phone / email 单列折叠为 contact，
+  -- 避免历史或异常单据只采用半组联系方式（电话取一侧、邮箱取另一侧）。
+  v_choices := v_raw_choices - 'phone' - 'email' - 'contact';
+  if v_raw_choices->>'contact' in ('target', 'source', 'keep_both') then
+    v_choices := v_choices || jsonb_build_object('contact', v_raw_choices->>'contact');
+  elsif v_raw_choices->>'phone' = 'source' or v_raw_choices->>'email' = 'source' then
+    v_choices := v_choices || '{"contact":"source"}'::jsonb;
   end if;
 
   select a.id, a.code, a.name, a.department_id, a.owner_user_id, a.archived_at, a.merged_into_id
@@ -161,11 +171,13 @@ begin
 
   if p_approve then
     -- 与申请同一个事务：失败时申请状态与档案迁移一起回滚
+    -- 第五参数为兜底归属人：主档案与被合并档案都无负责人时，归发起申请的申请人
     v_result := app.crm_merge_accounts(
       v_req.source_account_id,
       v_req.target_account_id,
       v_req.reason,
-      v_req.field_choices
+      v_req.field_choices,
+      v_req.requester_user_id
     );
     v_merge_id := (v_result->>'merge_id')::uuid;
 

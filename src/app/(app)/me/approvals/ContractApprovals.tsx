@@ -4,9 +4,15 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { updateContractStatus } from "@/app/(app)/crm/contracts/actions";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { NoticeBar } from "@/components/ui/notice-bar";
+import { toast } from "@/components/ui/toast";
+import {
+  REJECT_REASON_MAX_LENGTH,
+  REJECT_REASON_REQUIRED_MESSAGE,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 
 export interface ContractApprovalItem {
   id: string;
@@ -23,7 +29,6 @@ export interface ContractApprovalItem {
 /** 审批中心里的合同待审批：通过/驳回直接推进合同状态机 */
 export function ContractApprovals({ contracts }: { contracts: ContractApprovalItem[] }) {
   const router = useRouter();
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ item: ContractApprovalItem; approve: boolean } | null>(null);
   const [reason, setReason] = useState("");
@@ -35,7 +40,7 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
     setBusyId(item.id);
     try {
       const result = await updateContractStatus(item.id, approve ? "approve" : "reject", note);
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -44,18 +49,12 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
     }
   }
 
-  if (contracts.length === 0 && !notice) {
+  if (contracts.length === 0) {
     return null;
   }
 
   return (
     <div>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       {contracts.length > 0 ? (
         <section className="settings-group">
           <h2 className="settings-group-title">合同待审批（{contracts.length}）</h2>
@@ -127,27 +126,37 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
         confirmLabel={dialog?.approve ? "确认通过" : "确认驳回"}
         danger={dialog ? !dialog.approve : false}
         pending={busyId !== null}
-        confirmDisabled={Boolean(dialog && !dialog.approve && reason.trim().length === 0)}
+        confirmDisabled={Boolean(dialog && !dialog.approve && !isRejectReasonFilled(reason))}
         onConfirm={() => {
           if (!dialog) {
             return;
           }
           const current = dialog;
+          if (!current.approve && !isRejectReasonFilled(reason)) {
+            return;
+          }
           setDialog(null);
           void decide(current.item, current.approve, reason);
         }}
         onCancel={() => setDialog(null)}
       >
         {dialog && !dialog.approve ? (
-          <label className="confirm-field">
-            驳回原因
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={500}
-              placeholder="必填，最多 500 字；业务员会在合同里看到"
-            />
-          </label>
+          <>
+            <label className="confirm-field">
+              驳回原因
+              <textarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                maxLength={REJECT_REASON_MAX_LENGTH}
+                placeholder="必填，最多 200 字；业务员会在合同里看到"
+              />
+            </label>
+            {isRejectReasonFilled(reason) ? null : (
+              <Alert variant="inline" tone="warning">
+                {REJECT_REASON_REQUIRED_MESSAGE}
+              </Alert>
+            )}
+          </>
         ) : null}
       </ConfirmDialog>
     </div>

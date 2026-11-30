@@ -4,10 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { NoticeBar } from "@/components/ui/notice-bar";
+import { toast } from "@/components/ui/toast";
+import {
+  REJECT_REASON_MAX_LENGTH,
+  REJECT_REASON_REQUIRED_MESSAGE,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 
 import { decideClaimRequest } from "@/app/(app)/crm/accounts/actions";
 
@@ -24,7 +30,6 @@ export interface ClaimApprovalItem {
 /** 审批中心里的客户领用申请：与 CRM 公共池里的「审批 N」同源，处理一次即全局消失 */
 export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) {
   const router = useRouter();
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ item: ClaimApprovalItem; approve: boolean } | null>(null);
   const [note, setNote] = useState("");
@@ -40,7 +45,7 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
         approve,
         note: decisionNote,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -55,19 +60,13 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
       : `驳回后「${dialog.item.accountLabel}」仍留在公共池，申请人可以稍后重新提交。`
     : "";
 
-  // 处理完最后一条后列表会被刷新清空，此时仍要保留成功提示
-  if (requests.length === 0 && !notice) {
+  // 处理完最后一条后列表会被刷新清空
+  if (requests.length === 0) {
     return null;
   }
 
   return (
     <div>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       {requests.length > 0 ? (
         <section className="settings-group">
           <h2 className="settings-group-title">客户领用申请（{requests.length}）</h2>
@@ -131,26 +130,37 @@ export function ClaimApprovals({ requests }: { requests: ClaimApprovalItem[] }) 
         confirmLabel={dialog?.approve ? "确认通过" : "确认驳回"}
         danger={dialog ? !dialog.approve : false}
         pending={busyId !== null}
+        confirmDisabled={Boolean(dialog && !dialog.approve && !isRejectReasonFilled(note))}
         onConfirm={() => {
           if (!dialog) {
             return;
           }
           const current = dialog;
+          if (!current.approve && !isRejectReasonFilled(note)) {
+            return;
+          }
           setDialog(null);
           void decide(current.item, current.approve, note);
         }}
         onCancel={() => setDialog(null)}
       >
         {dialog && !dialog.approve ? (
-          <label className="confirm-field">
-            驳回原因
-            <textarea
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              maxLength={200}
-              placeholder="选填，最多 200 字"
-            />
-          </label>
+          <>
+            <label className="confirm-field">
+              驳回原因
+              <textarea
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                maxLength={REJECT_REASON_MAX_LENGTH}
+                placeholder="必填，最多 200 字"
+              />
+            </label>
+            {isRejectReasonFilled(note) ? null : (
+              <Alert variant="inline" tone="warning">
+                {REJECT_REASON_REQUIRED_MESSAGE}
+              </Alert>
+            )}
+          </>
         ) : null}
       </ConfirmDialog>
     </div>

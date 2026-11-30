@@ -46,6 +46,11 @@ export async function deleteAccountDocument(input: {
         throw new Error("附件不存在或你无权删除");
       }
 
+      // 业务要求：附件删除仅 L1 可执行，其余职级即使有写权限也不允许
+      if (context.accessLevel !== "L1") {
+        throw new Error("仅 L1 职级可以删除附件");
+      }
+
       await requireContextPermission(client, context, "crm:write", {
         kind: "crm_account",
         id: accountId,

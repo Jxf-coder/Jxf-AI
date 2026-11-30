@@ -230,7 +230,6 @@ export function AccountsClient({
   const [dialog, setDialog] = useState<DialogState>(null);
   const [reason, setReason] = useState("");
   const [assignTo, setAssignTo] = useState("");
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [assignSearch, setAssignSearch] = useState("");
   const [claimAccountId, setClaimAccountId] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{
@@ -479,7 +478,9 @@ export function AccountsClient({
         );
       case "grade":
         return account.grade ? (
-          <span className={gradeBadge(account.grade)}>{account.grade} 级</span>
+          <span className={gradeBadge(dictLabel("grade", account.grade))}>
+            {dictLabel("grade", account.grade)} 级
+          </span>
         ) : (
           <span className="text-[11px] text-zinc-300">—</span>
         );
@@ -564,7 +565,8 @@ export function AccountsClient({
   function handleDecideClaim(requestId: string, approve: boolean) {
     startTransition(async () => {
       const result = await decideClaimRequest({ requestId, approve });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      // 审批结果统一用全局轻提示：自动消失、不占布局
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -591,7 +593,8 @@ export function AccountsClient({
                 confirm: current.confirm,
                 reason,
               });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      // 置公 / 分配 / 重点池裁决结果统一走 toast
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setDialog(null);
       }
@@ -604,7 +607,6 @@ export function AccountsClient({
     setReason(next?.kind === "release" ? defaultReleaseReason : "");
     setAssignTo("");
     setAssignSearch("");
-    setNotice(null);
   }
 
   // 只有重点池分配强制说明原因；公共池与私海内调整归属不强制（与 app.crm_pool_assign 的校验一致）
@@ -847,16 +849,6 @@ export function AccountsClient({
           setPoolColumnsOpen(false);
         }}
       />
-
-      {notice ? (
-        <p
-          className={`mt-4 rounded-2xl px-4 py-3 text-[13px] ${
-            notice.kind === "error" ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
-          }`}
-        >
-          {notice.text}
-        </p>
-      ) : null}
 
       <section className={`${card} mt-4`}>
         <div ref={tableAreaRef} className="min-w-0">

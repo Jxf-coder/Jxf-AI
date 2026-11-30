@@ -8,10 +8,12 @@ import { useEffect, useState, useTransition, type ChangeEvent } from "react";
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { toast } from "@/components/ui/toast";
 import { CountrySelect } from "@/components/crm/CountrySelect";
 import { ProductInterestPicker } from "@/components/crm/ProductInterestPicker";
 import { SocialLinksEditor } from "@/components/crm/SocialLinksEditor";
@@ -32,6 +34,7 @@ import {
   gradeBadge,
   headerRow,
   input,
+  inputInvalid,
   meta,
   pageSubtitle,
   pageTitle,
@@ -50,6 +53,7 @@ import {
   previewAccountImport,
   type ImportPreview,
 } from "../accounts/actions";
+import type { DedupField, DedupWarning } from "@/lib/crm/dedup";
 
 export interface ArchiveRow {
   id: string;
@@ -213,12 +217,22 @@ export function ArchivesClient({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [q, setQ] = useState(filters.q);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [csvText, setCsvText] = useState("");
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  /** 查重硬拦截：命中的字段与文案，字段描边转红并阻断保存 */
+  const [createBlocked, setCreateBlocked] = useState<{ field: DedupField; message: string } | null>(
+    null,
+  );
+  /** 强提醒：确认后带 confirmWarnings 重新提交 */
+  const [createWarning, setCreateWarning] = useState<{
+    input: Parameters<typeof createAccount>[0];
+    warnings: DedupWarning[];
+  } | null>(null);
+  /** 导入前确认：列出将被跳过的重复行 */
+  const [importConfirm, setImportConfirm] = useState<ImportPreview | null>(null);
 
   // 列配置：显示、顺序、宽度与客户查询页一致，先读 localStorage 再渲染表格，避免闪跳
   const [settings, setSettings] = useState<ColumnSettingItem<ArchiveColumnKey>[]>(defaultSettings);
@@ -358,6 +372,11 @@ export function ArchivesClient({
     return hit ? hit.label : value;
   }
 
+  /** 导入重复行的归属人：无负责人时掩码为 *，展示为「未分配」 */
+  function ownerMaskText(mask?: string | null): string {
+    return !mask || mask === "*" ? "未分配" : mask;
+  }
+
   function buildHref(next: Partial<ArchiveFilters>, nextPage = 1): string {
     const merged = { ...filters, ...next };
     const params = new URLSearchParams();
@@ -405,16 +424,68 @@ export function ArchivesClient({
     minWidthFor: archiveColumnMinWidth,
   });
 
+  /** 硬拦截后把焦点与滚动定位到命中的输入框 */
+  function focusCreateField(field: DedupField) {
+    const id =
+      field === "phone"
+        ? "archive-create-phone"
+        : field === "email"
+          ? "archive-create-email"
+          : field === "region"
+            ? "archive-create-region"
+            : "archive-create-name";
+    const element = document.getElementById(id);
+    element?.scrollIntoView({ block: "center", behavior: "smooth" });
+    (element as HTMLElement | null)?.focus();
+  }
+
+  function clearCreateBlock(field: DedupField) {
+    if (createBlocked?.field === field) {
+      setCreateBlocked(null);
+      setCreateError("");
+    }
+  }
+
+  function submitCreate(payload: Parameters<typeof createAccount>[0], confirmWarnings: boolean) {
+    startTransition(async () => {
+      const result = await createAccount({ ...payload, confirmWarnings });
+      if (result.ok) {
+        toast(result.message);
+        setCreateError("");
+        setCreateBlocked(null);
+        setCreateOpen(false);
+        router.refresh();
+        return;
+      }
+      if (result.code === "dedup_warning" && result.warnings?.length) {
+        setCreateError("");
+        setCreateBlocked(null);
+        setCreateWarning({ input: payload, warnings: result.warnings });
+        return;
+      }
+      setCreateWarning(null);
+      if (result.code === "dedup_block") {
+        const field = result.field ?? "email";
+        setCreateBlocked({ field, message: result.message });
+        setCreateError(result.message);
+        focusCreateField(field);
+        return;
+      }
+      setCreateBlocked(null);
+      setCreateError(result.message);
+    });
+  }
+
   function handleCreate(formData: FormData) {
     // 国家 / 地区必填：先做前端拦截，错误直接显示在弹窗底部
     const region = String(formData.get("region") ?? "");
     if (!region.trim()) {
+      setCreateBlocked(null);
       setCreateError("请选择「国家 / 地区」");
-      setNotice(null);
       return;
     }
-    startTransition(async () => {
-      const result = await createAccount({
+    submitCreate(
+      {
         name: String(formData.get("name") ?? ""),
         companyName: String(formData.get("companyName") ?? ""),
         // 国家 / 地区：customer_region 字典编码，服务端同时写 region 与 country
@@ -429,17 +500,9 @@ export function ArchivesClient({
         inquiryContent: String(formData.get("inquiryContent") ?? ""),
         product: String(formData.get("product") ?? ""),
         socialLinks: normalizeSocialLinks(formData.get("socialLinks")),
-      });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setCreateError("");
-        setCreateOpen(false);
-        router.refresh();
-      } else {
-        setCreateError(result.message);
-        setNotice(null);
-      }
-    });
+      },
+      false,
+    );
   }
 
   function handleFile(event: ChangeEvent<HTMLInputElement>) {
@@ -460,27 +523,51 @@ export function ArchivesClient({
       const result = await previewAccountImport({ csv: csvText });
       if (result.ok) {
         setImportPreview(result.preview);
-        setNotice({
-          kind: result.preview.summary.error > 0 ? "error" : "info",
-          text: `校验完成：可导入 ${result.preview.summary.ok} 条，${result.preview.summary.error} 行需修正`,
-        });
+        const { ok, error, conflict } = result.preview.summary;
+        if (error > 0) {
+          toast(`当前未导入任何数据，${error} 行需修正`, "error");
+        } else {
+          toast(`校验完成：可导入 ${ok} 条${conflict > 0 ? `，重复跳过 ${conflict} 条` : ""}`);
+        }
       } else {
         setImportPreview(null);
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
       }
     });
   }
 
-  function handleCommitImport() {
+  function runCommitImport() {
     startTransition(async () => {
       const result = await commitAccountImport({ csv: csvText });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
+      if (!result.ok) {
+        toast(`当前未导入任何数据：${result.message}`, "error");
+        return;
+      }
+      // 导入计数走轻提示：成功导入 X 条；全部为重复时明确提示未导入
+      if (result.imported === 0) {
+        // 全部重复：保留弹窗与逐行回执，便于核对被跳过的行
         setImportPreview(result.preview);
         setCsvText("");
         router.refresh();
+        toast(`当前未导入任何数据：${result.skipped} 条重复已跳过`, "error");
+        return;
       }
+      // 成功：关闭弹窗，结果只通过 toast 与刷新后的列表呈现
+      setImportOpen(false);
+      setImportPreview(null);
+      setCsvText("");
+      router.refresh();
+      toast(`已导入 ${result.imported} 条${result.skipped > 0 ? `，重复跳过 ${result.skipped} 条` : ""}`);
     });
+  }
+
+  function handleCommitImport() {
+    // 有重复行时先弹确认框，逐行列出将被跳过的重复项
+    if (importPreview && importPreview.summary.conflict > 0) {
+      setImportConfirm(importPreview);
+      return;
+    }
+    runCommitImport();
   }
 
   return (
@@ -522,16 +609,6 @@ export function ArchivesClient({
           </button>
         </div>
       </div>
-
-      {notice ? (
-        <p
-          className={`mt-4 rounded-2xl px-4 py-3 text-[13px] ${
-            notice.kind === "error" ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
-          }`}
-        >
-          {notice.text}
-        </p>
-      ) : null}
 
       <div className="mt-4 grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]">
         <aside className="min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5">
@@ -831,7 +908,10 @@ export function ArchivesClient({
                                   </span>
                                 ) : column.key === "grade" ? (
                                   account.grade ? (
-                                    <span className={gradeBadge(account.grade)}>{account.grade} 级</span>
+                                    // 导入历史行落库为字典编码（如 gr_a），展示时统一翻回「A 级」
+                                    <span className={gradeBadge(dictLabel("grade", account.grade))}>
+                                      {dictLabel("grade", account.grade)} 级
+                                    </span>
                                   ) : (
                                     <span className="text-[11px] text-zinc-300">—</span>
                                   )
@@ -907,11 +987,13 @@ export function ArchivesClient({
       <Modal
         open={createOpen && canWrite}
         title="新增客户"
-        description="编码自动生成 · 名称查重"
+        description="编码自动生成 · 邮箱 / 电话查重"
         pending={pending}
         onClose={() => {
           if (!pending) {
             setCreateError("");
+            setCreateBlocked(null);
+            setCreateWarning(null);
             setCreateOpen(false);
           }
         }}
@@ -925,20 +1007,26 @@ export function ArchivesClient({
               className={btnGhost}
               onClick={() => {
                 setCreateError("");
+                setCreateBlocked(null);
                 setCreateOpen(false);
               }}
               disabled={pending}
             >
               取消
             </button>
-            <button type="submit" form="archive-create-form" className={btnBlue} disabled={pending}>
+            <button
+              type="submit"
+              form="archive-create-form"
+              className={btnBlue}
+              disabled={pending || Boolean(createBlocked)}
+            >
               {pending ? "保存中…" : "保存"}
             </button>
           </>
         }
       >
         <p className={`${cardDesc} mb-3`}>
-          名称、邮箱、国家 / 地区、客户来源、客户类型、客户等级与询盘内容为必填；编码由系统按「C + 年月 + 序号」自动生成，名称会做一次查重。国家 / 地区可搜索，电话会同时记入客户档案与默认联系人。
+          名称、邮箱、国家 / 地区、客户来源、客户类型、客户等级与询盘内容为必填；编码由系统按「C + 年月 + 序号」自动生成。邮箱与电话会跨客户查重，名称 + 国家相同会二次确认。国家 / 地区可搜索，电话会同时记入客户档案与默认联系人。
         </p>
         <form
           id="archive-create-form"
@@ -950,7 +1038,15 @@ export function ArchivesClient({
         >
           <label>
             <span className={fieldLabel}>客户名称 *</span>
-            <input name="name" required maxLength={120} className={input} />
+            <input
+              id="archive-create-name"
+              name="name"
+              required
+              maxLength={120}
+              className={createBlocked?.field === "name" ? `${input} ${inputInvalid}` : input}
+              aria-invalid={createBlocked?.field === "name" || undefined}
+              onInput={() => clearCreateBlock("name")}
+            />
           </label>
           <label>
             <span className={fieldLabel}>客户来源 *</span>
@@ -972,7 +1068,16 @@ export function ArchivesClient({
           </label>
           <label>
             <span className={fieldLabel}>电子邮箱 *</span>
-            <input name="email" type="email" required maxLength={120} className={input} />
+            <input
+              id="archive-create-email"
+              name="email"
+              type="email"
+              required
+              maxLength={120}
+              className={createBlocked?.field === "email" ? `${input} ${inputInvalid}` : input}
+              aria-invalid={createBlocked?.field === "email" || undefined}
+              onInput={() => clearCreateBlock("email")}
+            />
           </label>
           <label>
             <span className={fieldLabel}>客户类型 *</span>
@@ -1027,10 +1132,13 @@ export function ArchivesClient({
           <label>
             <span className={fieldLabel}>电话</span>
             <input
+              id="archive-create-phone"
               name="phone"
               type="tel"
               maxLength={60}
-              className={input}
+              className={createBlocked?.field === "phone" ? `${input} ${inputInvalid}` : input}
+              aria-invalid={createBlocked?.field === "phone" || undefined}
+              onInput={() => clearCreateBlock("phone")}
               placeholder="座机 / 手机，可含区号、分机、空格或短横线"
             />
           </label>
@@ -1094,7 +1202,9 @@ export function ArchivesClient({
             >
               {pending ? "校验中…" : "预览校验"}
             </button>
-            {importPreview && importPreview.summary.ok > 0 && csvText.trim() ? (
+            {importPreview &&
+            (importPreview.summary.ok > 0 || importPreview.summary.conflict > 0) &&
+            csvText.trim() ? (
               <button type="button" className={btnBlue} onClick={handleCommitImport} disabled={pending}>
                 {pending ? "导入中…" : `确认导入 ${importPreview.summary.ok} 条`}
               </button>
@@ -1129,19 +1239,35 @@ export function ArchivesClient({
             <div className={cardHead}>
               <h3 className="text-[13px] font-semibold text-zinc-900">逐行回执</h3>
               <span className={meta}>
-                共 {importPreview.summary.total} 行 · 可导入 {importPreview.summary.ok} · 异常{" "}
-                {importPreview.summary.error}
+                共 {importPreview.summary.total} 行 · 可导入 {importPreview.summary.ok} · 重复跳过{" "}
+                {importPreview.summary.conflict} · 异常 {importPreview.summary.error}
               </span>
             </div>
             <ul className="mt-2 max-h-72 divide-y divide-black/[0.04] overflow-auto">
               {importPreview.rows.map((row) => (
-                <li key={`${row.line}-${row.name}`} className="flex items-start gap-3 py-2 text-[12px]">
+                <li
+                  key={`${row.line}-${row.name}`}
+                  className={`flex items-start gap-3 py-2 text-[12px] ${
+                    row.status === "conflict" ? "bg-amber-50/40" : ""
+                  }`}
+                >
                   <span className="w-10 shrink-0 tabular-nums text-zinc-400">#{row.line}</span>
                   <span className="min-w-0 flex-1 truncate text-zinc-700">
                     {row.name || "（空名称）"}
                   </span>
-                  {row.status === "ok" ? (
-                    <span className="shrink-0 text-emerald-600">可导入</span>
+                  {row.status === "conflict" ? (
+                    <span className="shrink-0 text-amber-600">
+                      重复跳过 · {row.conflict?.field === "email" ? "电子邮箱" : "电话"} · 归属人{" "}
+                      {ownerMaskText(row.conflict?.ownerMasked)}
+                    </span>
+                  ) : row.status === "ok" ? (
+                    row.warnings.length > 0 ? (
+                      <span className="max-w-[48%] shrink-0 text-right text-amber-600">
+                        {row.warnings.join("；")}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 text-emerald-600">可导入</span>
+                    )
                   ) : (
                     <span className="shrink-0 text-rose-600">{row.errors.join("；")}</span>
                   )}
@@ -1151,6 +1277,60 @@ export function ArchivesClient({
           </div>
         ) : null}
       </Modal>
+
+      {/* 强提醒：确认后带 confirmWarnings 重新提交，同一次提交只弹一次 */}
+      <ConfirmDialog
+        open={createWarning !== null}
+        title="发现疑似重复"
+        description="以下为提醒信号，确认后仍会建档；如确为同一客户，请取消并改用客户合并。"
+        confirmLabel="确认继续"
+        pending={pending}
+        onCancel={() => setCreateWarning(null)}
+        onConfirm={() => {
+          const pendingCreate = createWarning;
+          setCreateWarning(null);
+          if (pendingCreate) {
+            submitCreate(pendingCreate.input, true);
+          }
+        }}
+      >
+        {createWarning ? (
+          <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-zinc-600">
+            {createWarning.warnings.map((item, index) => (
+              <li key={`${item.reason}-${index}`}>{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
+
+      {/* 导入前确认：列出将被跳过的重复行（只显示行号、字段与脱敏归属人） */}
+      <ConfirmDialog
+        open={importConfirm !== null}
+        title={`发现 ${importConfirm?.summary.conflict ?? 0} 行重复，是否继续导入？`}
+        description={`以上重复客户不会新建；继续后将导入剩余 ${
+          importConfirm?.summary.ok ?? 0
+        } 行，异常行仍会被跳过。`}
+        confirmLabel="继续导入"
+        pending={pending}
+        onCancel={() => setImportConfirm(null)}
+        onConfirm={() => {
+          setImportConfirm(null);
+          runCommitImport();
+        }}
+      >
+        {importConfirm ? (
+          <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-[12px] leading-relaxed text-zinc-600">
+            {importConfirm.rows
+              .filter((row) => row.status === "conflict")
+              .map((row) => (
+                <li key={`${row.line}-${row.name}`}>
+                  第 {row.line} 行 · {row.conflict?.field === "email" ? "电子邮箱" : "电话"} · 归属人{" "}
+                  {ownerMaskText(row.conflict?.ownerMasked)}
+                </li>
+              ))}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { NoticeBar } from "@/components/ui/notice-bar";
+import { toast } from "@/components/ui/toast";
 
 import { approveRemoval, cancelRemoval, rejectRemoval } from "./actions";
 
@@ -44,7 +44,6 @@ export function ApprovalsClient({
   pending: PendingApproval[];
   decided: DecidedApproval[];
 }) {
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{
     item: PendingApproval;
@@ -69,7 +68,7 @@ export function ApprovalsClient({
           : action === "reject"
             ? await rejectRemoval(id, rejectReason)
             : await cancelRemoval(id);
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setBusy(null);
     }
@@ -77,12 +76,6 @@ export function ApprovalsClient({
 
   return (
     <div>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
       <section className="settings-group">
         <h2 className="settings-group-title">待审批（{pending.length}）</h2>
         {pending.length === 0 ? (

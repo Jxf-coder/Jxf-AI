@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 
+import { Alert } from "@/components/ui/alert";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
@@ -10,6 +11,7 @@ import { ApprovalsClient, type PendingApproval, type DecidedApproval } from "./A
 import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
 import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
 import { MergeApprovals, type MergeApprovalItem } from "./MergeApprovals";
+import { QuoteApprovals, type QuoteApprovalItem } from "./QuoteApprovals";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +48,18 @@ interface ClaimQueryRow {
   requester_name: string | null;
   requester_level: string | null;
   created_at: Date;
+}
+
+interface QuoteQueryRow {
+  id: string;
+  code: string;
+  account_name: string | null;
+  department_name: string | null;
+  submitter_name: string | null;
+  submitted_level: string | null;
+  total_amount: string;
+  currency: string;
+  submitted_at: string | null;
 }
 
 interface ContractQueryRow {
@@ -95,10 +109,12 @@ export default async function ApprovalsPage() {
 
   const data = await withUserContext(context, async (client) => {
     let actor: ResolvedPermissions | null = null;
+    let permissionError = false;
     try {
       actor = await resolveContextPermissions(client, context);
     } catch {
       actor = null;
+      permissionError = true;
     }
 
     const canApprove = actor
@@ -109,6 +125,27 @@ export default async function ApprovalsPage() {
         }).allowed
       : false;
     const canApproveContracts = actor?.grants.has("trade:contract_approve") ?? false;
+    // 审批职责：L1/L2 拥有客户领用、合并与报价审批；合同审批另需 trade:contract_approve
+    const hasApprovalDuty =
+      context.accessLevel === "L1" ||
+      context.accessLevel === "L2" ||
+      canApprove ||
+      canApproveContracts;
+
+    // 权限解析失败或无审批职责时直接返回，由页面给出对应状态，避免落到「暂无数据」的误导文案
+    if (permissionError || !hasApprovalDuty) {
+      return {
+        permissionError,
+        hasApprovalDuty,
+        canApprove,
+        claims: [] as ClaimApprovalItem[],
+        quotes: [] as QuoteApprovalItem[],
+        contracts: [] as ContractApprovalItem[],
+        merges: [] as MergeApprovalItem[],
+        pending: [] as PendingApproval[],
+        decided: [] as DecidedApproval[],
+      };
+    }
 
     const claimRows = await client.query<ClaimQueryRow>(
       `select r.id, r.account_id, a.code as account_code, a.name as account_name,
@@ -143,6 +180,41 @@ export default async function ApprovalsPage() {
       requesterName: row.requester_name?.trim() || "未命名成员",
       requesterLevel: row.requester_level ?? "L3",
       submittedAt: formatTime(row.created_at),
+    }));
+
+    // 报价审批：L2 批 L3、L1 批 L2，与 app.quote_decide 规则一致
+    const quoteRows = await client.query<QuoteQueryRow>(
+      `select q.id, q.code, a.name as account_name, d.name as department_name,
+              u.name as submitter_name, q.submitted_level,
+              q.total_amount::text as total_amount, q.currency,
+              to_char(q.submitted_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD HH24:MI') as submitted_at
+         from quotes q
+         left join crm_accounts a on a.id = q.account_id
+         left join departments d on d.id = q.department_id
+         left join users u on u.id = q.submitted_by
+        where q.tenant_id = $1
+          and q.approval_status = 'pending'
+          and q.submitted_by <> app.current_user_id()
+          and (
+            (app.current_access_level() = 'L1' and q.submitted_level = 'L2')
+            or (app.current_access_level() = 'L2'
+                and q.submitted_level = 'L3'
+                and app.can_write(q.department_id))
+          )
+        order by q.submitted_at`,
+      [context.tenantId],
+    );
+
+    const quotes: QuoteApprovalItem[] = quoteRows.rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      accountName: row.account_name?.trim() || "未命名客户",
+      departmentName: row.department_name ?? "未知部门",
+      submitterName: row.submitter_name?.trim() || "未命名成员",
+      submitterLevel: row.submitted_level ?? "L3",
+      totalAmount: row.total_amount,
+      currency: row.currency,
+      submittedAt: row.submitted_at ?? "—",
     }));
 
     const contractRows = canApproveContracts
@@ -220,8 +292,11 @@ export default async function ApprovalsPage() {
 
     if (!canApprove) {
       return {
+        permissionError,
+        hasApprovalDuty,
         canApprove,
         claims,
+        quotes,
         contracts: contractApprovals,
         merges: mergeApprovals,
         pending: [] as PendingApproval[],
@@ -285,8 +360,11 @@ export default async function ApprovalsPage() {
     });
 
     return {
+      permissionError,
+      hasApprovalDuty,
       canApprove,
       claims,
+      quotes,
       contracts: contractApprovals,
       merges: mergeApprovals,
       pending: pendingRows.rows.map(toPending),
@@ -300,20 +378,38 @@ export default async function ApprovalsPage() {
         <div>
           <h1 className="page-title">审批中心</h1>
           <p className="page-subtitle">
-            客户领用申请、客户合并申请与离职交接审批统一在这里处理；处理结果立即生效，其他审批人的列表同步消失。
+            客户领用、客户合并、报价单、合同与离职交接审批统一在这里处理；处理结果立即生效，其他审批人的列表同步消失。
           </p>
         </div>
       </header>
 
-      {/* 常驻挂载：处理完最后一条后列表会清空，成功提示仍需展示 */}
-      <ClaimApprovals requests={data.claims} />
-      <MergeApprovals requests={data.merges} />
-      <ContractApprovals contracts={data.contracts} />
-
-      {!data.canApprove ? (
-        data.claims.length === 0 ? <p className="hint">当前账号没有待处理的审批。</p> : null
+      {data.permissionError ? (
+        <Alert tone="error">
+          审批权限加载失败，请刷新页面重试；如仍失败请联系管理员。
+        </Alert>
+      ) : !data.hasApprovalDuty ? (
+        <Alert tone="error">
+          无权访问审批中心：当前账号不具备审批职责，审批中心仅对 L1、L2 及具备合同审批权限的成员开放。
+        </Alert>
       ) : (
-        <ApprovalsClient pending={data.pending} decided={data.decided} />
+        <>
+          {/* 常驻挂载：处理完最后一条后列表会清空，成功提示仍需展示 */}
+          <ClaimApprovals requests={data.claims} />
+          <MergeApprovals requests={data.merges} />
+          <QuoteApprovals requests={data.quotes} />
+          <ContractApprovals contracts={data.contracts} />
+
+          {!data.canApprove ? (
+            data.claims.length === 0 &&
+            data.merges.length === 0 &&
+            data.quotes.length === 0 &&
+            data.contracts.length === 0 ? (
+              <p className="hint">当前没有待处理的审批。</p>
+            ) : null
+          ) : (
+            <ApprovalsClient pending={data.pending} decided={data.decided} />
+          )}
+        </>
       )}
     </div>
   );

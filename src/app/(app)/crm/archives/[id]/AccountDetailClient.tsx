@@ -16,11 +16,13 @@ import { CountrySelect } from "@/components/crm/CountrySelect";
 import { ProductInterestPicker } from "@/components/crm/ProductInterestPicker";
 import { SocialLinksEditor } from "@/components/crm/SocialLinksEditor";
 
+import { auditActionLabel } from "@/lib/audit/labels";
 import { ARCHIVE_TABS } from "@/lib/crm/archive-tabs";
 import { splitProductInterests } from "@/lib/crm/product-interest";
 import { normalizeSocialLinks, type SocialLink } from "@/lib/crm/social-links";
 
 import { Modal } from "@/components/ui/modal";
+import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
@@ -71,6 +73,7 @@ import {
   headerRow,
   input,
   inputInline,
+  inputInvalid,
   meta,
   pageSubtitle,
   pageTitle,
@@ -96,6 +99,7 @@ import {
   type MergeRequestView,
   type MergeRow,
 } from "@/lib/crm/account-merge";
+import type { DedupField, DedupWarning } from "@/lib/crm/dedup";
 import type { MailAccountOption, MailMessageDetail } from "@/lib/mail/types";
 
 import {
@@ -497,23 +501,6 @@ const ROLE_LABEL: Record<string, string> = {
   other: "其他",
 };
 
-const ACTION_LABEL: Record<string, string> = {
-  "crm.account.created": "建档",
-  "crm.account.updated": "修改档案",
-  "crm.account.imported": "导入建档",
-  "crm.account.merged": "合并客户",
-  "crm.account.merge_requested": "提交合并申请",
-  "crm.account.merge_approved": "审批通过合并",
-  "crm.account.merge_rejected": "驳回合并申请",
-  "crm.contact.created": "新增联系人",
-  "crm.contact.deleted": "删除联系人",
-  "crm.interaction.created": "新增联系记录",
-  "crm.interaction.updated": "修改联系记录",
-  "crm.interaction.deleted": "删除联系记录",
-  "crm.account.document_uploaded": "上传文档",
-  "crm.account.document_deleted": "删除文档",
-};
-
 const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[] = [
   { name: "name", label: "客户名称 *" },
   { name: "companyName", label: "公司名称" },
@@ -719,6 +706,9 @@ export function AccountDetailClient({
   account,
   contacts,
   history,
+  historyTotal,
+  historyPage,
+  historyPageCount,
   interactions,
   interactionTotal,
   documents,
@@ -756,6 +746,10 @@ export function AccountDetailClient({
   account: AccountDetail;
   contacts: ContactRow[];
   history: HistoryEntry[];
+  /** 修改历史总数与当前页码（服务端分页，单页 50 条） */
+  historyTotal: number;
+  historyPage: number;
+  historyPageCount: number;
   interactions: InteractionRow[];
   /** 服务端分页：筛选后的总条数（用于分页页签） */
   interactionTotal: number;
@@ -843,6 +837,8 @@ export function AccountDetailClient({
   const [shareReason, setShareReason] = useState("");
   const [shareError, setShareError] = useState("");
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  /** 撤销共享前的确认目标：避免误点直接断开他人只读权限 */
+  const [pendingUnshare, setPendingUnshare] = useState<AccountReadShare | null>(null);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [releaseReason, setReleaseReason] = useState("");
   /** 合并对比：被比较的候选客户（与当前档案二选一作为主档案） */
@@ -857,9 +853,28 @@ export function AccountDetailClient({
   const [mergeLoading, setMergeLoading] = useState(false);
   const [mergeError, setMergeError] = useState("");
   const [mergeReason, setMergeReason] = useState("");
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
-  /** 编辑抽屉内的保存校验提示（抽屉盖住页面级 notice，需就地提示） */
+  /** 编辑抽屉内的保存校验提示（抽屉盖住页面级提示，需就地提示） */
   const [editError, setEditError] = useState("");
+  /** 查重硬拦截：命中的字段与文案，字段标红并阻断保存 */
+  const [editBlocked, setEditBlocked] = useState<{ field: DedupField; message: string } | null>(
+    null,
+  );
+  /** 查重强提醒：确认后带 confirmWarnings 重新提交 */
+  const [editWarning, setEditWarning] = useState<{
+    fields: Record<string, string>;
+    socialLinks: SocialLink[];
+    warnings: DedupWarning[];
+  } | null>(null);
+  const [contactError, setContactError] = useState("");
+  const [contactBlocked, setContactBlocked] = useState<{
+    field: DedupField;
+    message: string;
+  } | null>(null);
+  const [contactWarning, setContactWarning] = useState<{
+    payload: Parameters<typeof createContact>[0];
+    contactId: string | null;
+    warnings: DedupWarning[];
+  } | null>(null);
   const [pending, startTransition] = useTransition();
 
   const activeTab = ARCHIVE_TABS.find((item) => item.key === tab) ?? ARCHIVE_TABS[0];
@@ -915,7 +930,6 @@ export function AccountDetailClient({
   /** 切换页签走路由：服务端只查当前页签的数据，避免一次拉完所有历史 */
   function switchTab(key: string) {
     setEditing(false);
-    setNotice(null);
     const href =
       key === "profile" ? `/crm/archives/${account.id}` : `/crm/archives/${account.id}?tab=${key}`;
     router.push(href, { scroll: false });
@@ -1001,7 +1015,7 @@ export function AccountDetailClient({
     });
     setLogLoading(false);
     if (!result.ok) {
-      setNotice({ kind: "error", text: result.message });
+      toast(result.message, "error");
       return;
     }
     setLogRows(result.rows);
@@ -1098,6 +1112,58 @@ export function AccountDetailClient({
     return hit ? hit.label : value;
   }
 
+  /** 硬拦截后定位到抽屉内的对应输入框 */
+  function focusEditField(field: DedupField) {
+    const element = document.getElementById(`account-edit-${field}`);
+    element?.scrollIntoView({ block: "center", behavior: "smooth" });
+    (element as HTMLElement | null)?.focus();
+  }
+
+  function clearEditBlock(field: string) {
+    if (editBlocked?.field === field) {
+      setEditBlocked(null);
+      setEditError("");
+    }
+  }
+
+  function submitEdit(
+    fields: Record<string, string>,
+    socialLinks: SocialLink[],
+    confirmWarnings: boolean,
+  ) {
+    startTransition(async () => {
+      const result = await updateAccount({
+        accountId: account.id,
+        fields,
+        socialLinks,
+        confirmWarnings,
+      });
+      if (result.ok) {
+        toast(result.message);
+        setEditError("");
+        setEditBlocked(null);
+        setEditing(false);
+        return;
+      }
+      if (result.code === "dedup_warning" && result.warnings?.length) {
+        setEditError("");
+        setEditBlocked(null);
+        setEditWarning({ fields, socialLinks, warnings: result.warnings });
+        return;
+      }
+      setEditWarning(null);
+      if (result.code === "dedup_block") {
+        const field = result.field ?? "email";
+        setEditBlocked({ field, message: result.message });
+        setEditError(result.message);
+        focusEditField(field);
+        return;
+      }
+      setEditBlocked(null);
+      setEditError(result.message);
+    });
+  }
+
   function handleSave(formData: FormData) {
     const fields: Record<string, string> = {};
     for (const field of EDIT_FIELDS) {
@@ -1113,20 +1179,13 @@ export function AccountDetailClient({
 
     // 国家 / 地区必填：历史档案为空时允许打开编辑，但保存前必须补齐
     if (!fields.region.trim()) {
+      setEditBlocked(null);
       setEditError("请选择「国家 / 地区」后再保存");
       return;
     }
     setEditError("");
 
-    startTransition(async () => {
-      const result = await updateAccount({ accountId: account.id, fields, socialLinks });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setEditing(false);
-      } else {
-        setEditError(result.message);
-      }
-    });
+    submitEdit(fields, socialLinks, false);
   }
 
   /** 从该客户已归档的往来邮件里提取询盘要点；已有内容时追加，不覆盖人工记录 */
@@ -1136,16 +1195,68 @@ export function AccountDetailClient({
       const result = await extractInquiryFromMails({ accountId: account.id });
       setExtractingInquiry(false);
       if (!result.ok) {
-        setNotice({ kind: "error", text: result.message });
+        toast(result.message, "error");
         return;
       }
       setInquiryDraft((current) => (current.trim() ? `${current.trim()}\n\n${result.text}` : result.text));
-      setNotice({ kind: "info", text: `已从 ${result.count} 封归档邮件提取询盘要点，可继续修改后保存` });
+      toast(`已从 ${result.count} 封归档邮件提取询盘要点，可继续修改后保存`);
     })();
+  }
+
+  /** 硬拦截后定位到联系人弹窗内的对应输入框 */
+  function focusContactField(field: DedupField) {
+    const element = document.getElementById(`contact-${field}`);
+    element?.scrollIntoView({ block: "center", behavior: "smooth" });
+    (element as HTMLElement | null)?.focus();
+  }
+
+  function clearContactBlock(field: string) {
+    if (contactBlocked?.field === field) {
+      setContactBlocked(null);
+      setContactError("");
+    }
+  }
+
+  function submitContact(
+    payload: Parameters<typeof createContact>[0],
+    contactId: string | null,
+    confirmWarnings: boolean,
+  ) {
+    startTransition(async () => {
+      const result = contactId
+        ? await updateContact({ ...payload, contactId, confirmWarnings })
+        : await createContact({ ...payload, confirmWarnings });
+      // 与「写邮件记录」保存一致：结果走全局轻提示，不在页签顶部留下占位横条
+      if (!result.ok) {
+        if (result.code === "dedup_warning" && result.warnings?.length) {
+          setContactError("");
+          setContactBlocked(null);
+          setContactWarning({ payload, contactId, warnings: result.warnings });
+          return;
+        }
+        if (result.code === "dedup_block") {
+          const field = result.field ?? "email";
+          setContactBlocked({ field, message: result.message });
+          setContactError(result.message);
+          focusContactField(field);
+          return;
+        }
+        // 表单级错误只在弹窗底部就地提示，不再叠加 toast
+        setContactError(result.message);
+        return;
+      }
+      setContactError("");
+      setContactBlocked(null);
+      toast(result.message);
+      setContactOpen(false);
+      setContactEditing(null);
+      router.refresh();
+    });
   }
 
   function handleSaveContact(formData: FormData) {
     const payload = {
+      accountId: account.id,
       name: String(formData.get("contactName") ?? ""),
       jobTitle: String(formData.get("jobTitle") ?? ""),
       roleType: String(formData.get("roleType") ?? ""),
@@ -1156,28 +1267,13 @@ export function AccountDetailClient({
       whatsapp: String(formData.get("whatsapp") ?? ""),
       isPrimary: contactEditing?.isPrimary ? true : formData.get("isPrimary") === "on",
     };
-    const editing = contactEditing;
-    startTransition(async () => {
-      const result = editing
-        ? await updateContact({ accountId: account.id, contactId: editing.id, ...payload })
-        : await createContact({ accountId: account.id, ...payload });
-      // 与「写邮件记录」保存一致：结果走全局轻提示，不在页签顶部留下占位横条
-      if (!result.ok) {
-        toast(result.message, "error");
-        return;
-      }
-      setNotice(null);
-      toast(result.message);
-      setContactOpen(false);
-      setContactEditing(null);
-      router.refresh();
-    });
+    submitContact(payload, contactEditing?.id ?? null, false);
   }
 
   function handleDeleteContact(contact: ContactRow) {
     startTransition(async () => {
       const result = await deleteContact({ accountId: account.id, contactId: contact.id });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     });
   }
 
@@ -1190,7 +1286,6 @@ export function AccountDetailClient({
     setFormPurpose("");
     setFormStatus("followed");
     setLogFormOpen(true);
-    setNotice(null);
   }
 
   function handleSubmitInteraction(formData: FormData) {
@@ -1234,13 +1329,12 @@ export function AccountDetailClient({
     setFormPurpose(item.purpose);
     setFormStatus(item.status);
     setLogFormOpen(true);
-    setNotice(null);
   }
 
   /** 写邮件统一在新标签页打开；关联客户由写邮件页按收件人/往来邮箱自动匹配 */
   function openComposeWindow(params: Record<string, string>) {
     if (mailAccounts.length === 0) {
-      setNotice({ kind: "error", text: "暂无可用的发件邮箱，请先在「邮件设置」里绑定并启用邮箱。" });
+      toast("暂无可用的发件邮箱，请先在「邮件设置」里绑定并启用邮箱。", "error");
       return;
     }
     const search = new URLSearchParams(params);
@@ -1272,9 +1366,9 @@ export function AccountDetailClient({
     }
     try {
       await navigator.clipboard.writeText(value);
-      setNotice({ kind: "info", text: `已复制：${value}` });
+      toast(`已复制：${value}`, "info");
     } catch {
-      setNotice({ kind: "error", text: "浏览器拒绝了复制操作，请手动选择复制" });
+      toast("浏览器拒绝了复制操作，请手动选择复制", "error");
     }
   }
 
@@ -1401,7 +1495,7 @@ export function AccountDetailClient({
     }
     startTransition(async () => {
       const result = await deleteInteraction({ accountId: account.id, interactionId: target.id });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       setDeleteTargetLog(null);
       if (result.ok) {
         setPreviewLog((current) => (current?.id === target.id ? null : current));
@@ -1414,8 +1508,8 @@ export function AccountDetailClient({
     event.preventDefault();
     const form = event.currentTarget;
     const file = new FormData(form).get("document");
+    // 文件输入的 required 已拦截未选文件，这里只做类型收窄
     if (!(file instanceof File) || file.size === 0) {
-      setNotice({ kind: "error", text: "请选择要上传的文件" });
       return;
     }
     startTransition(async () => {
@@ -1430,16 +1524,13 @@ export function AccountDetailClient({
           error?: string;
         };
         const ok = response.ok && payload.ok === true;
-        setNotice({
-          kind: ok ? "info" : "error",
-          text: ok ? payload.message ?? "附件已上传" : payload.error ?? "上传失败",
-        });
+        toast(ok ? payload.message ?? "附件已上传" : payload.error ?? "上传失败", ok ? "success" : "error");
         if (ok) {
           form.reset();
           router.refresh();
         }
       } catch {
-        setNotice({ kind: "error", text: "上传失败，请稍后重试" });
+        toast("上传失败，请稍后重试", "error");
       }
     });
   }
@@ -1450,7 +1541,7 @@ export function AccountDetailClient({
         accountId: account.id,
         documentId: document.id,
       });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     });
   }
 
@@ -1464,7 +1555,6 @@ export function AccountDetailClient({
     setMergeReason("");
     setMergeLoading(false);
     setMergeOpen(true);
-    setNotice(null);
   }
 
   /** 选择对比客户后拉取双方字段快照，并按「主档案为空则自动采用被合并档案」生成默认选择 */
@@ -1526,7 +1616,6 @@ export function AccountDetailClient({
         choices: mergeChoices,
       });
       // 与「商品信息」新增一致：结果走全局轻提示，不在页签顶部留下占空间的横条
-      setNotice(null);
       if (result.ok) {
         toast(result.message);
         setMergeOpen(false);
@@ -1595,7 +1684,7 @@ export function AccountDetailClient({
   function handleRelease() {
     startTransition(async () => {
       const result = await releaseAccount({ accountId: account.id, reason: releaseReason });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setReleaseOpen(false);
         // 升重点池候选后普通业务员不再可见，直接回列表，避免刷新后落到 404
@@ -1640,7 +1729,11 @@ export function AccountDetailClient({
           </p>
         </div>
         <div className={actions}>
-          {account.grade ? <span className={gradeBadge(account.grade)}>{account.grade} 级</span> : null}
+          {account.grade ? (
+            <span className={gradeBadge(dictLabel("grade", account.grade))}>
+              {dictLabel("grade", account.grade)} 级
+            </span>
+          ) : null}
           <span className={badge(account.poolStatus === "private" ? "muted" : "warn")}>
             {POOL_LABEL[account.poolStatus] ?? account.poolStatus}
           </span>
@@ -1651,7 +1744,6 @@ export function AccountDetailClient({
               className={btnGhost}
               onClick={() => {
                 setShareOpen(true);
-                setNotice(null);
                 setShareError("");
                 setShareNotice(null);
               }}
@@ -1667,7 +1759,6 @@ export function AccountDetailClient({
               className={btnBlue}
               onClick={() => {
                 setEditing(true);
-                setNotice(null);
                 setEditError("");
               }}
               disabled={pending}
@@ -1692,7 +1783,6 @@ export function AccountDetailClient({
               onClick={() => {
                 setReleaseReason(defaultReleaseReason);
                 setReleaseOpen(true);
-                setNotice(null);
               }}
               disabled={pending}
             >
@@ -1736,16 +1826,6 @@ export function AccountDetailClient({
         </div>
       </div>
 
-      {notice ? (
-        <p
-          className={`mt-4 rounded-2xl px-4 py-3 text-[13px] ${
-            notice.kind === "error" ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"
-          }`}
-        >
-          {notice.text}
-        </p>
-      ) : null}
-
       {tab === "profile" ? (
         <div className="mt-4">
           {editing ? (
@@ -1757,7 +1837,11 @@ export function AccountDetailClient({
                   <span className="block">保存后只记录有变化的字段，修改历史里能看到前后值。</span>
                 </>
               }
-              onClose={() => setEditing(false)}
+              onClose={() => {
+                setEditing(false);
+                setEditError("");
+                setEditBlocked(null);
+              }}
               pending={pending}
               zClassName="z-drawer"
               shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
@@ -1772,12 +1856,21 @@ export function AccountDetailClient({
                   <button
                     type="button"
                     className={btnGhost}
-                    onClick={() => setEditing(false)}
+                    onClick={() => {
+                      setEditing(false);
+                      setEditError("");
+                      setEditBlocked(null);
+                    }}
                     disabled={pending}
                   >
                     取消
                   </button>
-                  <button type="submit" form="account-edit-form" className={btnBlue} disabled={pending}>
+                  <button
+                    type="submit"
+                    form="account-edit-form"
+                    className={btnBlue}
+                    disabled={pending || Boolean(editBlocked)}
+                  >
                     {pending ? "保存中…" : "保存"}
                   </button>
                 </>
@@ -1799,6 +1892,10 @@ export function AccountDetailClient({
                   const rawValue = account[field.name];
                   // EDIT_FIELDS 只包含文本字段；社媒链接单独渲染，这里统一收窄成字符串
                   const currentValue = typeof rawValue === "string" ? rawValue : "";
+                  const editFieldInvalid =
+                    editBlocked?.field === field.name &&
+                    (field.name === "email" || field.name === "phone" || field.name === "name");
+                  const editFieldId = `account-edit-${field.name}`;
                   const legacyOptions =
                     dictFieldOptions.length > 0 &&
                     currentValue &&
@@ -1875,6 +1972,7 @@ export function AccountDetailClient({
                         />
                       ) : (
                         <input
+                          id={editFieldId}
                           name={String(field.name)}
                           type={
                             field.name === "email"
@@ -1890,7 +1988,9 @@ export function AccountDetailClient({
                             field.name === "email" ||
                             field.name === "customerType"
                           }
-                          className={input}
+                          className={editFieldInvalid ? `${input} ${inputInvalid}` : input}
+                          aria-invalid={editFieldInvalid || undefined}
+                          onInput={() => clearEditBlock(String(field.name))}
                         />
                       )}
                     </label>
@@ -2050,7 +2150,7 @@ export function AccountDetailClient({
                               >
                                 编辑
                               </button>
-                              {contacts.length > 1 && !contact.isPrimary ? (
+                              {isL1 && contacts.length > 1 && !contact.isPrimary ? (
                                 <button
                                   type="button"
                                   className="text-[12px] text-rose-500 transition-colors hover:underline disabled:opacity-40"
@@ -2071,35 +2171,29 @@ export function AccountDetailClient({
 
               <div className="flex min-w-0 flex-col gap-3">
                 {mergeRequests.length > 0 ? (
-                  <section className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <section className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <Clock className="h-3.5 w-3.5 text-amber-600" />
-                      <span className="text-[12.5px] font-semibold text-amber-800">合并申请审批中</span>
-                      <span className={meta}>审批通过前双方档案不做任何改动</span>
+                      <span className="text-[12.5px] font-semibold text-amber-800">
+                        合并申请审批中
+                      </span>
+                      <span className={meta}>
+                        {mergeRequests
+                          .map((request) =>
+                            request.isSource
+                              ? `已提交合并到 ${request.targetCode}`
+                              : `有来自 ${request.sourceCode} 的合并申请`,
+                          )
+                          .join("；")}
+                        {mergeRequests.some((request) => request.canDecide) ? " · 你可以审批" : ""}
+                      </span>
+                      <a
+                        className="ml-auto text-[11.5px] text-amber-700 transition-colors hover:underline"
+                        href="/me/approvals"
+                      >
+                        去审批中心
+                      </a>
                     </div>
-                    <ul className="mt-2 space-y-2">
-                      {mergeRequests.map((request) => (
-                        <li key={request.id} className="rounded-xl bg-white/70 px-3 py-2">
-                          <p className="text-[12px] text-zinc-700">
-                            <span className="tabular-nums">{request.sourceCode}</span>
-                            <span className="mx-1.5 text-zinc-400">→</span>
-                            <span className="tabular-nums">{request.targetCode}</span>
-                            <span className="ml-2 text-[11.5px] text-zinc-500">
-                              {request.sourceName} → {request.targetName}
-                            </span>
-                          </p>
-                          <p className={`${meta} mt-0.5`}>
-                            {request.requesterName}（{request.requesterLevel}）·{" "}
-                            {formatDateTime(request.createdAt)} · 原因：{request.reason}
-                          </p>
-                          <p className="mt-1 text-[11px] text-amber-700">
-                            {request.canDecide
-                              ? "你可以审批此申请，请到「审批中心 → 合并申请」处理。"
-                              : "等待上级（L2 / L1）审批。"}
-                          </p>
-                        </li>
-                      ))}
-                    </ul>
                   </section>
                 ) : null}
                 <section className={BENTO_CARD}>
@@ -2202,23 +2296,37 @@ export function AccountDetailClient({
               if (!pending) {
                 setContactOpen(false);
                 setContactEditing(null);
+                setContactError("");
+                setContactBlocked(null);
               }
             }}
             pending={pending}
             footer={
               <>
+                {contactError ? (
+                  <p className="mr-auto max-w-[65%] text-[12px] leading-relaxed text-rose-600">
+                    {contactError}
+                  </p>
+                ) : null}
                 <button
                   type="button"
                   className={btnGhost}
                   onClick={() => {
                     setContactOpen(false);
                     setContactEditing(null);
+                    setContactError("");
+                    setContactBlocked(null);
                   }}
                   disabled={pending}
                 >
                   取消
                 </button>
-                <button type="submit" form="contact-create-form" className={btnBlue} disabled={pending}>
+                <button
+                  type="submit"
+                  form="contact-create-form"
+                  className={btnBlue}
+                  disabled={pending || Boolean(contactBlocked)}
+                >
                   {pending ? "保存中…" : "保存联系人"}
                 </button>
               </>
@@ -2267,29 +2375,38 @@ export function AccountDetailClient({
               <label>
                 <span className={fieldLabel}>手机</span>
                 <input
+                  id="contact-mobile"
                   name="mobile"
                   maxLength={40}
                   defaultValue={contactEditing?.mobile ?? ""}
-                  className={input}
+                  className={contactBlocked?.field === "mobile" ? `${input} ${inputInvalid}` : input}
+                  aria-invalid={contactBlocked?.field === "mobile" || undefined}
+                  onInput={() => clearContactBlock("mobile")}
                 />
               </label>
               <label>
                 <span className={fieldLabel}>邮箱</span>
                 <input
+                  id="contact-email"
                   name="contactEmail"
                   type="email"
                   maxLength={120}
                   defaultValue={contactEditing?.email ?? ""}
-                  className={input}
+                  className={contactBlocked?.field === "email" ? `${input} ${inputInvalid}` : input}
+                  aria-invalid={contactBlocked?.field === "email" || undefined}
+                  onInput={() => clearContactBlock("email")}
                 />
               </label>
               <label>
                 <span className={fieldLabel}>电话</span>
                 <input
+                  id="contact-phone"
                   name="phone"
                   maxLength={40}
                   defaultValue={contactEditing?.phone ?? ""}
-                  className={input}
+                  className={contactBlocked?.field === "phone" ? `${input} ${inputInvalid}` : input}
+                  aria-invalid={contactBlocked?.field === "phone" || undefined}
+                  onInput={() => clearContactBlock("phone")}
                 />
               </label>
               <label>
@@ -2304,10 +2421,15 @@ export function AccountDetailClient({
               <label>
                 <span className={fieldLabel}>WhatsApp</span>
                 <input
+                  id="contact-whatsapp"
                   name="whatsapp"
                   maxLength={60}
                   defaultValue={contactEditing?.whatsapp ?? ""}
-                  className={input}
+                  className={
+                    contactBlocked?.field === "whatsapp" ? `${input} ${inputInvalid}` : input
+                  }
+                  aria-invalid={contactBlocked?.field === "whatsapp" || undefined}
+                  onInput={() => clearContactBlock("whatsapp")}
                 />
               </label>
               <label className="flex items-start gap-2 sm:col-span-2">
@@ -2362,7 +2484,9 @@ export function AccountDetailClient({
                   <div className="flex items-center gap-3 text-[12px]">
                     <dt className="w-[62px] shrink-0 text-zinc-400">等级</dt>
                     <dd>
-                      <span className={gradeBadge(account.grade)}>{account.grade} 级</span>
+                      <span className={gradeBadge(dictLabel("grade", account.grade))}>
+                        {dictLabel("grade", account.grade)} 级
+                      </span>
                     </dd>
                   </div>
                 ) : null}
@@ -2949,7 +3073,7 @@ export function AccountDetailClient({
                     {formatFileSize(item.sizeBytes)} · {item.uploaderName} ·{" "}
                     {formatDateTime(item.createdAt)}
                   </span>
-                  {canWrite ? (
+                  {canWrite && isL1 ? (
                     <button
                       type="button"
                       className="ml-auto text-[12px] text-rose-500 transition-colors hover:underline disabled:opacity-40"
@@ -3221,7 +3345,7 @@ export function AccountDetailClient({
         <section className={`${card} mt-4`}>
           <div className={cardHead}>
             <h2 className={cardTitle}>修改历史</h2>
-            <span className={meta}>最多 50 条</span>
+            <span className={meta}>共 {historyTotal} 条 · 每页 50 条</span>
           </div>
           {!canAuditRead ? (
             <EmptyState>当前账号没有审计查看权限，无法查看修改历史。</EmptyState>
@@ -3236,8 +3360,8 @@ export function AccountDetailClient({
                 return (
                   <li key={`${entry.createdAt}-${index}`} className="py-3 first:pt-0 last:pb-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13px] font-semibold text-zinc-900">
-                        {ACTION_LABEL[entry.action] ?? entry.action}
+                      <span className="text-[13px] font-semibold text-zinc-900" title={entry.action}>
+                        {auditActionLabel(entry.action)}
                       </span>
                       <span className={meta}>
                         {entry.actorName} · {formatDateTime(entry.createdAt)}
@@ -3260,6 +3384,20 @@ export function AccountDetailClient({
               })}
             </ul>
           )}
+          {canAuditRead && historyPageCount > 1 ? (
+            <Pagination
+              className="mt-4"
+              variant="numbered"
+              page={historyPage}
+              pageCount={historyPageCount}
+              summary={`共 ${historyTotal} 条`}
+              onPageChange={(next) => {
+                router.push(`/crm/archives/${account.id}?tab=history&hpage=${next}`, {
+                  scroll: false,
+                });
+              }}
+            />
+          ) : null}
         </section>
       ) : null}
 
@@ -3390,7 +3528,7 @@ export function AccountDetailClient({
                     <button
                       type="button"
                       className="shrink-0 text-[12px] text-rose-500 transition-colors hover:underline disabled:opacity-40"
-                      onClick={() => handleUnshare(share.id)}
+                      onClick={() => setPendingUnshare(share)}
                       disabled={pending}
                     >
                       撤销
@@ -3406,6 +3544,31 @@ export function AccountDetailClient({
           </p>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={pendingUnshare !== null}
+        title="撤销共享"
+        description={
+          pendingUnshare
+            ? `确认撤销对「${pendingUnshare.granteeName}」的只读共享？撤销后对方将不能再查看该客户档案。`
+            : ""
+        }
+        confirmLabel="撤销共享"
+        danger
+        pending={pending}
+        onConfirm={() => {
+          const target = pendingUnshare;
+          setPendingUnshare(null);
+          if (target) {
+            handleUnshare(target.id);
+          }
+        }}
+        onCancel={() => {
+          if (!pending) {
+            setPendingUnshare(null);
+          }
+        }}
+      />
 
       <ConfirmDialog
         open={pendingDocument !== null}
@@ -3773,6 +3936,9 @@ export function AccountDetailClient({
                             {row.concat ? (
                               <span className="ml-1.5 text-[10px] font-normal text-zinc-400">长文本</span>
                             ) : null}
+                            {row.kind === "contact" ? (
+                              <span className="ml-1.5 text-[10px] font-normal text-zinc-400">电话 + 邮箱</span>
+                            ) : null}
                           </span>
                           {row.conflict ? (
                             <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">
@@ -3823,6 +3989,15 @@ export function AccountDetailClient({
                           >
                             {supplement ? "补充到主档案" : "采用被合并"}
                           </MergeChoiceChip>
+                          {row.kind === "contact" ? (
+                            <MergeChoiceChip
+                              active={choice === "keep_both"}
+                              disabled={!row.mergedValue.trim()}
+                              onClick={() => chooseMergeValue(row.key, "keep_both")}
+                            >
+                              两者都保留
+                            </MergeChoiceChip>
+                          ) : null}
                           {row.concat ? (
                             <MergeChoiceChip
                               active={choice === "concat"}
@@ -3874,6 +4049,56 @@ export function AccountDetailClient({
           }
         }}
       />
+
+      {/* 编辑档案强提醒：确认后带 confirmWarnings 重新提交 */}
+      <ConfirmDialog
+        open={editWarning !== null}
+        title="发现疑似重复"
+        description="以下为提醒信号，确认后仍会保存；如确为同一客户，请取消并改用客户合并。"
+        confirmLabel="确认继续"
+        pending={pending}
+        onCancel={() => setEditWarning(null)}
+        onConfirm={() => {
+          const pendingEdit = editWarning;
+          setEditWarning(null);
+          if (pendingEdit) {
+            submitEdit(pendingEdit.fields, pendingEdit.socialLinks, true);
+          }
+        }}
+      >
+        {editWarning ? (
+          <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-zinc-600">
+            {editWarning.warnings.map((item, index) => (
+              <li key={`${item.reason}-${index}`}>{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
+
+      {/* 联系人强提醒：确认后带 confirmWarnings 重新提交 */}
+      <ConfirmDialog
+        open={contactWarning !== null}
+        title="发现疑似重复"
+        description="以下为提醒信号，确认后仍会保存联系人；如确为同一客户，请取消并改用客户合并。"
+        confirmLabel="确认继续"
+        pending={pending}
+        onCancel={() => setContactWarning(null)}
+        onConfirm={() => {
+          const pendingContact = contactWarning;
+          setContactWarning(null);
+          if (pendingContact) {
+            submitContact(pendingContact.payload, pendingContact.contactId, true);
+          }
+        }}
+      >
+        {contactWarning ? (
+          <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-zinc-600">
+            {contactWarning.warnings.map((item, index) => (
+              <li key={`${item.reason}-${index}`}>{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

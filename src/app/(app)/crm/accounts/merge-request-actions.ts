@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import { invalidateShellBellCounts } from "@/lib/bell-counts";
 import {
   buildMergeChanges,
   sanitizeMergeChoices,
@@ -13,6 +14,11 @@ import {
   type MergeStats,
   type MergeTransferCounts,
 } from "@/lib/crm/account-merge";
+import {
+  REJECT_REASON_REQUIRED_MESSAGE,
+  clampRejectReason,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 import { loadMergeSnapshots } from "@/lib/crm/merge-snapshot";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
@@ -250,9 +256,13 @@ export async function decideMergeRequest(input: {
 
   try {
     const requestId = typeof input.requestId === "string" ? input.requestId.trim() : "";
-    const note = typeof input.note === "string" ? input.note.trim().slice(0, 200) : "";
+    const note = typeof input.note === "string" ? clampRejectReason(input.note) : "";
     if (!requestId) {
       throw new Error("缺少申请标识");
+    }
+    // 驳回原因必填：与审批中心四类审批的客户端校验保持一致，避免绕过界面直接调用
+    if (!approve && !isRejectReasonFilled(note)) {
+      return { ok: false, message: REJECT_REASON_REQUIRED_MESSAGE };
     }
 
     const session = await requireSession();
@@ -293,6 +303,9 @@ export async function decideMergeRequest(input: {
       sourceId = result.source_id;
       targetId = result.target_id;
       const stats: MergeStats = result.result ?? {};
+      // 摘要优先展示客户名称，编码仅作兜底
+      stats.source_name = row.source_name;
+      stats.target_name = row.target_name;
       const requesterLabel = `${row.requester_name?.trim() || "申请人"}（${result.requester_level}）`;
       const approvalLine = {
         field: "approval",
@@ -340,6 +353,7 @@ export async function decideMergeRequest(input: {
     revalidatePath("/crm/accounts");
     revalidatePath("/crm/archives");
     revalidatePath("/me/approvals");
+    invalidateShellBellCounts();
     if (sourceId) revalidatePath(`/crm/archives/${sourceId}`);
     if (targetId) revalidatePath(`/crm/archives/${targetId}`);
 

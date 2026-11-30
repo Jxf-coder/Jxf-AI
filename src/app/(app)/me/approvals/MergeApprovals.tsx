@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
+import { Alert } from "@/components/ui/alert";
 import { Modal } from "@/components/ui/modal";
-import { NoticeBar } from "@/components/ui/notice-bar";
+import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import {
   MERGE_TRANSFER_LABELS,
@@ -12,6 +13,11 @@ import {
   type MergeChoice,
   type MergeRequestDetail,
 } from "@/lib/crm/account-merge";
+import {
+  REJECT_REASON_MAX_LENGTH,
+  REJECT_REASON_REQUIRED_MESSAGE,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 
 import { decideMergeRequest, loadMergeRequest } from "@/app/(app)/crm/accounts/merge-request-actions";
 
@@ -45,7 +51,6 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   function openRequest(requestId: string) {
     setOpenId(requestId);
@@ -78,10 +83,13 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
     if (!openId) {
       return;
     }
+    if (!approve && !isRejectReasonFilled(note)) {
+      return;
+    }
     const requestId = openId;
     startTransition(async () => {
       const result = await decideMergeRequest({ requestId, approve, note });
-      setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setOpenId(null);
         setDetail(null);
@@ -91,6 +99,7 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
     });
   }
 
+  // 列表清空后即卸载，处理结果由全局 toast 承接
   if (requests.length === 0) {
     return null;
   }
@@ -110,14 +119,9 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
 
   return (
     <div>
-      {notice ? (
-        <NoticeBar kind={notice.kind} onClose={() => setNotice(null)}>
-          {notice.text}
-        </NoticeBar>
-      ) : null}
-
-      <section className="settings-group">
-        <h2 className="settings-group-title">合并申请（{requests.length}）</h2>
+      {requests.length > 0 ? (
+        <section className="settings-group">
+          <h2 className="settings-group-title">合并申请（{requests.length}）</h2>
         {requests.map((item) => (
           <div className="settings-card" key={item.id}>
             <div className="settings-row">
@@ -162,7 +166,8 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
             </div>
           </div>
         ))}
-      </section>
+        </section>
+      ) : null}
 
       <Modal
         open={openId !== null}
@@ -179,7 +184,7 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
               type="button"
               className={btnGhost}
               onClick={() => decide(false)}
-              disabled={pending || !detail?.canDecide}
+              disabled={pending || !detail?.canDecide || !isRejectReasonFilled(note)}
             >
               {pending ? "处理中…" : "驳回申请"}
             </button>
@@ -246,7 +251,9 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
                         ? [row.mainValue, row.mergedValue]
                             .filter((value) => value.trim().length > 0)
                             .join("\n\n")
-                        : row.mergedValue;
+                        : choice === "keep_both"
+                          ? `${row.mainValue || "空"}（主档案保留）+ 另建次要联系人：${row.mergedValue || "空"}`
+                          : row.mergedValue;
                     return (
                       <li
                         key={row.key}
@@ -255,7 +262,11 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
                         <p className="text-[12px] font-medium text-zinc-800">
                           {row.label}
                           <span className="ml-1.5 rounded-full bg-apple-canvas px-1.5 py-0.5 text-[10px] font-normal text-zinc-500">
-                            {choice === "concat" ? "合并拼接" : "采用被合并档案"}
+                            {choice === "concat"
+                              ? "合并拼接"
+                              : choice === "keep_both"
+                                ? "两者都保留"
+                                : "采用被合并档案"}
                           </span>
                         </p>
                         <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-[11.5px] text-zinc-500">
@@ -297,15 +308,21 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
             ) : null}
 
             <label className="block">
-              <span className={fieldLabel}>审批意见（选填，驳回时建议填写）</span>
+              <span className={fieldLabel}>审批意见（通过选填；驳回必填，最多 200 字）</span>
               <input
                 className={input}
                 value={note}
-                maxLength={200}
+                maxLength={REJECT_REASON_MAX_LENGTH}
                 onChange={(event) => setNote(event.target.value)}
                 placeholder="如：确认为同一集团重复建档"
               />
             </label>
+
+            {isRejectReasonFilled(note) ? null : (
+              <Alert variant="inline" tone="warning" className="mb-0">
+                {REJECT_REASON_REQUIRED_MESSAGE}
+              </Alert>
+            )}
 
             {!detail.canDecide ? (
               <p className={emptyState}>当前账号不能审批这条申请。</p>

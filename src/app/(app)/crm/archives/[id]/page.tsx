@@ -17,6 +17,9 @@ import type { CustomerProductRow, ProductOption } from "./AccountProductsTab";
 
 export const dynamic = "force-dynamic";
 
+/** 修改历史单页条数：与审计中心保持一致的 50 条/页 */
+const HISTORY_PAGE_SIZE = 50;
+
 interface AccountQueryRow {
   id: string;
   code: string;
@@ -257,8 +260,13 @@ export default async function CrmArchiveDetailPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
+  const query = await searchParams;
   // URL 参数与页签唯一数据源对齐；缺失或非法时回落到「档案」
-  const tab = normalizeArchiveTab((await searchParams).tab);
+  const tab = normalizeArchiveTab(query.tab);
+  // 修改历史按页读取，单页 50 条；页码非法时回落第 1 页
+  const requestedHistoryPage = Number.parseInt(String(query.hpage ?? ""), 10);
+  const historyRequestedPage =
+    Number.isFinite(requestedHistoryPage) && requestedHistoryPage > 0 ? requestedHistoryPage : 1;
   // 只有档案与联系记录会打开「写邮件」抽屉，其余页签不需要邮箱与素材
   const needsMail = tab === "profile" || tab === "interactions";
   const session = await requireSession();
@@ -304,19 +312,35 @@ export default async function CrmArchiveDetailPage({
     );
     // 修改历史读取 audit_events，必须与审计中心的 audit:read 口径一致
     const canAuditRead = permissions.grants.has("audit:read");
-    const history = canAuditRead && tab === "history"
-      ? await client.query<HistoryQueryRow>(
-          `select e.action, u.name as actor_name, e.payload, e.created_at
-             from audit_events e
-             left join users u on u.id = e.actor_user_id
-            where e.tenant_id = $1
-              and e.target_type = 'crm_account'
-              and e.target_id = $2
-            order by e.created_at desc
-            limit 50`,
-          [context.tenantId, id],
-        )
-      : { rows: [] as HistoryQueryRow[] };
+    let historyTotal = 0;
+    let historyPage = 1;
+    let historyPageCount = 1;
+    let historyRows: HistoryQueryRow[] = [];
+    if (canAuditRead && tab === "history") {
+      const counted = await client.query<{ total: number }>(
+        `select count(*)::int as total
+           from audit_events e
+          where e.tenant_id = $1
+            and e.target_type = 'crm_account'
+            and e.target_id = $2`,
+        [context.tenantId, id],
+      );
+      historyTotal = counted.rows[0]?.total ?? 0;
+      historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
+      historyPage = Math.min(historyRequestedPage, historyPageCount);
+      const rows = await client.query<HistoryQueryRow>(
+        `select e.action, u.name as actor_name, e.payload, e.created_at
+           from audit_events e
+           left join users u on u.id = e.actor_user_id
+          where e.tenant_id = $1
+            and e.target_type = 'crm_account'
+            and e.target_id = $2
+          order by e.created_at desc, e.id desc
+          limit $3 offset $4`,
+        [context.tenantId, id, HISTORY_PAGE_SIZE, (historyPage - 1) * HISTORY_PAGE_SIZE],
+      );
+      historyRows = rows.rows;
+    }
     const mergeCandidates = permissions.grants.has("crm:merge") && tab === "profile"
       ? await client.query<{ id: string; code: string; name: string }>(
           `select id, code, name
@@ -666,7 +690,10 @@ export default async function CrmArchiveDetailPage({
     return {
       account,
       contacts: contacts.rows,
-      history: history.rows,
+      history: historyRows,
+      historyTotal,
+      historyPage,
+      historyPageCount,
       canWrite: canWriteRecord,
       canMerge: permissions.grants.has("crm:merge"),
       canShare,
@@ -832,6 +859,9 @@ export default async function CrmArchiveDetailPage({
       account={account}
       contacts={contacts}
       history={history}
+      historyTotal={data.historyTotal}
+      historyPage={data.historyPage}
+      historyPageCount={data.historyPageCount}
       interactions={interactions}
       interactionTotal={data.interactionTotal}
       documents={documents}
