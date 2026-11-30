@@ -42,6 +42,7 @@ import { Client } from "pg";
 import { checkConnectorsAsOwner, sendHealthWebhook } from "../src/lib/mcp/health.ts";
 import { resolveUserContext } from "../src/lib/db/user-context.ts";
 import { generateCrmReminders } from "../src/lib/crm/reminders.ts";
+import { deliverPendingCrmReminders } from "../src/lib/crm/reminder-delivery.ts";
 import {
   recoverStaleMailBackfillTasks,
   runMailBackfillTick,
@@ -360,18 +361,33 @@ async function runMailReminder(client) {
   }
 }
 
-/** CRM 提醒生成：把规则命中的邮件、应收与跟进计划落成提醒实例 */
+/** CRM 提醒：生成/收口/升级后，把未外发提醒交给通知渠道（夜间自动顺延） */
 async function runCrmReminders(client) {
   const startedAt = Date.now();
   try {
     const summary = await generateCrmReminders(client);
+    const delivery = await deliverPendingCrmReminders(client);
     const created =
-      summary.mailNoReply + summary.receivableDue + summary.nextFollowDue;
-    if (created + summary.escalated + summary.resolved > 0) {
+      summary.mailNoReply +
+      summary.receivableDue +
+      summary.nextFollowDue +
+      summary.noFollowup +
+      summary.silent +
+      summary.quoteNoResponse +
+      summary.protectionExpiring +
+      summary.sampleNoFeedback +
+      summary.campaignBounceRate +
+      summary.keyPendingTimeout;
+    if (created + summary.escalated + summary.resolved + delivery.delivered > 0) {
       log("CRM 提醒生成", {
         created,
         escalated: summary.escalated,
         resolved: summary.resolved,
+        delivered: delivery.delivered,
+        urged: delivery.urged,
+        delivery_groups: delivery.groups,
+        delivery_failed: delivery.failed,
+        quiet_hours: delivery.quietHours,
         duration_ms: Date.now() - startedAt,
       });
     }

@@ -14,6 +14,7 @@
     "seed": "node --env-file=.env --import tsx db/seed/dev.ts",
     "test:rls": "node --env-file=.env scripts/test-rls.mjs",
     "test:crm": "node --env-file=.env scripts/test-crm-base.mjs",
+    "test:crm-reminders": "node --env-file=.env --import tsx scripts/test-crm-reminders.mjs",
     "test:mail-rls": "node --env-file=.env scripts/test-mail-rls.mjs",
     "test:trade-product-rls": "node --env-file=.env scripts/test-trade-product-rls.mjs",
     "test:trade-quote-rls": "node --env-file=.env scripts/test-trade-quote-rls.mjs",

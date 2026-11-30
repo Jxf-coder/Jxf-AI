@@ -13,14 +13,18 @@ import {
 } from "../src/lib/notifications/config.ts";
 import {
   buildChannelTest,
+  buildCrmReminder,
   buildHealthAlert,
   buildOpsFailure,
   buildPipelineFailure,
   renderFeishuCard,
   renderWecomMarkdown,
+  SUBSCRIPTION_EVENT_LABELS,
+  SUBSCRIPTION_EVENTS,
   toEmailMessage,
 } from "../src/lib/notifications/content.ts";
 import { dispatchNotification } from "../src/lib/notifications/events.ts";
+import { crmLocalHour, isQuietHour } from "../src/lib/crm/reminder-delivery.ts";
 import { buildFeishuPayload, feishuSign } from "../src/lib/notifications/feishu.ts";
 import { sendNotification } from "../src/lib/notifications/mailer.ts";
 import {
@@ -183,6 +187,40 @@ async function main() {
     );
     const unsigned = buildFeishuPayload(healthContent, null);
     check("未配置签名时不带 sign", unsigned.sign === undefined && unsigned.timestamp === undefined);
+
+    // 0b. CRM 提醒事件与免打扰口径
+    check(
+      "订阅事件包含 CRM 提醒",
+      SUBSCRIPTION_EVENTS.includes("crm_reminder") &&
+        SUBSCRIPTION_EVENT_LABELS.crm_reminder.includes("CRM"),
+    );
+    const crmContent = buildCrmReminder({
+      items: [
+        { ruleLabel: "重点池候选待确认超时", summary: "客户 A 待确认", severity: "critical" },
+        { ruleLabel: "客户长期沉默", summary: "客户 B 30 天无互动", severity: "normal" },
+      ],
+    });
+    check(
+      "CRM 提醒模板包含聚合条数与路径",
+      crmContent.event === "crm_reminder" &&
+        crmContent.title.includes("2") &&
+        crmContent.severity === "error" &&
+        crmContent.path === "/crm/reminders" &&
+        crmContent.fields.length === 2,
+    );
+    check(
+      "免打扰窗口 20:00–09:00",
+      isQuietHour(19) === false &&
+        isQuietHour(20) === true &&
+        isQuietHour(0) === true &&
+        isQuietHour(8) === true &&
+        isQuietHour(9) === false,
+    );
+    check(
+      "按 Asia/Shanghai 计算小时",
+      crmLocalHour(new Date("2026-11-30T14:00:00.000Z")) === 22 &&
+        crmLocalHour(new Date("2026-11-30T02:00:00.000Z")) === 10,
+    );
 
     // 1. 默认关闭时安静跳过
     await saveNotificationSettings(l1, {
