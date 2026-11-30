@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T07:36:08Z",
+  "updated_at": "2026-11-30T08:14:49Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "bf2487732de0d1cc9488bd3bde0b36250093da1bfb74d8de089246be2075fffc",
-      "size": 403274,
-      "normalized_sha256": "bf2487732de0d1cc9488bd3bde0b36250093da1bfb74d8de089246be2075fffc"
+      "sha256": "953cdf791e4ae179b7fd35b53fc63c8534084d89df741ee8debf0e5ee4a1d178",
+      "size": 403664,
+      "normalized_sha256": "953cdf791e4ae179b7fd35b53fc63c8534084d89df741ee8debf0e5ee4a1d178"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -2056,9 +2056,9 @@
     },
     "scripts/ui-duplication-baseline.json": {
       "role": "index",
-      "sha256": "4979682d3920ecd4b7f8ee0cb3bd6d14ccdb40a80c6cd813b90442d3a6efa474",
+      "sha256": "eb58d15fe136404331d0fa25ad4557e4494149baff2c1308097fcf3e7a9ae32d",
       "size": 442,
-      "normalized_sha256": "4979682d3920ecd4b7f8ee0cb3bd6d14ccdb40a80c6cd813b90442d3a6efa474"
+      "normalized_sha256": "eb58d15fe136404331d0fa25ad4557e4494149baff2c1308097fcf3e7a9ae32d"
     },
     "scripts/upgrade.mjs": {
       "role": "index",
@@ -4180,9 +4180,9 @@
     },
     "src/components/shell/CommandPalette.tsx": {
       "role": "index",
-      "sha256": "e5480ef3bdad0681998158b97c24384535721a881d79e769ad09c46fc0e97f39",
-      "size": 6414,
-      "normalized_sha256": "e5480ef3bdad0681998158b97c24384535721a881d79e769ad09c46fc0e97f39"
+      "sha256": "39e06cf653255f140d5181342f0d5fb0b3f0fe8cabb93fce773a212d02563eeb",
+      "size": 6375,
+      "normalized_sha256": "39e06cf653255f140d5181342f0d5fb0b3f0fe8cabb93fce773a212d02563eeb"
     },
     "src/components/shell/DepartmentSwitcher.tsx": {
       "role": "index",
@@ -4204,9 +4204,9 @@
     },
     "src/components/shell/Shell.tsx": {
       "role": "index",
-      "sha256": "ccc9b7ba8a609e5d22a7d79b941b30ecf13f9197590128446a4ad2e81fbbf0b4",
-      "size": 11796,
-      "normalized_sha256": "ccc9b7ba8a609e5d22a7d79b941b30ecf13f9197590128446a4ad2e81fbbf0b4"
+      "sha256": "e82f3d9f4b1c1ec9c2333aa33646be346284a054ce32ebbb0a73b4bafac2c845",
+      "size": 11644,
+      "normalized_sha256": "e82f3d9f4b1c1ec9c2333aa33646be346284a054ce32ebbb0a73b4bafac2c845"
     },
     "src/components/ui/alert.tsx": {
       "role": "index",
