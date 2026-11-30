@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { confirmField } from "@/components/knowledge/tokens";
 
 import {
   addMember,
@@ -505,7 +506,7 @@ export function MembersTab({
           setTransferToUserId("");
         }}
       >
-        <label className="confirm-field">
+        <label className={confirmField}>
           转交给
           <Select
             className="transfer-select"

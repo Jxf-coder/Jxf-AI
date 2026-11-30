@@ -77,6 +77,9 @@ export const fieldLabel = "mb-1.5 block text-[11px] font-semibold uppercase trac
  */
 export const input = "ui-control w-full";
 export const inputInline = "ui-control";
+/** 确认弹窗内的补充输入（如驳回原因）：小号次要文字标签 + 控件纵向排列 */
+export const confirmField =
+  "mt-3.5 grid gap-1.5 text-[0.75rem] text-[color:var(--text-secondary)]";
 /** 查重硬拦截命中时：字段描边转红，错误原因统一显示在弹窗底部按钮左侧 */
 export const inputInvalid = "border-rose-400 ring-2 ring-rose-100";
 export const fileInput =

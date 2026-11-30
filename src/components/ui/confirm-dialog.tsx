@@ -24,6 +24,18 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
+/** 弹层外壳与内容样式：与旧 `.confirm-*` 规则逐值一致 */
+const LAYER = "fixed inset-0 z-dialog flex items-center justify-center p-4";
+const BACKDROP =
+  "absolute inset-0 cursor-default border-0 bg-black/[0.24] p-0 backdrop-blur-[2px] animate-[fade-in_0.16s_ease]";
+const CARD =
+  "relative w-[min(24rem,100%)] rounded-2xl bg-white px-6 py-[1.375rem] " +
+  "shadow-[var(--shadow-pop),var(--hairline)] backdrop-blur-[30px] backdrop-saturate-[1.8] " +
+  "animate-[menu-in_0.16s_ease]";
+const TITLE = "m-0 mb-2 text-[0.9375rem] font-semibold tracking-[-0.01em]";
+const DESC = "m-0 text-[0.8125rem] leading-[1.6] text-[color:var(--text-secondary)]";
+const ACTIONS = "mt-5 flex justify-end gap-2";
+
 /**
  * 全局唯一确认弹窗：替换 window.confirm / window.alert / window.prompt。
  *
@@ -81,10 +93,10 @@ export function ConfirmDialog({
   }
 
   return (
-    <div className="confirm-layer" role="dialog" aria-modal="true" aria-label={title}>
+    <div className={LAYER} role="dialog" aria-modal="true" aria-label={title}>
       <button
         type="button"
-        className="confirm-backdrop"
+        className={BACKDROP}
         aria-label={cancelLabel}
         onClick={() => {
           if (!pending) {
@@ -92,11 +104,11 @@ export function ConfirmDialog({
           }
         }}
       />
-      <div className={cardClassName ? `confirm-card ${cardClassName}` : "confirm-card"}>
-        <h3 className="confirm-title">{title}</h3>
-        {description ? <p className="confirm-desc">{description}</p> : null}
+      <div className={cardClassName ? `${CARD} ${cardClassName}` : CARD}>
+        <h3 className={TITLE}>{title}</h3>
+        {description ? <p className={DESC}>{description}</p> : null}
         {children}
-        <div className="confirm-actions">
+        <div className={ACTIONS}>
           <Button
             type="button"
             variant={cancelVariant}

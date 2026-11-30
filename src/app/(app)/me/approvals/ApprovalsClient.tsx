@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
+import { confirmField, input } from "@/components/knowledge/tokens";
 
 import { approveRemoval, cancelRemoval, rejectRemoval } from "./actions";
 
@@ -216,9 +217,10 @@ export function ApprovalsClient({
         onCancel={() => setDialog(null)}
       >
         {dialog?.action === "reject" ? (
-          <label className="confirm-field">
+          <label className={confirmField}>
             驳回原因
             <textarea
+              className={input}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               maxLength={200}

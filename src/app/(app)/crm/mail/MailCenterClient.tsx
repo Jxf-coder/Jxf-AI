@@ -36,6 +36,7 @@ import {
   btnBlue,
   btnGhost,
   cardSurface,
+  confirmField,
   fieldLabel,
   formGrid,
   headerRow,
@@ -1958,7 +1959,7 @@ export function MailCenterClient({
             : undefined
         }
       >
-        <div className="confirm-field">
+        <div className={confirmField}>
           <p className="font-medium text-zinc-700">检索范围仅限当前邮箱的收件箱：</p>
           <ul className="list-disc space-y-1 pl-4">
             <li>发件人姓名相同；</li>

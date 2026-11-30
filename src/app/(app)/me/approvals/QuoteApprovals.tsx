@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
+import { confirmField, input } from "@/components/knowledge/tokens";
 import {
   REJECT_REASON_MAX_LENGTH,
   REJECT_REASON_REQUIRED_MESSAGE,
@@ -164,9 +165,10 @@ export function QuoteApprovals({ requests }: { requests: QuoteApprovalItem[] }) 
       >
         {dialog && !dialog.approve ? (
           <>
-            <label className="confirm-field">
+            <label className={confirmField}>
               驳回原因
               <textarea
+                className={input}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 maxLength={REJECT_REASON_MAX_LENGTH}
