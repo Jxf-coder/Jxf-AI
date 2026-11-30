@@ -20,6 +20,8 @@ import { Badge } from "@/components/ui/badge";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import type { PermissionScope, ResolvedPermissions } from "@/types/permission";
 
+import { cardPanel, cardPanelTitle } from "@/components/knowledge/tokens";
+
 interface DepartmentRow {
   id: string;
   name: string;
@@ -178,8 +180,8 @@ export async function MineTab() {
 
   return (
     <div>
-      <div className="card">
-        <h2 className="card-title">我的有效权限</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>我的有效权限</h2>
         {data.effectiveModules.length === 0 ? (
           <p className="hint">当前没有有效权限（可能是账号没有有效任用）。</p>
         ) : (
@@ -203,8 +205,8 @@ export async function MineTab() {
         ) : null}
       </div>
 
-      <div className="card">
-        <h2 className="card-title">权限来源</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>权限来源</h2>
         <dl className="meta-grid">
           <div>
             <div className="meta-label">部门与等级</div>
@@ -314,8 +316,8 @@ export async function MineTab() {
         ) : null}
       </div>
 
-      <div className="card">
-        <h2 className="card-title">当前任用（SET LOCAL 注入值）</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>当前任用（SET LOCAL 注入值）</h2>
         <dl className="meta-grid">
           <div>
             <div className="meta-label">user_id</div>
@@ -365,8 +367,8 @@ export async function MineTab() {
         </p>
       </div>
 
-      <div className="card">
-        <h2 className="card-title">我的有效任用（{context.activeMemberships.length}）</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>我的有效任用（{context.activeMemberships.length}）</h2>
         {context.activeMemberships.length === 0 ? (
           <p className="hint">没有任何有效任用。</p>
         ) : (
@@ -393,8 +395,8 @@ export async function MineTab() {
         )}
       </div>
 
-      <div className="card">
-        <h2 className="card-title">可见部门（{data.departments.length}）</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>可见部门（{data.departments.length}）</h2>
         {data.departments.length === 0 ? (
           <p className="hint">0 行。</p>
         ) : (
@@ -415,8 +417,8 @@ export async function MineTab() {
         )}
       </div>
 
-      <div className="card">
-        <h2 className="card-title">相关能力入口</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>相关能力入口</h2>
         <p className="hint">
           以下能力不在本页维护，但同样受权限与作用域约束；进入后按各自规则校验。
         </p>

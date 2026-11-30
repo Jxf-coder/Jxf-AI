@@ -2,7 +2,7 @@ import { errorMessage } from "@/lib/logger";
 import { runReadinessChecks, type ReadinessReport } from "@/lib/health";
 import { Badge } from "@/components/ui/badge";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
-import { alertError } from "@/components/knowledge/tokens";
+import { alertError, cardPanel, cardPanelTitle } from "@/components/knowledge/tokens";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +36,8 @@ export default async function HealthPage() {
 
       {report ? (
         <>
-          <section className="card">
-            <h2 className="card-title">实例信息</h2>
+          <section className={cardPanel}>
+            <h2 className={cardPanelTitle}>实例信息</h2>
             <dl className="meta-grid">
               <div>
                 <div className="meta-label">服务</div>
@@ -62,8 +62,8 @@ export default async function HealthPage() {
             </dl>
           </section>
 
-          <section className="card">
-            <h2 className="card-title">依赖检查</h2>
+          <section className={cardPanel}>
+            <h2 className={cardPanelTitle}>依赖检查</h2>
             <table className={TABLE_PRESET_CLASS}>
               <thead>
                 <tr>

@@ -9,6 +9,8 @@ import { PERMISSION_SCOPE_LABEL, isPermissionScope } from "@/lib/permissions/sco
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
+import { cardPanel, cardPanelTitle } from "@/components/knowledge/tokens";
+
 import { RiskBadge } from "./parts";
 
 interface PersonalGrant {
@@ -113,8 +115,8 @@ export async function TeamPermissionsTab() {
         只读视图：范围为当前部门及其子部门；数据范围例外与资源共享仅显示数量，不展示明细。
       </Alert>
 
-      <div className="card">
-        <h2 className="card-title">部门成员权限（{result.rows.length}）</h2>
+      <div className={cardPanel}>
+        <h2 className={cardPanelTitle}>部门成员权限（{result.rows.length}）</h2>
         <p className="hint">「模板 N 项」为该角色模板允许的节点数；展开可查看个人覆盖明细。</p>
         <ul className="audit-list">
           {result.rows.map((row) => {

@@ -10,7 +10,7 @@ import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { confirmField } from "@/components/knowledge/tokens";
+import { cardPanel, confirmField } from "@/components/knowledge/tokens";
 
 import {
   addMember,
@@ -366,7 +366,7 @@ export function MembersTab({
         </Button>
       </div>
 
-      <div className="card">
+      <div className={cardPanel}>
         {filtered.length === 0 ? (
           <p className="hint">没有匹配的员工。</p>
         ) : (

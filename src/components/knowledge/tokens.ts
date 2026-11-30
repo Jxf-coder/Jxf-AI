@@ -53,6 +53,15 @@ export const cardDesc = "mb-4 text-[13px] leading-relaxed text-zinc-500";
 export const divider = "my-4 h-px bg-black/[0.04]";
 
 /**
+ * 旧 `.card` 页面面板（健康检查 / 权限中心 / 组织架构的整块内容区）：
+ * 复用 cardSurface 外壳，保留原有的 1.375rem/1.5rem 内边距与 1.125rem 下边距。
+ */
+export const cardPanel = `${cardSurface} mb-[1.125rem] px-6 py-[1.375rem]`;
+export const cardPanelTitle =
+  "mb-3.5 text-base font-semibold tracking-[-0.01em] text-[color:var(--text)]";
+export const cardPanelDivider = "my-[1.125rem] h-px bg-[var(--separator)]";
+
+/**
  * 数据表格：统一面板内用发丝线分隔同级行（`divide-y`），悬停只提亮底色。
  * 行不位移、不加边框，避免把"可读表格"变成"碎片卡片墙"。
  */

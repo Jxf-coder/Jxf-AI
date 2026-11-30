@@ -4,7 +4,12 @@ import Link from "next/link";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs } from "@/components/ui/tabs";
-import { alertError } from "@/components/knowledge/tokens";
+import {
+  alertError,
+  cardPanel,
+  cardPanelDivider,
+  cardPanelTitle,
+} from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { listCompanyLetterheads, type CompanyLetterhead } from "@/lib/crm/letterheads";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -244,8 +249,8 @@ export default async function OrganizationPage({
           />
         ) : (
           <>
-            <div className="card">
-              <h2 className="card-title">部门与在职员工</h2>
+            <div className={cardPanel}>
+              <h2 className={cardPanelTitle}>部门与在职员工</h2>
               {data.departments.length === 0 ? (
                 <p className="hint">没有可见部门（可能是权限不足，或尚未创建）。</p>
               ) : (
@@ -254,8 +259,8 @@ export default async function OrganizationPage({
             </div>
 
             <div className="two-column">
-              <div className="card">
-                <h2 className="card-title">新建部门</h2>
+              <div className={cardPanel}>
+                <h2 className={cardPanelTitle}>新建部门</h2>
                 {!data.canManageOrg ? (
                   <p className="hint">需要「管理组织架构」权限。</p>
                 ) : (
@@ -283,9 +288,9 @@ export default async function OrganizationPage({
                       </Button>
                     </form>
 
-                    <div className="card-divider" />
+                    <div className={cardPanelDivider} />
 
-                    <h2 className="card-title">管理部门</h2>
+                    <h2 className={cardPanelTitle}>管理部门</h2>
                     <form action={updateDepartment} className="form-grid">
                       <label>
                         选择部门
