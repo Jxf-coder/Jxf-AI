@@ -105,7 +105,7 @@ const ITEMS: NavGroup[] = [
   { label: "设置", href: "/crm/settings" },
 ];
 
-export function CrmTabs() {
+export function CrmTabs({ canMergeArchive = false }: { canMergeArchive?: boolean }) {
   const pathname = usePathname();
   const { can } = usePermission();
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -147,6 +147,16 @@ export function CrmTabs() {
     }
     if (item.label === "统计" && !canStats) {
       return [];
+    }
+    if (item.label === "客户") {
+      return [
+        {
+          ...item,
+          items: canMergeArchive
+            ? [...(item.items ?? []), { href: "/crm/accounts/merged", label: "已合并档案核对" }]
+            : (item.items ?? []),
+        },
+      ];
     }
     if (!item.items || (item.label !== "邮件" && item.label !== "提醒")) {
       return [item];

@@ -4,6 +4,12 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import { invalidateShellBellCounts } from "@/lib/bell-counts";
+import {
+  REJECT_REASON_REQUIRED_MESSAGE,
+  clampRejectReason,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 import { collectOutwardChineseIssues, outwardChineseMessage } from "@/lib/crm/outward-text";
 import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -155,6 +161,8 @@ export async function submitQuoteForApproval(quoteId: string): Promise<QuoteAppr
     });
 
     revalidatePath("/crm/quotes");
+    revalidatePath("/me/approvals");
+    invalidateShellBellCounts();
     const status = typeof data.approval_status === "string" ? data.approval_status : "";
     if (status === "approved") {
       return { ok: true, message: "审批已通过（L1 免审直接生效）" };
@@ -179,6 +187,8 @@ export async function withdrawQuoteApproval(quoteId: string): Promise<QuoteAppro
     });
 
     revalidatePath("/crm/quotes");
+    revalidatePath("/me/approvals");
+    invalidateShellBellCounts();
     return { ok: true, message: "已撤回审批，报价单回到待提交状态" };
   } catch (error) {
     return { ok: false, message: translateApprovalError(error) };
@@ -193,9 +203,9 @@ export async function decideQuoteApproval(
 ): Promise<QuoteApprovalResult> {
   try {
     const id = resolveQuoteId(quoteId);
-    const reason = typeof note === "string" ? note.trim().slice(0, 500) : "";
-    if (!approve && !reason) {
-      return { ok: false, message: "驳回必须填写原因" };
+    const reason = clampRejectReason(typeof note === "string" ? note : "");
+    if (!approve && !isRejectReasonFilled(reason)) {
+      return { ok: false, message: REJECT_REASON_REQUIRED_MESSAGE };
     }
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -206,6 +216,8 @@ export async function decideQuoteApproval(
     });
 
     revalidatePath("/crm/quotes");
+    revalidatePath("/me/approvals");
+    invalidateShellBellCounts();
     return { ok: true, message: approve ? "审批已通过" : "已驳回该报价单" };
   } catch (error) {
     return { ok: false, message: translateApprovalError(error) };

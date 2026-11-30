@@ -19,6 +19,7 @@ import {
   formGrid,
   headerRow,
   input,
+  inputInvalid,
   meta,
   pageSubtitle,
   pageTitle,
@@ -28,11 +29,18 @@ import {
 } from "@/components/knowledge/tokens";
 import { toast } from "@/components/ui/toast";
 import { CRM_DICTIONARY_CODE_MAX, CRM_DICTIONARY_TYPES, crmDictionaryCodePrefix } from "@/lib/crm/dictionary";
+import {
+  DEDUP_DOMAIN_MAX_LENGTH,
+  normalizeDedupDomain,
+  validateDedupDomain,
+} from "@/lib/crm/dedup";
 
 import {
+  deleteDedupDomain,
   deleteDictionaryItem,
   removeHolderCap,
   saveCodeRule,
+  saveDedupDomain,
   saveDictionaryItem,
   saveHolderCap,
   savePoolPolicy,
@@ -80,6 +88,12 @@ export interface SettingsMember {
   id: string;
   name: string;
   departmentName: string;
+}
+
+export interface DedupDomainRow {
+  id: string;
+  domain: string;
+  enabled: boolean;
 }
 
 const CLAIM_MODE_LABEL: Record<string, string> = {
@@ -140,6 +154,7 @@ export function CrmSettingsClient({
   members,
   dictTypes,
   codeRules,
+  dedupDomains,
   canDict,
   canPool,
   canCap,
@@ -151,6 +166,7 @@ export function CrmSettingsClient({
   members: SettingsMember[];
   dictTypes: string[];
   codeRules: CodeRuleRow[];
+  dedupDomains: DedupDomainRow[];
   canDict: boolean;
   canPool: boolean;
   canCap: boolean;
@@ -195,6 +211,59 @@ export function CrmSettingsClient({
   const [codePrefixes, setCodePrefixes] = useState<Record<string, string>>(() =>
     Object.fromEntries(codeRules.map((rule) => [rule.codeType, rule.prefix])),
   );
+
+  /** 免尾缀域名：抽屉、新增输入、错误态与删除确认 */
+  const [dedupSheetOpen, setDedupSheetOpen] = useState(false);
+  const [domainDraft, setDomainDraft] = useState("");
+  const [domainDraftInvalid, setDomainDraftInvalid] = useState(false);
+  const [domainDeleteTarget, setDomainDeleteTarget] = useState<DedupDomainRow | null>(null);
+  const dedupEnabledCount = dedupDomains.filter((item) => item.enabled).length;
+
+  function saveDomain(input: { id?: string; domain: string; enabled: boolean }) {
+    startTransition(async () => {
+      const result = await saveDedupDomain(input);
+      if (!result.ok) {
+        if (!input.id) {
+          setDomainDraftInvalid(true);
+        }
+        toast(result.message, "error");
+        return;
+      }
+      setDomainDraft("");
+      setDomainDraftInvalid(false);
+      toast(result.message);
+      router.refresh();
+    });
+  }
+
+  function addDomain() {
+    const error = validateDedupDomain(domainDraft);
+    if (error) {
+      setDomainDraftInvalid(true);
+      toast(error, "error");
+      return;
+    }
+    saveDomain({ domain: normalizeDedupDomain(domainDraft), enabled: true });
+  }
+
+  function toggleDomain(item: DedupDomainRow) {
+    saveDomain({ id: item.id, domain: item.domain, enabled: !item.enabled });
+  }
+
+  function removeDomain() {
+    const target = domainDeleteTarget;
+    if (!target) {
+      return;
+    }
+    startTransition(async () => {
+      const result = await deleteDedupDomain({ id: target.id });
+      setDomainDeleteTarget(null);
+      toast(result.message, result.ok ? "success" : "error");
+      if (result.ok) {
+        router.refresh();
+      }
+    });
+  }
 
   /** 字典抽屉的滚动锁定与 Esc 收起统一由共享 Drawer（overlay 栈）处理 */
 
@@ -474,7 +543,7 @@ export function CrmSettingsClient({
               <p className={`${meta} mt-2`}>自定义选项是租户级配置，当前账号只有查看权限。</p>
             ) : null}
 
-            {grouped.size === 0 ? (
+            {grouped.size === 0 && dedupDomains.length === 0 ? (
               <p className="mt-3 rounded-2xl border border-dashed border-black/[0.08] bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
                 还没有自定义选项。新增后即可在客户表单中选择。
               </p>
@@ -507,8 +576,31 @@ export function CrmSettingsClient({
                     </div>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setDedupSheetOpen(true)}
+                  aria-haspopup="dialog"
+                  className={`${bentoCard} group text-left ${cardHover} active:scale-[0.995]`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[14px] font-semibold tracking-tight text-zinc-900">
+                        邮箱免尾缀查重
+                      </p>
+                      <p className="mt-1 text-[11px] text-zinc-400">email_dedup_domains</p>
+                    </div>
+                    <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500" />
+                  </div>
+                  <div className="mt-auto flex items-baseline gap-2 pt-6">
+                    <span className="text-[24px] font-semibold tabular-nums tracking-tight text-zinc-900">
+                      {dedupDomains.length}
+                    </span>
+                    <span className="text-[11px] text-zinc-400">项 · {dedupEnabledCount} 启用</span>
+                  </div>
+                </button>
               </div>
             )}
+
           </section>
         ) : null}
 
@@ -880,6 +972,106 @@ export function CrmSettingsClient({
           </Drawer>
       ) : null}
 
+      {dedupSheetOpen ? (
+        <Drawer
+          title={`邮箱免尾缀查重（${dedupDomains.length} 项）`}
+          description="email_dedup_domains"
+          onClose={() => {
+            if (!pending) {
+              setDedupSheetOpen(false);
+              setDomainDraftInvalid(false);
+            }
+          }}
+          pending={pending}
+          size="xs"
+          zClassName="z-drawer"
+          animated
+          shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
+        >
+          <div className="flex items-center justify-between gap-3 px-5 py-3">
+            <p className="text-[11px] text-zinc-500">
+              {dedupEnabledCount} 启用 · {dedupDomains.length - dedupEnabledCount} 停用
+            </p>
+          </div>
+
+          <div className="border-t border-black/[0.05] px-5 py-3">
+            {dictEditable ? (
+              <div className="flex items-end gap-2">
+                <label className="min-w-0 flex-1">
+                  <span className={fieldLabel}>新增域名</span>
+                  <input
+                    className={domainDraftInvalid ? `${input} ${inputInvalid}` : input}
+                    aria-invalid={domainDraftInvalid || undefined}
+                    value={domainDraft}
+                    maxLength={DEDUP_DOMAIN_MAX_LENGTH + 20}
+                    onChange={(event) => {
+                      setDomainDraft(event.target.value);
+                      setDomainDraftInvalid(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addDomain();
+                      }
+                    }}
+                    placeholder="如 gmail.com，可粘贴 https://gmail.com/"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className={btnBlue}
+                  onClick={addDomain}
+                  disabled={pending || !domainDraft.trim()}
+                >
+                  添加
+                </button>
+              </div>
+            ) : (
+              <p className={meta}>免尾缀清单是租户级配置，当前账号只有查看权限。</p>
+            )}
+            <p className={`${meta} mt-2`}>
+              这些公共邮箱域不参与跨客户查重；企业域仍会硬拦截。停用或删除后重新参与查重，历史数据不受影响。
+            </p>
+          </div>
+
+          <ul className="flex-1 divide-y divide-black/[0.04] overflow-y-auto border-t border-black/[0.05]">
+            {dedupDomains.length === 0 ? (
+              <li className="px-5 py-12 text-center text-[12px] text-zinc-500">
+                清单为空：所有邮箱域都会参与查重。
+              </li>
+            ) : (
+              dedupDomains.map((item) => (
+                <li key={item.id} className="flex items-center gap-3 px-5 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] text-zinc-900">{item.domain}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                      {item.enabled ? "启用 · 不参与查重" : "停用 · 参与查重"}
+                    </p>
+                  </div>
+                  <Switch
+                    checked={item.enabled}
+                    onChange={() => toggleDomain(item)}
+                    disabled={!dictEditable || pending}
+                    label={`${item.enabled ? "停用" : "启用"} ${item.domain}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDomainDraftInvalid(false);
+                      setDomainDeleteTarget(item);
+                    }}
+                    disabled={!dictEditable || pending}
+                    className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                  >
+                    删除
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        </Drawer>
+      ) : null}
+
       <Modal
         open={policyDialog !== null}
         title={`${policyDialog?.departmentName ?? ""} · 公共池策略`}
@@ -1085,6 +1277,22 @@ export function CrmSettingsClient({
           <p className="mt-1 text-[12px] leading-relaxed text-rose-600">{inline}</p>
         ) : null}
       </ConfirmDialog>
+
+      {/* 免尾缀域名删除：删除后该域名邮箱重新参与查重 */}
+      <ConfirmDialog
+        open={domainDeleteTarget !== null}
+        title={`删除免尾缀域名「${domainDeleteTarget?.domain ?? ""}」？`}
+        description="删除后来自该域名的邮箱会重新参与跨客户查重，历史数据不受影响。"
+        confirmLabel="删除"
+        danger
+        pending={pending}
+        onConfirm={removeDomain}
+        onCancel={() => {
+          if (!pending) {
+            setDomainDeleteTarget(null);
+          }
+        }}
+      />
 
     </div>
   );

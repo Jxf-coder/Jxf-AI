@@ -62,6 +62,8 @@ import { QuoteHistoryModal } from "./QuoteHistoryModal";
 export interface QuoteListFilters {
   q: string;
   status: string;
+  /** 审批状态筛选：空 = 全部，pending = 待审批 */
+  approval: string;
 }
 
 export interface QuoteListRow {
@@ -283,6 +285,9 @@ export function QuotesClient({
     }
     if (source.status) {
       params.set("status", source.status);
+    }
+    if (source.approval) {
+      params.set("approval", source.approval);
     }
     if (nextPage > 1) {
       params.set("page", String(nextPage));
@@ -696,6 +701,18 @@ export function QuotesClient({
               options={[
                 { value: "", label: "全部状态" },
                 ...STATUS_META.map((item) => ({ value: item.value, label: item.label })),
+              ]}
+            />
+            <Select
+              className="w-36"
+              value={draft.approval}
+              onValueChange={(value) => setDraft((current) => ({ ...current, approval: value }))}
+              options={[
+                { value: "", label: "全部审批状态" },
+                { value: "pending", label: "待审批" },
+                { value: "approved", label: "审批通过" },
+                { value: "rejected", label: "已驳回" },
+                { value: "draft", label: "待提交审批" },
               ]}
             />
             <button

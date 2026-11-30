@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
@@ -108,7 +109,6 @@ export function InboundClient({
   const router = useRouter();
   const [draft, setDraft] = useState(filters);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -127,7 +127,6 @@ export function InboundClient({
   }
 
   async function openEditor(sample: SampleListItem | null) {
-    setNotice(null);
     setEditingId(sample?.id ?? null);
     setEditorOpen(true);
     setBusy(true);
@@ -160,7 +159,7 @@ export function InboundClient({
         setForm(EMPTY_FORM);
       }
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "加载失败" });
+      toast(error instanceof Error ? error.message : "加载失败", "error");
       setEditorOpen(false);
     } finally {
       setBusy(false);
@@ -169,10 +168,9 @@ export function InboundClient({
 
   async function submit() {
     setBusy(true);
-    setNotice(null);
     const result = await saveSample({ id: editingId ?? undefined, ...form });
     setBusy(false);
-    setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    toast(result.message, result.ok ? "success" : "error");
     if (result.ok) {
       setEditorOpen(false);
       router.refresh();
@@ -186,7 +184,7 @@ export function InboundClient({
     setBusy(true);
     const result = await deleteSample(deleteTarget.id);
     setBusy(false);
-    setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    toast(result.message, result.ok ? "success" : "error");
     setDeleteTarget(null);
     if (result.ok) {
       router.refresh();
@@ -276,16 +274,6 @@ export function InboundClient({
             </button>
           </div>
         </form>
-
-        {notice ? (
-          <p
-            className={`mt-3 text-[12px] ${
-              notice.kind === "error" ? "text-rose-600" : "text-emerald-600"
-            }`}
-          >
-            {notice.text}
-          </p>
-        ) : null}
 
         <div className="mt-3 min-w-0 overflow-x-auto">
           <table className="w-full min-w-[1100px] border-collapse">

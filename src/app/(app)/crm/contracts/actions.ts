@@ -6,6 +6,11 @@ import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
+import {
+  REJECT_REASON_REQUIRED_MESSAGE,
+  clampRejectReason,
+  isRejectReasonFilled,
+} from "@/lib/crm/approval-reason";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { PermissionDeniedError, toPermissionMessage } from "@/lib/permissions/guard";
@@ -780,8 +785,9 @@ export async function updateContractStatus(
       throw new Error("状态操作非法");
     }
     // 退回必须写明原因：业务员需要据此修改，空原因会让驳回变成无信息阻断
-    if (action === "reject" && !text(reason, 500)) {
-      throw new Error("退回审批必须填写原因");
+    const rejectReason = clampRejectReason(reason);
+    if (action === "reject" && !isRejectReasonFilled(rejectReason)) {
+      throw new Error(REJECT_REASON_REQUIRED_MESSAGE);
     }
 
     let autoApproved = false;
@@ -855,7 +861,7 @@ export async function updateContractStatus(
                 end,
                 updated_at = now()
           where id = $3 and tenant_id = $6 and status = $2`,
-        [effectiveTo, current.status, id, context.userId, text(reason, 500) || "审批驳回", context.tenantId],
+        [effectiveTo, current.status, id, context.userId, rejectReason || "审批驳回", context.tenantId],
       );
       if (!updated.rowCount) {
         throw new Error("合同状态已变化，请刷新后重试");
@@ -867,7 +873,7 @@ export async function updateContractStatus(
         action: `trade.contract.${action}`,
         targetType: "contract",
         targetId: id,
-        payload: { from: current.status, to: effectiveTo, reason: text(reason, 500) || null },
+        payload: { from: current.status, to: effectiveTo, reason: rejectReason || null },
       });
     });
 

@@ -39,10 +39,12 @@ import {
   formGrid,
   headerRow,
   input,
+  inputInvalid,
   meta,
   pageSubtitle,
   pageTitle,
 } from "@/components/knowledge/tokens";
+import type { DedupWarning } from "@/lib/crm/dedup";
 import type {
   MailAccountOption,
   MailBackfillStatus,
@@ -301,6 +303,10 @@ export function MailCenterClient({
   const [newContactOpen, setNewContactOpen] = useState(false);
   const [newContactName, setNewContactName] = useState("");
   const [newContactEmail, setNewContactEmail] = useState("");
+  /** 查重硬拦截：内联表单在按钮左侧提示并给邮箱红框 */
+  const [newContactError, setNewContactError] = useState("");
+  const [newContactEmailInvalid, setNewContactEmailInvalid] = useState(false);
+  const [newContactWarning, setNewContactWarning] = useState<DedupWarning[] | null>(null);
 
   const [backfillOpen, setBackfillOpen] = useState(Boolean(initialBackfillCrmAccountId));
   const [backfillCustomerId, setBackfillCustomerId] = useState(initialBackfillCrmAccountId);
@@ -866,7 +872,7 @@ export function MailCenterClient({
   }
 
   /** 认领时顺手建档：复用 CRM 的新建联系人动作，写入后直接选中新联系人 */
-  function submitNewContact() {
+  function submitNewContact(confirmWarnings: boolean) {
     if (!claimAccountId) return;
     const name = newContactName.trim();
     if (!name) {
@@ -887,11 +893,28 @@ export function MailCenterClient({
         wechat: "",
         whatsapp: "",
         isPrimary: false,
+        confirmWarnings,
       });
-      toast(result.message, result.ok ? "success" : "error");
       if (!result.ok) {
+        if (result.code === "dedup_warning" && result.warnings?.length) {
+          setNewContactError("");
+          setNewContactEmailInvalid(false);
+          setNewContactWarning(result.warnings);
+          return;
+        }
+        if (result.code === "dedup_block") {
+          setNewContactError(result.message);
+          setNewContactEmailInvalid(true);
+          document.getElementById("mail-new-contact-email")?.focus();
+          return;
+        }
+        setNewContactError(result.message);
+        toast(result.message, "error");
         return;
       }
+      setNewContactError("");
+      setNewContactEmailInvalid(false);
+      toast(result.message);
       const reloaded = await listCrmContacts({ crmAccountId: accountIdForContact });
       if (reloaded.ok) {
         setClaimContacts(reloaded.contacts);
@@ -1718,17 +1741,34 @@ export function MailCenterClient({
                               <label className="min-w-[180px] flex-1">
                                 <span className={fieldLabel}>邮箱</span>
                                 <input
-                                  className={input}
+                                  id="mail-new-contact-email"
+                                  className={
+                                    newContactEmailInvalid ? `${input} ${inputInvalid}` : input
+                                  }
+                                  aria-invalid={newContactEmailInvalid || undefined}
                                   value={newContactEmail}
-                                  onChange={(event) => setNewContactEmail(event.target.value)}
+                                  onChange={(event) => {
+                                    setNewContactEmail(event.target.value);
+                                    setNewContactError("");
+                                    setNewContactEmailInvalid(false);
+                                  }}
                                   maxLength={320}
                                   placeholder="默认填入发件人邮箱"
                                 />
                               </label>
+                              {newContactError ? (
+                                <span className="mr-auto max-w-[240px] text-[11px] leading-relaxed text-rose-600">
+                                  {newContactError}
+                                </span>
+                              ) : null}
                               <button
                                 type="button"
                                 className={btnGhost}
-                                onClick={() => setNewContactOpen(false)}
+                                onClick={() => {
+                                  setNewContactOpen(false);
+                                  setNewContactError("");
+                                  setNewContactEmailInvalid(false);
+                                }}
                                 disabled={pending}
                               >
                                 取消
@@ -1736,7 +1776,7 @@ export function MailCenterClient({
                               <button
                                 type="button"
                                 className={btnBlue}
-                                onClick={submitNewContact}
+                                onClick={() => submitNewContact(false)}
                                 disabled={pending || !newContactName.trim()}
                               >
                                 保存联系人
@@ -1939,6 +1979,28 @@ export function MailCenterClient({
         }}
         onConfirm={() => dangerConfirm?.run()}
       />
+
+      {/* 联系人强提醒：确认后带 confirmWarnings 重新提交 */}
+      <ConfirmDialog
+        open={newContactWarning !== null}
+        title="发现疑似重复"
+        description="以下为提醒信号，确认后仍会保存联系人；如确为同一客户，请取消并改用客户合并。"
+        confirmLabel="确认继续"
+        pending={pending}
+        onCancel={() => setNewContactWarning(null)}
+        onConfirm={() => {
+          setNewContactWarning(null);
+          submitNewContact(true);
+        }}
+      >
+        {newContactWarning ? (
+          <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-zinc-600">
+            {newContactWarning.map((item, index) => (
+              <li key={`${item.reason}-${index}`}>{item.message}</li>
+            ))}
+          </ul>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

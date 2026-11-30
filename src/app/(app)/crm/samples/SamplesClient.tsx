@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   badge,
@@ -173,7 +174,6 @@ export function SamplesClient({
   const router = useRouter();
   const [draft, setDraft] = useState(filters);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -204,7 +204,6 @@ export function SamplesClient({
   }
 
   async function openEditor(id: string | null) {
-    setNotice(null);
     setEditingId(id);
     setEditorOpen(true);
     setBusy(true);
@@ -252,7 +251,7 @@ export function SamplesClient({
         setItems([newItem()]);
       }
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "加载失败" });
+      toast(error instanceof Error ? error.message : "加载失败", "error");
       setEditorOpen(false);
     } finally {
       setBusy(false);
@@ -274,7 +273,6 @@ export function SamplesClient({
 
   async function submit() {
     setBusy(true);
-    setNotice(null);
     const result = await saveSampleShipment({
       id: editingId ?? undefined,
       ...form,
@@ -290,7 +288,7 @@ export function SamplesClient({
       })),
     });
     setBusy(false);
-    setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    toast(result.message, result.ok ? "success" : "error");
     if (result.ok) {
       setEditorOpen(false);
       router.refresh();
@@ -307,7 +305,7 @@ export function SamplesClient({
         ? await deleteSampleShipment(confirm.id)
         : await updateSampleShipmentStatus(confirm.id, confirm.action);
     setBusy(false);
-    setNotice({ kind: result.ok ? "info" : "error", text: result.message });
+    toast(result.message, result.ok ? "success" : "error");
     setConfirm(null);
     if (result.ok) {
       router.refresh();
@@ -411,16 +409,6 @@ export function SamplesClient({
             </button>
           </div>
         </form>
-
-        {notice ? (
-          <p
-            className={`mt-3 text-[12px] ${
-              notice.kind === "error" ? "text-rose-600" : "text-emerald-600"
-            }`}
-          >
-            {notice.text}
-          </p>
-        ) : null}
 
         <div className="mt-3 min-w-0 overflow-x-auto">
           <table className="w-full min-w-[1100px] border-collapse">

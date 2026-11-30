@@ -11,6 +11,8 @@ export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 50;
 const STATUS_VALUES = ["draft", "sent", "accepted", "rejected", "expired", "converted", "archived"];
+/** 审批状态筛选：与 quotes.approval_status 取值一致 */
+const APPROVAL_VALUES = ["draft", "pending", "approved", "rejected"];
 
 interface QuoteRowQuery {
   id: string;
@@ -42,7 +44,8 @@ export default async function CrmQuotesPage({
 }) {
   const raw = await searchParams;
   const status = STATUS_VALUES.includes(single(raw.status)) ? single(raw.status) : "";
-  const filters: QuoteListFilters = { q: single(raw.q), status };
+  const approval = APPROVAL_VALUES.includes(single(raw.approval)) ? single(raw.approval) : "";
+  const filters: QuoteListFilters = { q: single(raw.q), status, approval };
   const page = Math.max(1, Number.parseInt(single(raw.page), 10) || 1);
 
   const session = await requireSession();
@@ -72,6 +75,10 @@ export default async function CrmQuotesPage({
     if (status) {
       values.push(status);
       conditions.push(`q.status = $${values.length}`);
+    }
+    if (filters.approval) {
+      values.push(filters.approval);
+      conditions.push(`q.approval_status = $${values.length}`);
     }
     if (filters.q) {
       values.push(`%${filters.q.replace(/[\\%_]/g, (match) => `\\${match}`)}%`);

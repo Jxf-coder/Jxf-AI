@@ -11,6 +11,7 @@ import {
   crmDictionaryCodePrefix,
   findCrmDictionaryType,
 } from "@/lib/crm/dictionary";
+import { normalizeDedupDomain, validateDedupDomain } from "@/lib/crm/dedup";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -576,5 +577,133 @@ export async function removeHolderCap(input: { userId: string }): Promise<Action
     return { ok: true, message: "已清除个体上限，回落到部门策略" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 免尾缀域名错误：唯一冲突与记录不存在给中文提示，其余交给统一权限文案 */
+function dedupDomainErrorMessage(error: unknown): string {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "23505") {
+    return "该域名已在免尾缀清单中";
+  }
+  if (code === "P0002") {
+    return "域名不存在或已被删除";
+  }
+  return toPermissionMessage(error);
+}
+
+/** 免尾缀域名新增 / 启停：只影响之后的查重，不改历史数据 */
+export async function saveDedupDomain(input: {
+  id?: string;
+  domain: string;
+  enabled: boolean;
+}): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const domain = normalizeDedupDomain(text(input.domain));
+    const invalid = validateDedupDomain(domain);
+    if (invalid) {
+      throw new Error(invalid);
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("邮箱免尾缀清单是租户级配置，只有 L1 可以维护");
+    }
+
+    let savedDomain = domain;
+    let savedEnabled = Boolean(input.enabled);
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      const result = await client.query<{
+        result: { id: string; domain: string; enabled: boolean } | null;
+      }>("select app.crm_dedup_domain_save($1, $2, $3) as result", [
+        text(input.id) || null,
+        domain,
+        Boolean(input.enabled),
+      ]);
+      const saved = result.rows[0]?.result;
+      if (!saved) {
+        throw new Error("保存失败，请稍后重试");
+      }
+      savedDomain = saved.domain;
+      savedEnabled = saved.enabled;
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: input.id ? "crm.dedup_domain_updated" : "crm.dedup_domain_created",
+        targetType: "trade_dedup_domain",
+        targetId: saved.id,
+        payload: { domain: saved.domain, enabled: saved.enabled },
+      });
+    });
+
+    refresh();
+    const message = input.id
+      ? `已${savedEnabled ? "启用" : "停用"} ${savedDomain}`
+      : `已加入免尾缀清单：${savedDomain}`;
+    return { ok: true, message };
+  } catch (error) {
+    return { ok: false, message: dedupDomainErrorMessage(error) };
+  }
+}
+
+/** 删除免尾缀域名：删除后该域名的邮箱重新参与跨客户查重 */
+export async function deleteDedupDomain(input: { id: string }): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const id = text(input.id);
+    if (!id) {
+      throw new Error("缺少域名标识");
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("邮箱免尾缀清单是租户级配置，只有 L1 可以维护");
+    }
+
+    let removedDomain = "";
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      const existing = await client.query<{ domain: string }>(
+        "select domain from trade_dedup_domains where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      const row = existing.rows[0];
+      if (!row) {
+        throw new Error("域名不存在或已被删除");
+      }
+      removedDomain = row.domain;
+
+      await client.query("select app.crm_dedup_domain_delete($1)", [id]);
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "crm.dedup_domain_deleted",
+        targetType: "trade_dedup_domain",
+        targetId: id,
+        payload: { domain: removedDomain },
+      });
+    });
+
+    refresh();
+    return { ok: true, message: `已删除 ${removedDomain}，该域名邮箱将重新参与查重` };
+  } catch (error) {
+    return { ok: false, message: dedupDomainErrorMessage(error) };
   }
 }

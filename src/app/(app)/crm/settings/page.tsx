@@ -8,6 +8,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import {
   CrmSettingsClient,
   type CodeRuleRow,
+  type DedupDomainRow,
   type DictionaryItem,
   type HolderCapRow,
   type PolicyRow,
@@ -26,6 +27,12 @@ const CODE_TYPES: { key: string; label: string; fallback: string }[] = [
 interface CodeRuleQueryRow {
   code_type: string;
   prefix: string;
+}
+
+interface DedupDomainQueryRow {
+  id: string;
+  domain: string;
+  enabled: boolean;
 }
 
 interface DictionaryQueryRow {
@@ -188,6 +195,15 @@ export default async function CrmSettingsPage() {
           [context.tenantId],
         )
       : { rows: [] as CodeRuleQueryRow[] };
+    const dedupDomains = canDict
+      ? await client.query<DedupDomainQueryRow>(
+          `select id, domain, enabled
+             from trade_dedup_domains
+            where tenant_id = $1
+            order by domain`,
+          [context.tenantId],
+        )
+      : { rows: [] as DedupDomainQueryRow[] };
 
     return {
       canDict,
@@ -201,6 +217,7 @@ export default async function CrmSettingsPage() {
       caps: caps.rows,
       members: members.rows,
       codeRules: codeRules.rows,
+      dedupDomains: dedupDomains.rows,
     };
   });
 
@@ -266,6 +283,12 @@ export default async function CrmSettingsPage() {
     configured: ruleByType.has(type.key),
   }));
 
+  const dedupDomains: DedupDomainRow[] = data.dedupDomains.map((row) => ({
+    id: row.id,
+    domain: row.domain,
+    enabled: row.enabled,
+  }));
+
   return (
     <CrmSettingsClient
       dictionaries={dictionaries}
@@ -274,6 +297,7 @@ export default async function CrmSettingsPage() {
       members={members}
       dictTypes={dictTypes}
       codeRules={codeRules}
+      dedupDomains={dedupDomains}
       canDict={data.canDict}
       canPool={data.canPool}
       canCap={data.canCap}

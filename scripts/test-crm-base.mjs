@@ -100,6 +100,7 @@ async function cleanup(owner) {
     await owner.query("delete from data_scope_grants where tenant_id = $1", [tenant]);
     await owner.query("delete from crm_accounts where tenant_id = $1", [tenant]);
     await owner.query("delete from trade_sequences where tenant_id = $1", [tenant]);
+    await owner.query("delete from trade_code_rules where tenant_id = $1", [tenant]);
   }
   await owner.query("delete from audit_events where tenant_id = any($1::uuid[])", [[TENANT, OTHER_TENANT]]);
   await owner.query("delete from department_packs where department_id in (select id from departments where tenant_id = $1)", [TENANT]);
@@ -975,6 +976,22 @@ async function main() {
     return result.rows[0]?.n ?? 0;
   });
 
+  // P3-1（D7=归档即清理）：合并前在源/目标档案上各放一条共享，
+  // 验证合并后共享迁移到主档案、不悬挂在已归档档案上，同成员同能力只保留一条
+  const p31ShareIds = await withClient(OWNER_URL, async (owner) => {
+    const inserted = await owner.query(
+      `insert into resource_shares
+         (tenant_id, resource_type, resource_id, grantee_user_id, capability, granted_by)
+       values
+         ($1, 'crm_account', $2, $3, 'read', $5),
+         ($1, 'crm_account', $2, $4, 'read', $5),
+         ($1, 'crm_account', $6, $3, 'read', $5)
+       returning id`,
+      [TENANT, accounts.ownA, actors.a.userId, actors.b.userId, actors.lead.userId, pool.publicA],
+    );
+    return inserted.rows.map((row) => row.id);
+  });
+
   const mergeResult = await runAs(actors.lead, (client) =>
     client.query("select app.crm_merge_accounts($1, $2, $3) as result", [
       accounts.ownA,
@@ -1027,6 +1044,48 @@ async function main() {
     client.query("select id from crm_accounts where id = $1 and archived_at is null", [accounts.ownA]),
   );
   check("合并后源客户不再出现在列表", listAfterMerge.rowCount === 0, `rowCount=${listAfterMerge.rowCount}`);
+
+  const sharesAfterMerge = await withClient(OWNER_URL, async (owner) => {
+    const orphan = await owner.query(
+      `select count(*)::int as n
+         from resource_shares s
+         join crm_accounts a on a.id = s.resource_id
+        where s.tenant_id = $1 and s.resource_type = 'crm_account' and a.archived_at is not null`,
+      [TENANT],
+    );
+    const target = await owner.query(
+      `select grantee_user_id, capability, count(*)::int as n
+         from resource_shares
+        where tenant_id = $1 and resource_type = 'crm_account' and resource_id = $2
+        group by grantee_user_id, capability`,
+      [TENANT, pool.publicA],
+    );
+    return { orphan: orphan.rows[0]?.n ?? 0, target: target.rows };
+  });
+  const readShareCount = (granteeId) =>
+    sharesAfterMerge.target
+      .filter((row) => row.grantee_user_id === granteeId && row.capability === "read")
+      .reduce((sum, row) => sum + row.n, 0);
+  check(
+    "合并后没有共享悬挂在已归档档案上",
+    sharesAfterMerge.orphan === 0,
+    `orphan=${sharesAfterMerge.orphan}`,
+  );
+  check(
+    "源档案共享迁移到目标档案",
+    readShareCount(actors.b.userId) === 1,
+    `count=${readShareCount(actors.b.userId)}`,
+  );
+  check(
+    "目标已有同成员同能力共享时只保留一条",
+    readShareCount(actors.a.userId) === 1,
+    `count=${readShareCount(actors.a.userId)}`,
+  );
+
+  // 清理本组共享，避免影响后续「联系记录可见性」用例
+  await withClient(OWNER_URL, (owner) =>
+    owner.query("delete from resource_shares where id = any($1::uuid[])", [p31ShareIds]),
+  );
 
   const mergeArchived = await expectError(
     () =>
