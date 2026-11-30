@@ -1,13 +1,13 @@
 /**
- * 顶栏待办铃铛计数（交接审批 / 客户领用申请 / 提醒中心）。
+ * 顶栏待办铃铛计数（交接审批 / 客户领用 / 合并 / 报价 / 合同 / 知识共享 / 提醒中心）。
  *
- * 三个计数都是 RLS 裁剪后的实时聚合，单次成本很低但每次渲染都会打库。
+ * 七个计数都是 RLS 裁剪后的实时聚合，单次成本很低但每次渲染都会打库。
  * 这里加 10 秒进程内缓存：
  * - 命中缓存时不再占用连接，多人并发下显著降低重复计数；
- * - 用户自己的写操作（审批、提醒状态流转）会主动清空缓存，保证"我处理完角标立刻掉"；
+ * - 用户自己的写操作（审批、提醒状态流转、合并/报价提交与审批）会主动清空缓存，保证"我处理完角标立刻掉"；
  * - 跨用户的变化（别人提交的申请）最多滞后 10 秒，角标属于提示性数据，可接受。
  *
- * 三个查询仍按「单连接串行 await」执行，不引入并发查询。
+ * 七个查询仍按「单连接串行 await」执行，不引入并发查询。
  */
 
 import type { UserContext } from "@/lib/db/user-context";
@@ -17,6 +17,14 @@ import { errorMessage, log } from "@/lib/logger";
 export interface ShellBellCounts {
   approvals: number;
   claimApprovals: number;
+  /** 待我审批的客户合并申请 */
+  mergeApprovals: number;
+  /** 待我审批的报价单（L3→L2、L2→L1） */
+  quoteApprovals: number;
+  /** 待我审批的合同 */
+  contractApprovals: number;
+  /** 待 L1 审批的知识库公司共享 */
+  shareApprovals: number;
   reminders: number;
 }
 
@@ -42,7 +50,15 @@ export function invalidateShellBellCounts(): void {
 
 async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
   return withUserContext(context, async (client) => {
-    const counts: ShellBellCounts = { approvals: 0, claimApprovals: 0, reminders: 0 };
+    const counts: ShellBellCounts = {
+      approvals: 0,
+      claimApprovals: 0,
+      mergeApprovals: 0,
+      quoteApprovals: 0,
+      contractApprovals: 0,
+      shareApprovals: 0,
+      reminders: 0,
+    };
 
     // 顶栏待审批铃铛：非 L1 由数据库函数直接返回 0
     const approvalResult = await client.query<{ count: number }>(
@@ -70,6 +86,66 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
       [context.tenantId],
     );
     counts.claimApprovals = claimCount.rows[0]?.count ?? 0;
+
+    // 客户合并申请：口径与审批中心、app.crm_merge_decide 一致（排除自己提交的）
+    const mergeCount = await client.query<{ count: number }>(
+      `select count(*)::int as count
+         from crm_merge_requests r
+        where r.tenant_id = $1
+          and r.status = 'pending'
+          and r.requester_user_id <> app.current_user_id()
+          and (
+            app.current_access_level() = 'L1'
+            or (app.current_access_level() = 'L2'
+                and r.requester_level = 'L3'
+                and app.can_write(r.department_id))
+          )`,
+      [context.tenantId],
+    );
+    counts.mergeApprovals = mergeCount.rows[0]?.count ?? 0;
+
+    // 报价单：与 app.quote_decide 一致，L2 批 L3、L1 批 L2，排除自己提交的
+    const quoteCount = await client.query<{ count: number }>(
+      `select count(*)::int as count
+         from quotes q
+        where q.tenant_id = $1
+          and q.approval_status = 'pending'
+          and q.submitted_by <> app.current_user_id()
+          and (
+            (app.current_access_level() = 'L1' and q.submitted_level = 'L2')
+            or (app.current_access_level() = 'L2'
+                and q.submitted_level = 'L3'
+                and app.can_write(q.department_id))
+          )`,
+      [context.tenantId],
+    );
+    counts.quoteApprovals = quoteCount.rows[0]?.count ?? 0;
+
+    // 合同：仅对持有合同审批权限的人计数，可见范围由 contracts 的 RLS 裁剪
+    const contractCount = await client.query<{ count: number }>(
+      `select count(*)::int as count
+         from contracts
+        where tenant_id = $1
+          and status = 'pending_approval'
+          and app.has_permission_key('trade:contract_approve')`,
+      [context.tenantId],
+    );
+    counts.contractApprovals = contractCount.rows[0]?.count ?? 0;
+
+    // 知识库公司共享：仅 L1 审批，文档与知识卡两类来源合计
+    const shareCount = await client.query<{ count: number }>(
+      `select case
+                when app.current_access_level() = 'L1' then (
+                  (select count(*) from documents
+                    where tenant_id = $1 and share_status = 'pending_approval' and deleted_at is null)
+                  + (select count(*) from knowledge_cards
+                      where tenant_id = $1 and share_status = 'pending_approval' and status <> 'dropped')
+                )
+                else 0
+              end::int as count`,
+      [context.tenantId],
+    );
+    counts.shareApprovals = shareCount.rows[0]?.count ?? 0;
 
     // 提醒中心未处理数：可见范围由 reminders RLS 按负责人与部门裁剪
     try {
@@ -115,6 +191,14 @@ export async function loadShellBellCounts(context: UserContext): Promise<ShellBe
       error: errorMessage(error),
       request_id: context.requestId ?? null,
     });
-    return { approvals: 0, claimApprovals: 0, reminders: 0 };
+    return {
+      approvals: 0,
+      claimApprovals: 0,
+      mergeApprovals: 0,
+      quoteApprovals: 0,
+      contractApprovals: 0,
+      shareApprovals: 0,
+      reminders: 0,
+    };
   }
 }

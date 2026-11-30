@@ -16,7 +16,7 @@ type ToastListener = (item: ToastItem) => void;
 const listeners = new Set<ToastListener>();
 let nextId = 1;
 
-/** 全局轻提示：悬浮页面顶部居中，3 秒后淡出，点击立即消失，不占布局空间 */
+/** 全局轻提示：悬浮页面顶部居中，5 秒后淡出，点击立即消失，不占布局空间 */
 export function toast(message: string, tone: ToastTone = "success"): void {
   if (!message) {
     return;
@@ -55,7 +55,7 @@ export function ToastViewport() {
         );
         const removeTimer = setTimeout(() => dismiss(item.id), 220);
         timers.current.set(item.id, [removeTimer]);
-      }, 3000);
+      }, 5000);
       timers.current.set(item.id, [exitTimer]);
     }
 
@@ -68,6 +68,7 @@ export function ToastViewport() {
   }, []);
 
   // 点击页面任意位置（含轻提示本身）立即收起
+  // 延迟注册：避免把「触发 toast 的那一次点击」也算作关闭点击
   useEffect(() => {
     if (items.length === 0) {
       return;
@@ -77,8 +78,13 @@ export function ToastViewport() {
       timers.current.clear();
       setItems([]);
     }
-    window.addEventListener("click", handleClick);
-    return () => window.removeEventListener("click", handleClick);
+    const register = window.setTimeout(() => {
+      window.addEventListener("click", handleClick);
+    }, 0);
+    return () => {
+      window.clearTimeout(register);
+      window.removeEventListener("click", handleClick);
+    };
   }, [items.length]);
 
   if (items.length === 0) {

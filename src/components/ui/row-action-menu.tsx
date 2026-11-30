@@ -47,7 +47,7 @@ export function RowActionMenu({
       role="menu"
       className={
         compact
-          ? "fixed z-[80] animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
+          ? "fixed z-drawer animate-[menu-in_0.14s_ease] rounded-xl border border-black/[0.06] bg-white p-1.5 shadow-xl"
           : "fixed z-50 w-[168px] animate-[menu-in_0.14s_ease] overflow-hidden rounded-2xl border border-black/[0.06] bg-white p-1 shadow-[0_10px_30px_rgba(0,0,0,0.12)]"
       }
       style={{ top, left, ...(compact && width ? { width } : {}) }}

@@ -13,6 +13,7 @@ import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { NoticeBar } from "@/components/ui/notice-bar";
 import { Pagination } from "@/components/ui/pagination";
+import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
@@ -114,6 +115,11 @@ export function DesignDemos() {
   const [switchOn, setSwitchOn] = useState(true);
   const [notice, setNotice] = useState(true);
   const [collapseOpen, setCollapseOpen] = useState(true);
+  const [rowMenu, setRowMenu] = useState<{
+    top: number;
+    left: number;
+    variant: "compact" | "account";
+  } | null>(null);
 
   return (
     <div className="space-y-6">
@@ -221,6 +227,48 @@ export function DesignDemos() {
       >
         <p className="text-[12px] text-zinc-500">可折叠区块的展开态。</p>
       </CollapsibleSection>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="mb-2 text-[11px] font-semibold text-zinc-600">RowActionMenu · compact</p>
+          <Button
+            variant="secondary"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setRowMenu({ top: rect.bottom + 6, left: rect.left, variant: "compact" });
+            }}
+          >
+            打开 RowActionMenu（compact）
+          </Button>
+        </div>
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="mb-2 text-[11px] font-semibold text-zinc-600">RowActionMenu · account</p>
+          <Button
+            variant="secondary"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setRowMenu({ top: rect.bottom + 6, left: rect.left, variant: "account" });
+            }}
+          >
+            打开 RowActionMenu（account）
+          </Button>
+        </div>
+      </div>
+
+      {rowMenu ? (
+        <RowActionMenu
+          top={rowMenu.top}
+          left={rowMenu.left}
+          variant={rowMenu.variant}
+          width={rowMenu.variant === "compact" ? 160 : undefined}
+          items={[
+            { key: "view", label: "查看详情", onSelect: () => setRowMenu(null) },
+            { key: "copy", label: "复制编号", onSelect: () => setRowMenu(null) },
+            { key: "archive", label: "归档", tone: "danger", onSelect: () => setRowMenu(null) },
+          ]}
+          onClose={() => setRowMenu(null)}
+        />
+      ) : null}
 
       {confirmOpen ? (
         <ConfirmDialog

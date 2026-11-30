@@ -75,6 +75,8 @@ export const fieldLabel = "mb-1.5 block text-[11px] font-semibold uppercase trac
  */
 export const input = "ui-control w-full";
 export const inputInline = "ui-control";
+/** 查重硬拦截命中时：字段描边转红，错误原因统一显示在弹窗底部按钮左侧 */
+export const inputInvalid = "border-rose-400 ring-2 ring-rose-100";
 export const fileInput =
   "w-full rounded-2xl bg-apple-canvas px-3 py-2 text-[13px] text-zinc-600 file:mr-3 file:rounded-xl file:border-0 file:bg-apple-hover-strong file:px-3.5 file:py-1.5 file:text-[12px] file:font-medium file:text-zinc-900 hover:file:bg-apple-hover-deep";
 

@@ -11,6 +11,7 @@ import {
   LayersIcon,
 } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import {
   folderLabel,
   isFolderKey,
@@ -124,7 +125,6 @@ export function WorkspaceTree({ tree }: WorkspaceTreeProps) {
   /** 待二次确认清空的目录（按一级类别区分，公司资料用 shared） */
   const [emptyingFor, setEmptyingFor] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
-  const [notice, setNotice] = useState("");
   const searchFormRef = useRef<HTMLFormElement>(null);
 
   const isOpen = (key: string, fallback = false) => expanded[key] ?? fallback;
@@ -143,7 +143,7 @@ export function WorkspaceTree({ tree }: WorkspaceTreeProps) {
     setClearing(true);
     const result = await emptyTrashAction(categoryId);
     setClearing(false);
-    setNotice(result.message);
+    toast(result.message, result.ok ? "success" : "error");
     if (result.ok) {
       router.refresh();
     }
@@ -384,12 +384,6 @@ export function WorkspaceTree({ tree }: WorkspaceTreeProps) {
       {tree.totals.truncated ? (
         <p className="px-2 pt-1 text-[10px] leading-relaxed text-zinc-400">
           条目较多，目录仅显示最近 500 条；用上方搜索可定位更早的内容
-        </p>
-      ) : null}
-
-      {notice ? (
-        <p role="status" className="px-2 py-1 text-[11px] text-zinc-500">
-          {notice}
         </p>
       ) : null}
     </aside>

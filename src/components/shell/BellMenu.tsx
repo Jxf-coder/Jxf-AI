@@ -8,6 +8,10 @@ import { BellIcon } from "@/components/ui/icons";
 export interface BellMenuProps {
   pendingApprovals: number;
   pendingClaimApprovals: number;
+  pendingMergeApprovals: number;
+  pendingQuoteApprovals: number;
+  pendingContractApprovals: number;
+  pendingShareApprovals: number;
   pendingReminders: number;
   canManage: boolean;
   canReminder: boolean;
@@ -20,6 +24,10 @@ export interface BellMenuProps {
 export function BellMenu({
   pendingApprovals,
   pendingClaimApprovals,
+  pendingMergeApprovals,
+  pendingQuoteApprovals,
+  pendingContractApprovals,
+  pendingShareApprovals,
   pendingReminders,
   canManage,
   canReminder,
@@ -27,10 +35,23 @@ export function BellMenu({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
 
-  const approvalTotal = pendingApprovals + pendingClaimApprovals;
+  const approvalTotal =
+    pendingApprovals +
+    pendingClaimApprovals +
+    pendingMergeApprovals +
+    pendingQuoteApprovals +
+    pendingContractApprovals +
+    pendingShareApprovals;
   const reminderTotal = canReminder ? pendingReminders : 0;
   const total = approvalTotal + reminderTotal;
-  const show = canManage || pendingClaimApprovals > 0 || reminderTotal > 0;
+  const show =
+    canManage ||
+    pendingClaimApprovals > 0 ||
+    pendingMergeApprovals > 0 ||
+    pendingQuoteApprovals > 0 ||
+    pendingContractApprovals > 0 ||
+    pendingShareApprovals > 0 ||
+    reminderTotal > 0;
 
   const items = [
     canManage || pendingApprovals > 0
@@ -42,6 +63,38 @@ export function BellMenu({
           label: "客户领用申请",
           count: pendingClaimApprovals,
           href: "/me/approvals",
+        }
+      : null,
+    canManage || pendingMergeApprovals > 0
+      ? {
+          key: "merges",
+          label: "合并申请",
+          count: pendingMergeApprovals,
+          href: "/me/approvals",
+        }
+      : null,
+    pendingQuoteApprovals > 0
+      ? {
+          key: "quotes",
+          label: "报价审批",
+          count: pendingQuoteApprovals,
+          href: "/me/approvals",
+        }
+      : null,
+    pendingContractApprovals > 0
+      ? {
+          key: "contracts",
+          label: "合同审批",
+          count: pendingContractApprovals,
+          href: "/me/approvals",
+        }
+      : null,
+    pendingShareApprovals > 0
+      ? {
+          key: "shares",
+          label: "知识共享",
+          count: pendingShareApprovals,
+          href: "/knowledge?tab=scout",
         }
       : null,
     canReminder

@@ -3,6 +3,7 @@
  *
  * - 品牌 / 模型 Key / 审计留存存放在 app_settings 单行表；
  * - 读写必须经 platform:settings 守卫（L1-only），所有变更写审计；
+ * - 模型 Key / SMTP 口令 / 机器人 Webhook 与签名密钥的写入额外经 protected:secrets；
  * - 模型 Key 加密后入库，前端只看到末 4 位提示；
  * - 登录页与启动期通过 SECURITY DEFINER 函数读取，不绕过 RLS 直接查表。
  */
@@ -13,7 +14,8 @@ import { auditInTx } from "@/lib/audit";
 import { getPool } from "@/lib/db/pool";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
 import { SUBSCRIPTION_EVENTS, type SubscriptionEventKey } from "@/lib/notifications/content";
-import { requireContextPermission } from "@/lib/permissions/server";
+import { requireProtectedCapability } from "@/lib/permissions/guard";
+import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
 import type { PermissionResource } from "@/types/permission";
 
 import { decryptSecret, encryptSecret, secretHint } from "./crypto";
@@ -111,6 +113,15 @@ function settingsResource(context: UserContext): PermissionResource {
 
 async function requireSettingsPermission(client: PoolClient, context: UserContext): Promise<void> {
   await requireContextPermission(client, context, "platform:settings", settingsResource(context));
+}
+
+/**
+ * 密钥类写入的额外守卫：模型 Key、SMTP 口令、机器人 Webhook 与签名密钥属于保护区能力，
+ * 永远只绑定 L1；品牌与审计留存不走这里。
+ */
+async function requireSecretsCapability(client: PoolClient, context: UserContext): Promise<void> {
+  const actor = await resolveContextPermissions(client, context);
+  requireProtectedCapability(actor, "protected:secrets");
 }
 
 function requiredText(value: unknown, label: string, max: number): string {
@@ -431,6 +442,7 @@ export async function saveAiSettings(
 
   await withUserContext(context, async (client) => {
     await requireSettingsPermission(client, context);
+    await requireSecretsCapability(client, context);
 
     const current = await client.query<{
       ai_api_key_enc: string | null;
@@ -587,6 +599,7 @@ export async function saveNotificationSettings(
 
   await withUserContext(context, async (client) => {
     await requireSettingsPermission(client, context);
+    await requireSecretsCapability(client, context);
 
     const current = await client.query<{
       smtp_pass_enc: string | null;
@@ -774,6 +787,7 @@ export async function saveChannelSettings(
 
   await withUserContext(context, async (client) => {
     await requireSettingsPermission(client, context);
+    await requireSecretsCapability(client, context);
 
     const current = await client.query<{
       webhook_enc: string | null;
