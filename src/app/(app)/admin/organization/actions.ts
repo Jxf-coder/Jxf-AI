@@ -414,6 +414,24 @@ export async function addMember(
     );
     const userId: string = ensured.rows[0].id;
 
+    // 交接中（pending_removal）的任用同样占用唯一索引：提前给出明确提示，
+    // 避免交接单与新建任用并存，也避免被误读为普通重复添加。
+    const liveMembership = await client.query<{ status: string }>(
+      `select status::text as status
+         from memberships
+        where user_id = $1
+          and department_id = $2
+          and status <> 'removed'`,
+      [userId, departmentId],
+    );
+    if (liveMembership.rows.length > 0) {
+      throw new Error(
+        liveMembership.rows[0].status === "pending_removal"
+          ? "该成员在此部门的任用正在交接中，请先完成或撤销移交后再添加"
+          : "该成员已在此部门有有效任用",
+      );
+    }
+
     const employeeNo = employeeNoInput || (await nextEmployeeNo(client));
     let membershipId: string;
     try {

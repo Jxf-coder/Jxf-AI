@@ -34,9 +34,12 @@ export const memberships = pgTable(
     removedAt: timestamp("removed_at", { withTimezone: true }),
   },
   (table) => [
+    // 索引名沿用历史命名：谓词已放宽到「未移除」，交接中（pending_removal）
+    // 同样占用唯一性，避免同一（用户, 部门）同时存在交接单与新任用。
+    // 驳回 / 撤回会把 pending_removal 还原为 active，不会与新行冲突。
     uniqueIndex("memberships_active_unique")
       .on(table.userId, table.departmentId)
-      .where(sql`status = 'active'`),
+      .where(sql`status <> 'removed'`),
     index("memberships_user_idx").on(table.userId),
     index("memberships_department_idx").on(table.departmentId),
     uniqueIndex("memberships_tenant_employee_no_unique")
