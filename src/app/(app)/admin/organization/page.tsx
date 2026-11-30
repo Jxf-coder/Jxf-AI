@@ -277,7 +277,7 @@ export default async function OrganizationPage({
                         部门名称
                         <input name="name" required maxLength={80} placeholder="例如：华东交付组" />
                       </label>
-                      <Button type="submit">
+                      <Button type="submit" className="mt-0.5 justify-self-start">
                         新建部门
                       </Button>
                     </form>
@@ -302,7 +302,7 @@ export default async function OrganizationPage({
                         新名称
                         <input name="name" required maxLength={80} placeholder="新的部门名称" />
                       </label>
-                      <Button type="submit" variant="secondary">
+                      <Button type="submit" variant="secondary" className="mt-0.5 justify-self-start">
                         保存修改
                       </Button>
                     </form>

@@ -1165,75 +1165,7 @@ a.nav-item-primary.is-active .nav-icon {
   font-size: 0.8125rem;
 }
 
-/* 表单与按钮 */
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.4375rem 1.125rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--brand-500);
-  color: #fff;
-  font-family: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  /* 操作按钮不拆字：窄屏标题区只压缩正文，不让按钮文案换行 */
-  white-space: nowrap;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background-color 0.16s ease, transform 0.12s ease;
-}
-
-.button:hover {
-  background: #0077ed;
-}
-
-.button:active {
-  background: #0068d0;
-  transform: scale(0.98);
-}
-
-.button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.button-secondary {
-  background: var(--sidebar-bg);
-  box-shadow: inset 0 0 0 1px var(--separator);
-  color: var(--text);
-}
-
-.button-secondary:hover {
-  background: #eef0f4;
-}
-
-/* Ghost 按钮：无填充、仅发丝描边，用于弹窗「取消」 */
-.button-ghost {
-  background: transparent;
-  color: var(--text-secondary);
-  box-shadow: inset 0 0 0 1px var(--separator);
-}
-
-.button-ghost:hover {
-  background: rgba(120, 120, 128, 0.08);
-  color: var(--text);
-}
-
-/* 破坏性按钮：仅用于移出 / 停用等不可逆感知动作 */
-.button-danger {
-  background: var(--error);
-}
-
-.button-danger:hover {
-  background: #b02e27;
-}
-
-.button-danger:active {
-  background: #9a2822;
-}
-
+/* 表单 */
 .form-grid {
   display: grid;
   gap: 0.75rem;
@@ -1281,11 +1213,6 @@ a.nav-item-primary.is-active .nav-icon {
 /* 下拉框：业务代码统一使用 ui/select（select.ui-select + 自绘 chevron）        */
 /* 具体间距在 .ui-select 定义处维护，此处不再用 !important 兜底                 */
 /* ------------------------------------------------------------------------- */
-
-.form-grid .button {
-  justify-self: start;
-  margin-top: 0.125rem;
-}
 
 .link-danger {
   padding: 0;
@@ -2914,11 +2841,6 @@ select.ui-select {
 
 .login-card .form-grid {
   margin-top: 1.25rem;
-}
-
-.login-card .button {
-  width: 100%;
-  margin-top: 0.375rem;
 }
 
 .login-title {

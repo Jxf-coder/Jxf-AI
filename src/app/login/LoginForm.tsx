@@ -45,7 +45,7 @@ export function LoginForm() {
           密码
           <input name="password" type="password" autoComplete="current-password" required />
         </label>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" className="mt-1.5 w-full" disabled={pending}>
           {pending ? "登录中…" : "登录"}
         </Button>
       </form>

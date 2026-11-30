@@ -30,6 +30,8 @@
 
   --ok: #059669;
   --error: #be123c;
+  --error-hover: #b02e27;
+  --error-active: #9a2822;
 
   /* Tailwind apple 调色板：RGB 通道是唯一来源（hex 仅注释对照） */
   --apple-blue-rgb: 0 113 227; /* #0071e3 */
