@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { Tabs } from "@/components/ui/tabs";
 import { requireSession } from "@/lib/auth/session";
 import { listCompanyLetterheads, type CompanyLetterhead } from "@/lib/crm/letterheads";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -193,32 +194,16 @@ export default async function OrganizationPage({
         </Link>
       </header>
 
-      <nav className="perm-tabs" role="tablist" aria-label="组织架构">
-        <Link
-          href="/admin/organization"
-          role="tab"
-          aria-selected={tab === "tree"}
-          className={`perm-tab${tab === "tree" ? " is-active" : ""}`}
-        >
-          组织架构
-        </Link>
-        <Link
-          href="/admin/organization?tab=members"
-          role="tab"
-          aria-selected={tab === "members"}
-          className={`perm-tab${tab === "members" ? " is-active" : ""}`}
-        >
-          员工管理
-        </Link>
-        <Link
-          href="/admin/organization?tab=company"
-          role="tab"
-          aria-selected={tab === "company"}
-          className={`perm-tab${tab === "company" ? " is-active" : ""}`}
-        >
-          企业设置
-        </Link>
-      </nav>
+      <Tabs
+        variant="perm"
+        ariaLabel="组织架构"
+        value={tab}
+        items={[
+          { key: "tree", label: "组织架构", href: "/admin/organization" },
+          { key: "members", label: "员工管理", href: "/admin/organization?tab=members" },
+          { key: "company", label: "企业设置", href: "/admin/organization?tab=company" },
+        ]}
+      />
 
       <div className="perm-tab-body">
         {!context.accessLevel ? (

@@ -18,6 +18,7 @@ import {
 
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { Tabs } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import {
   btnBlue,
@@ -26,10 +27,6 @@ import {
   formGrid,
   input,
   meta,
-  subNavActive,
-  subNavIdle,
-  subNavScroll,
-  subNavTrack,
 } from "@/components/knowledge/tokens";
 import type {
   MailAccountRow,
@@ -542,26 +539,16 @@ export function MailSettingsTab({
 
   return (
     <>
-      <div className={subNavScroll} role="tablist" aria-label="邮件设置分区">
-        <div className={subNavTrack}>
-          {SETTINGS_TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={item.key === tab}
-              className={item.key === tab ? subNavActive : subNavIdle}
-              onClick={() => {
-                setTab(item.key);
-                setInline(null);
-                setOpenMenuId(null);
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Tabs
+        ariaLabel="邮件设置分区"
+        value={tab}
+        onValueChange={(next) => {
+          setTab(next);
+          setInline(null);
+          setOpenMenuId(null);
+        }}
+        items={SETTINGS_TABS.map((item) => ({ key: item.key, label: item.label }))}
+      />
 
       <section className={`mt-4 ${tab === "accounts" ? "" : "hidden"}`}>
         {/* 邮箱账号（精致设置列表，详情进弹窗） */}

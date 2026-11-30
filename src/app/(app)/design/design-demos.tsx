@@ -18,6 +18,7 @@ import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableHeader } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { Tabs } from "@/components/ui/tabs";
 import { useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 
 const cell = "px-3 py-2 text-[12px] text-zinc-700";
@@ -115,6 +116,7 @@ export function DesignDemos() {
   const [switchOn, setSwitchOn] = useState(true);
   const [notice, setNotice] = useState(true);
   const [collapseOpen, setCollapseOpen] = useState(true);
+  const [demoTab, setDemoTab] = useState("profile");
   const [rowMenu, setRowMenu] = useState<{
     top: number;
     left: number;
@@ -183,6 +185,35 @@ export function DesignDemos() {
             <Badge tone="accent">主邮箱</Badge>
             <Badge className="level-l1">老板</Badge>
           </div>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="text-[11px] font-semibold text-zinc-600">Tabs · subnav</p>
+          <Tabs
+            ariaLabel="Tabs 下划线样张"
+            value={demoTab}
+            onValueChange={setDemoTab}
+            items={[
+              { key: "profile", label: "档案" },
+              { key: "interactions", label: "联系记录" },
+              { key: "quotes", label: "报价历史", hint: "新" },
+            ]}
+          />
+        </div>
+        <div className="rounded-xl border border-hairline p-3">
+          <p className="text-[11px] font-semibold text-zinc-600">Tabs · perm</p>
+          <Tabs
+            variant="perm"
+            ariaLabel="Tabs 胶囊样张"
+            className="mt-2"
+            value="tree"
+            items={[
+              { key: "tree", label: "组织架构", href: "/admin/organization" },
+              { key: "members", label: "员工管理", href: "/admin/organization?tab=members" },
+            ]}
+          />
         </div>
       </div>
 

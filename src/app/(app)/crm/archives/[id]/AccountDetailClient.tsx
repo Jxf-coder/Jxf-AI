@@ -25,6 +25,7 @@ import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
+import { Tabs } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { useColumnResize } from "@/components/ui/use-column-resize";
 
@@ -81,10 +82,7 @@ import {
   segmented,
   segmentedActive,
   segmentedIdle,
-  subNavActive,
-  subNavIdle,
-  subNavScroll,
-  subNavTrack,} from "@/components/knowledge/tokens";
+} from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   DEFAULT_RELEASE_REASON_CODE,
@@ -1808,23 +1806,12 @@ export function AccountDetailClient({
         </div>
       </div>
 
-      <div className={subNavScroll}>
-        <div className={subNavTrack} role="tablist">
-          {ARCHIVE_TABS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="tab"
-              aria-selected={item.key === tab}
-              className={item.key === tab ? subNavActive : subNavIdle}
-              onClick={() => switchTab(item.key)}
-            >
-              {item.label}
-              {item.stage ? <span className="ml-1 text-[10px] text-zinc-400">{item.stage}</span> : null}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Tabs
+        ariaLabel="客户档案分区"
+        value={tab}
+        onValueChange={switchTab}
+        items={ARCHIVE_TABS.map((item) => ({ key: item.key, label: item.label, hint: item.stage }))}
+      />
 
       {tab === "profile" ? (
         <div className="mt-4">

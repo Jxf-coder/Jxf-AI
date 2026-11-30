@@ -1,5 +1,4 @@
 import { headers } from "next/headers";
-import Link from "next/link";
 
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -8,6 +7,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { Badge } from "@/components/ui/badge";
+import { Tabs } from "@/components/ui/tabs";
 
 import { AuditTab } from "./AuditTab";
 import { GrantsTab } from "./GrantsTab";
@@ -98,19 +98,16 @@ export default async function PermissionsPage({
         </Badge>
       </header>
 
-      <nav className="perm-tabs" role="tablist" aria-label="权限管理">
-        {tabs.map((key) => (
-          <Link
-            key={key}
-            href={key === "mine" ? "/admin/permissions" : `/admin/permissions?tab=${key}`}
-            role="tab"
-            aria-selected={active === key}
-            className={`perm-tab${active === key ? " is-active" : ""}`}
-          >
-            {TAB_LABEL[key]}
-          </Link>
-        ))}
-      </nav>
+      <Tabs
+        variant="perm"
+        ariaLabel="权限管理"
+        value={active}
+        items={tabs.map((key) => ({
+          key,
+          label: TAB_LABEL[key],
+          href: key === "mine" ? "/admin/permissions" : `/admin/permissions?tab=${key}`,
+        }))}
+      />
 
       <div className="perm-tab-body">
         {active === "roles" ? (
