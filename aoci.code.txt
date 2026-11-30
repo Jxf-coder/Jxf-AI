@@ -564,7 +564,7 @@ route.ts[EW8S]: F:产线外部 Webhook 触发入口，用每产线独立令牌�
 ===E:/JXF-AI/src/app/===
 error.tsx[EO5T]: F:路由级错误边界，记录错误摘要并提供重试入口 | R:code:src/app/global-error.tsx | A:错误处理 | S:必须记录 digest 便于与服务器日志关联；不向用户暴露内部错误细节
 global-error.tsx[EO5T]: F:全局错误页，替换 root layout 渲染并自带 html 与 body | R:code:src/app/error.tsx | A:错误处理 | S:不依赖外部样式，全部内联，避免样式加载失败时页面不可读
-globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 root layout 注入 --brand-*；下拉统一走 .ui-select，表单字段加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select 且允许换行；toast 5 秒自动淡出；按钮样式已迁到 components/ui/button.tsx，本文件不再维护 .button*；末尾保留 prefers-reduced-motion 降级
+globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 layout 注入 --brand-*；下拉统一走 .ui-select，表单加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select 且允许换行；按钮/徽章/toast 已迁到 components/ui，不再维护 .button*/.badge*/.toast*；末尾保留 prefers-reduced-motion 降级
 layout.tsx[EC7T]: F:根布局，按数据库品牌生成元数据并把品牌色注入 CSS 变量（路径：src/app/layout.tsx） | R:code:src/lib/settings/store.ts,code:src/lib/settings/runtime-server.ts,code:src/app/globals.css | A:应用外壳 | S:force-dynamic；首个页面请求前要 ensureRuntimeSettings；品牌色已在服务端校验为 #RRGGBB 才可内联
 page.tsx[EU3T]: F:站点根路径，按登录状态跳转到 /crm/workbench 或 /login | R:code:src/auth.ts,code:src/app/(app)/crm/workbench/page.tsx | A:入口跳转 | S:force-dynamic；只做重定向；登录后的默认落地是 CRM 工作台
 
@@ -614,11 +614,11 @@ icons.tsx[CU6M]: F:全局图标出口，统一封装 lucide 图标并导出带�
 notice-bar.tsx[CU4T]: F:全局提示条，按信息或错误语义展示并提供关闭按钮 | R:code:src/components/ui/icons.tsx | A:UI 基础组件 | S:关闭图标必须用 CloseIcon，禁止写 × 字符
 select.tsx[CU5T]: F:全局下拉框组件：原生 select 去箭头后叠放统一 Chevron，并可按表单字段外观渲染 | R:code:src/app/globals.css,code:src/components/ui/icons.tsx | A:UI 基础组件 | S:业务下拉必须走本组件；field 为真时加 ui-select-field，对齐 input 的填充、圆角与焦点环
 switch.tsx[CU5T]: F:全局开关组件，iOS 风格并提供 role=switch 语义 | R:code:src/app/(app)/admin/permissions/TemplatePanel.tsx | A:UI 基础组件 | S:label 必填；所有开关必须使用本组件
-toast.tsx[CU6S]: F:全局轻提示，悬浮顶部居中展示并在 5 秒后淡出 | R:code:src/app/(app)/settings/mcp/TokenManager.tsx | A:UI 基础组件 | S:空消息直接忽略；最多同时保留 3 条，新提示挤掉最早一条；点击页面任意处立即全部收起，但关闭监听延迟一个宏任务注册，避免触发 toast 的同一次点击把它立刻关掉；淡出 220ms 后移除，不占布局空间
+toast.tsx[CU6S]: F:全局轻提示，悬浮顶部居中展示并在 5 秒后淡出 | R:code:src/app/(app)/settings/mcp/TokenManager.tsx | A:UI 基础组件 | S:空消息直接忽略；最多同时保留 3 条，新提示挤掉最早一条；点击页面任意处立即全部收起，但关闭监听延迟一个宏任务注册，避免触发 toast 的同一次点击把它立刻关掉；淡出 220ms 后移除，不占布局空间；外观为纯 Tailwind，旧 .toast* 已删除，仅关键帧留在 globals.css
 modal.tsx[CU6T]: F:表单类弹层组件，提供标题、可滚动内容与底部操作区，用于字段较多的编辑场景 | R:code:src/components/ui/confirm-dialog.tsx,code:src/components/knowledge/tokens.ts | A:共享基础 | S:只用于表单弹层，危险确认仍走 ConfirmDialog；pending 时 Escape 与遮罩点击都不能关闭；面板最高 86vh，内容区内部滚动；动画只作用于 opacity/transform
 use-column-resize.ts[CU4M]: F:表头拖动调宽的共享 Hook：维护拖动状态，让相邻可见列反向补偿同宽，松手后由调用方持久化 | R:code:src/app/(app)/crm/archives/ArchivesClient.tsx,code:src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx | A:UI 基础组件 | S:宽度上下限由调用方 clamp 决定；只与下一个可见列交换宽度；持久化不在这里做，避免与各页存储键耦合
 alert.tsx[CU4T]: F:轻量提示条组件：按 info/success/warning/error 四档色调渲染图标与文案 | R:code:src/components/ui/notice-bar.tsx,code:src/components/ui/icons.tsx | A:UI 基础组件 | S:四档色调必须收敛到设计令牌；不得在页面内自定义提示条颜色
-badge.tsx[CU3T]: F:胶囊徒章组件：按 neutral/ok/error/accent 四档渲染状态标签 | R:code:src/components/knowledge/tokens.ts | A:UI 基础组件 | S:色调只接受四个枚举
+badge.tsx[CU3T]: F:胶囊徽章组件：按 neutral/ok/error/accent 四档渲染状态标签 | R:code:src/components/knowledge/tokens.ts | A:UI 基础组件 | S:纯 Tailwind；旧 .badge* 已删；色调四枚举；业务类用 className
 button.tsx[CU4T]: F:按钮组件：primary/secondary/ghost/danger 四种变体，并导出按钮类名给链接与 label 复用 | R:code:src/components/knowledge/tokens.ts,code:src/styles/tokens.css | A:UI 基础组件 | S:纯 Tailwind 实现，规格对齐全站主流按钮 h-9/px-4/13px/rounded-xl，旧 .button* CSS 已删除；链接/label 需要按钮外观时必须用 buttonClassName()；新增按钮不要再写组件类或回到 globals.css；danger 依赖 --error-hover/--error-active
 column-resize-table.tsx[CU5S]: F:可拖宽表格容器：合并 colgroup 列宽与分隔线拖动，并导出统一的表头与单元格样式常量 | R:code:src/components/ui/use-column-resize.ts,code:src/components/ui/table.tsx | A:UI 基础组件 | S:列宽由调用方按 settings 传入；固定操作列不参与拖宽；拖动只改本地宽度，持久化由页面负责
 drawer.tsx[CU5S]: F:右侧抽屉与内联面板组件：浮层形态复用 Overlay 的焦点与关闭语义，inline 形态只保留面板、内容区与底栏供整页编辑器复用 | R:code:src/components/ui/overlay.tsx | A:UI 基础组件 | S:presentation=inline 时不渲染遮罩、不锁 body 滚动、不接管 Escape，由调用方传 header/footer 与各段 className；浮层形态尺寸来自 SIZES，z 与投影可覆盖；页面不得另写遮罩
