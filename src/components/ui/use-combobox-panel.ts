@@ -66,6 +66,8 @@ export function useComboboxPanel({ minWidth = 240 }: UseComboboxPanelOptions = {
       // 只关闭下拉浮层，不再触达外层弹窗的 Esc 关闭
       event.stopPropagation();
       setOpen(false);
+      // 键盘关闭后焦点归还触发器，避免落回 body 丢失位置
+      triggerRef.current?.focus();
     }
     function onScroll(event: Event) {
       const target = event.target as Node | null;

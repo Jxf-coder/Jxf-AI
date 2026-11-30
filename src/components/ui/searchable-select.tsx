@@ -159,6 +159,8 @@ export function SearchableSelect(props: SearchableSelectProps) {
     }
     props.onValueChange?.(next);
     setOpen(false);
+    // 选中后焦点回到触发器，键盘用户可继续操作
+    triggerRef.current?.focus();
   }
 
   function openPanel() {
@@ -275,6 +277,14 @@ export function SearchableSelect(props: SearchableSelectProps) {
       ? values.join("、")
       : placeholder
     : displayLabel || placeholder;
+  // 触发器无障碍名称带上当前值：屏幕阅读器不再停留在初始占位文案
+  const triggerAriaLabel = multiple
+    ? values.length > 0
+      ? `${accessibleName}，已选 ${values.length} 项：${values.join("、")}`
+      : accessibleName
+    : displayLabel
+      ? `${accessibleName}，当前：${displayLabel}`
+      : accessibleName;
 
   return (
     <div className={className}>
@@ -291,7 +301,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
           onClick={() => (open ? setOpen(false) : openPanel())}
           aria-haspopup="listbox"
           aria-expanded={open}
-          aria-label={accessibleName}
+          aria-label={triggerAriaLabel}
           title={triggerTitle}
           className={`${TRIGGER_BASE} ${multiple ? "h-auto min-h-[var(--control-h)] gap-1 py-1" : ""} ${
             open ? "!border-apple-blue/45" : ""

@@ -4,9 +4,12 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, emptyState, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
+import { fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import {
   MERGE_TRANSFER_LABELS,
   buildMergeRows,
@@ -141,9 +144,9 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
               <span className="settings-label">申请人</span>
               <div className="settings-value">
                 {item.requesterName}
-                <span className={`badge level-${item.requesterLevel.toLowerCase()}`}>
+                <Badge className={`level-${item.requesterLevel.toLowerCase()}`}>
                   {item.requesterLevel}
-                </span>
+                </Badge>
                 <span className="perm-muted"> · {item.submittedAt}</span>
               </div>
             </div>
@@ -154,14 +157,9 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
             <div className="settings-row">
               <span className="settings-label">操作</span>
               <div className="settings-value approval-actions">
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => openRequest(item.id)}
-                  disabled={pending}
-                >
+                <Button type="button" onClick={() => openRequest(item.id)} disabled={pending}>
                   查看方案并审批
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -177,25 +175,24 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
         onClose={closeRequest}
         footer={
           <>
-            <button type="button" className={btnGhost} onClick={closeRequest} disabled={pending}>
+            <Button type="button" variant="ghost" onClick={closeRequest} disabled={pending}>
               关闭
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className={btnGhost}
+              variant="ghost"
               onClick={() => decide(false)}
               disabled={pending || !detail?.canDecide || !isRejectReasonFilled(note)}
             >
               {pending ? "处理中…" : "驳回申请"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className={btnBlue}
               onClick={() => decide(true)}
               disabled={pending || !detail?.canDecide}
             >
               {pending ? "处理中…" : "批准并合并"}
-            </button>
+            </Button>
           </>
         }
       >
@@ -325,7 +322,7 @@ export function MergeApprovals({ requests }: { requests: MergeApprovalItem[] }) 
             )}
 
             {!detail.canDecide ? (
-              <p className={emptyState}>当前账号不能审批这条申请。</p>
+              <EmptyState>当前账号不能审批这条申请。</EmptyState>
             ) : null}
           </div>
         ) : null}

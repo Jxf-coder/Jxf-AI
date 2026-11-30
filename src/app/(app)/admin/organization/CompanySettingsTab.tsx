@@ -3,22 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EditIcon, OrgIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import {
-  badge,
-  btnBlue,
-  btnGhost,
-  cardHover,
-  emptyState,
-  fieldLabel,
-  fileInput,
-  input,
-  linkBtn,
-} from "@/components/knowledge/tokens";
+import { EmptyState } from "@/components/knowledge/EmptyState";
+import { cardHover, fieldLabel, fileInput, input, linkBtn } from "@/components/knowledge/tokens";
 
 import {
   deleteCompanyLetterhead,
@@ -351,7 +344,7 @@ export function CompanySettingsTab({
 
   if (!canView) {
     return (
-      <div className={emptyState}>无权查看企业设置：当前账号缺少「查看组织架构」权限。</div>
+      <EmptyState>无权查看企业设置：当前账号缺少「查看组织架构」权限。</EmptyState>
     );
   }
 
@@ -368,19 +361,19 @@ export function CompanySettingsTab({
           </p>
         </div>
         {canManage ? (
-          <button type="button" className={btnBlue} onClick={openCreate}>
+          <Button type="button" className="gap-1.5" onClick={openCreate}>
             <PlusIcon size={14} />
             新增抬头
-          </button>
+          </Button>
         ) : (
           <p className="text-[12px] text-zinc-500">需要「管理组织架构」权限（当前仅 L1）</p>
         )}
       </div>
 
       {letterheads.length === 0 ? (
-        <div className={emptyState}>
+        <EmptyState>
           还没有公司抬头。新增第一份后会自动成为默认抬头，报价单等单据即可直接引用。
-        </div>
+        </EmptyState>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {letterheads.map((row) => {
@@ -396,8 +389,8 @@ export function CompanySettingsTab({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="truncate text-[14px] font-semibold text-zinc-900">{row.name}</h3>
-                      {row.isDefault ? <span className={badge("ok")}>默认抬头</span> : null}
-                      {row.status === "inactive" ? <span className={badge("muted")}>已停用</span> : null}
+                      {row.isDefault ? <Badge tone="ok">默认抬头</Badge> : null}
+                      {row.status === "inactive" ? <Badge>已停用</Badge> : null}
                     </div>
                     <p className="mt-0.5 truncate text-[12.5px] font-medium text-zinc-700">
                       {row.companyName}
@@ -472,12 +465,12 @@ export function CompanySettingsTab({
         description="英文信息用于出口单据信纸展示"
         footer={
           <>
-            <button type="button" className={btnGhost} onClick={closeEditor} disabled={saving || logoUploading}>
+            <Button type="button" variant="ghost" onClick={closeEditor} disabled={saving || logoUploading}>
               取消
-            </button>
-            <button type="button" className={btnBlue} onClick={save} disabled={saving || logoUploading}>
+            </Button>
+            <Button type="button" onClick={save} disabled={saving || logoUploading}>
               {saving ? "保存中…" : logoUploading ? "LOGO 上传中…" : "保存"}
-            </button>
+            </Button>
           </>
         }
       >
