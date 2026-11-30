@@ -23,6 +23,7 @@ import { toast } from "@/components/ui/toast";
 import {
   btnBlue,
   btnGhost,
+  cardSurface,
   fieldLabel,
   formGrid,
   input,
@@ -61,8 +62,7 @@ import {
 } from "./mail-actions";
 
 /** 左右两栏共用的轻量卡片外壳：不加固定高度，由 grid 拉伸实现等高 */
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const rowAction =
   "inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-apple-canvas px-2.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:cursor-not-allowed disabled:opacity-40";
 const iconAction =

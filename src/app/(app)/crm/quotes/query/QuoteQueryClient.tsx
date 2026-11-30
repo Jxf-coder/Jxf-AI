@@ -14,6 +14,7 @@ import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/component
 import {
   btnBlue,
   btnGhost,
+  cardSurface,
   cardTitle,
   fieldLabel,
   input,
@@ -73,7 +74,7 @@ const STATUS_OPTIONS = [
   { value: "archived", label: "已作废" },
 ];
 
-const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const panel = `min-w-0 ${cardSurface} p-4 sm:p-5`;
 /** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔 */
 const ACTION_HEAD = `${tableStickyTh} text-right`;
 const ACTION_CELL = `${tableStickyTd} px-3 py-2`;

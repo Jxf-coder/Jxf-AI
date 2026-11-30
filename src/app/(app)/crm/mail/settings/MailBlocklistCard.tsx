@@ -7,13 +7,12 @@ import { useRouter } from "next/navigation";
 import { ShieldAlert, Search } from "lucide-react";
 
 import { toast } from "@/components/ui/toast";
-import { fieldLabel, input } from "@/components/knowledge/tokens";
+import { cardSurface, fieldLabel, input } from "@/components/knowledge/tokens";
 import type { MailBlocklistEntry } from "@/lib/mail/types";
 
 import { addMailBlocklist, removeMailBlocklist } from "../actions";
 
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
 
 /**

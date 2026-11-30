@@ -14,6 +14,7 @@ import {
   badge,
   btnBlue,
   btnGhost,
+  cardSurface,
   cardTitle,
   fieldLabel,
   input,
@@ -30,7 +31,7 @@ export interface CategoryRow extends CategoryNode {
   productCount: number;
 }
 
-const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const panel = `min-w-0 ${cardSurface} p-4 sm:p-5`;
 const TH =
   "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";

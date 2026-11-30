@@ -35,6 +35,7 @@ import { createContact } from "@/app/(app)/crm/accounts/actions";
 import {
   btnBlue,
   btnGhost,
+  cardSurface,
   fieldLabel,
   formGrid,
   headerRow,
@@ -97,7 +98,7 @@ const BACKFILL_STATUS: Record<MailBackfillStatus, { label: string; tone: string 
 };
 
 /* 统一面板 + 发丝线：以下为邮件页内复用的安静控件与容器样式 */
-const panel = "rounded-2xl border border-hairline bg-white shadow-card";
+const panel = cardSurface;
 /** 工具栏 / 列表内的紧凑次级按钮：不带底色，悬停才提亮 */
 const quietBtn =
   "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-40";

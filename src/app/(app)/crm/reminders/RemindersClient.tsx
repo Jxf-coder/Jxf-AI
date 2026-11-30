@@ -13,6 +13,7 @@ import {
   badge,
   btnBlue,
   btnGhost,
+  cardSurface,
   fieldLabel,
   headerRow,
   meta,
@@ -166,7 +167,7 @@ export function RemindersClient({
         </div>
       </form>
 
-      <section className="mt-3 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card">
+      <section className={`mt-3 overflow-hidden ${cardSurface}`}>
         <div className="overflow-x-auto">
             <table className="w-full min-w-[1040px] table-fixed border-collapse">
               <thead>

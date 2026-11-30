@@ -10,6 +10,7 @@ import {
   btnGhost,
   cardDesc,
   cardHead,
+  cardSurface,
   cardTitle,
   fieldLabel,
   headerRow,
@@ -34,7 +35,7 @@ const SEVERITY_OPTIONS = [
 
 type Draft = { enabled: boolean; severity: string; threshold: string };
 
-const panel = "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const panel = `flex flex-col ${cardSurface} p-4 sm:p-5`;
 
 export function ReminderRulesClient({
   rules,

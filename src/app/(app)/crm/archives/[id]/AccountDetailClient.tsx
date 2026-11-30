@@ -66,6 +66,7 @@ import {
   card,
   cardDesc,
   cardHead,
+  cardSurface,
   cardTitle,
   divider,
   fieldLabel,
@@ -604,8 +605,7 @@ function formatFileSize(bytes: number): string {
 }
 
 /** Bento 模块卡片：不带纵向外边距，交给网格控制间距 */
-const BENTO_CARD =
-  "rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const BENTO_CARD = `${cardSurface} p-4 sm:p-5`;
 /** 阅读态字段栅格：浅灰小标签 + 深色正文，列数随宽度自适应（桌面 4 列） */
 const BENTO_FIELDS = "grid grid-cols-2 gap-x-4 gap-y-4 md:grid-cols-3 xl:grid-cols-4";
 
@@ -2544,7 +2544,7 @@ export function AccountDetailClient({
 
           {/* 右侧：筛选 + 动作 + 高密度表格 + 独立预览板块 */}
           <div className="min-w-0 space-y-4">
-          <section className="min-w-0 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card">
+          <section className={`min-w-0 overflow-hidden ${cardSurface}`}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-4">
               <div className={segmented}>
                 {LOG_DIRECTION_TABS.map((option) => (
@@ -2835,7 +2835,7 @@ export function AccountDetailClient({
           </section>
 
           {/* 列表下方独立预览板块：未选中时展示占位提示 */}
-          <section className="rounded-2xl border border-hairline bg-white shadow-card">
+          <section className={cardSurface}>
             <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] px-4 py-3">
               <div>
                 <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">记录预览</h2>

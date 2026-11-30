@@ -9,13 +9,12 @@ import { ImagePlus, Search, Signature, Trash2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, input } from "@/components/knowledge/tokens";
+import { btnBlue, btnGhost, cardSurface, fieldLabel, input } from "@/components/knowledge/tokens";
 import type { MailSignatureItem } from "@/lib/mail/types";
 
 import { deleteMailSignature, saveMailSignature } from "./mail-actions";
 
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
 
 /** 发件邮箱选项：只用于签名绑定 */

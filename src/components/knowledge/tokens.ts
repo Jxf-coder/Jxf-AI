@@ -38,6 +38,8 @@ export const subNavActive =
 export const subNavIdle =
   "-mb-px whitespace-nowrap border-b-2 border-transparent pb-2.5 text-[13px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
 
+/** 卡片外壳：白底 + 发丝描边 + 柔和阴影；不含外边距与内边距，由调用方追加 */
+export const cardSurface = "rounded-2xl border border-hairline bg-white shadow-card";
 export const card = "mb-4 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6";
 /**
  * 可交互卡片的克制悬浮：只过渡描边与柔和阴影，不位移。

@@ -8,13 +8,12 @@ import { Clock, Search } from "lucide-react";
 
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { btnBlue, cardSurface, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import type { MailAutoReplyConfig } from "@/lib/mail/types";
 
 import { saveMailAutoReply } from "./mail-actions";
 
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
 const checkboxRow =
   "flex items-center gap-2 rounded-xl bg-apple-canvas px-3 py-2 text-[12px] text-zinc-700";

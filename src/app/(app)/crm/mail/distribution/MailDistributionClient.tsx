@@ -22,7 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { btnBlue, btnGhost, cardSurface, fieldLabel, input, meta } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import type {
@@ -46,8 +46,7 @@ import {
   toggleRotationMember,
 } from "./actions";
 
-const panel =
-  "overflow-hidden rounded-2xl border border-hairline bg-white shadow-card";
+const panel = `overflow-hidden ${cardSurface}`;
 const searchField = "ui-control ui-search w-full pr-3";
 const rowAction =
   "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-apple-canvas hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-40";

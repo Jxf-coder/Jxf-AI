@@ -8,13 +8,12 @@ import { FileText, Search, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, input } from "@/components/knowledge/tokens";
+import { btnBlue, btnGhost, cardSurface, fieldLabel, input } from "@/components/knowledge/tokens";
 import type { MailTemplateItem } from "@/lib/mail/types";
 
 import { deleteMailTemplate, saveMailTemplate } from "./mail-actions";
 
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
 
 /** 邮件模板：左侧已有列表（可搜索、点击编辑），右侧新增/编辑表单（L1/L2 可写） */

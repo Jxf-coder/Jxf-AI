@@ -15,6 +15,7 @@ import {
   btnBlue,
   btnGhost,
   cardHover,
+  cardSurface,
   fieldLabel,
   formGrid,
   headerRow,
@@ -114,7 +115,7 @@ function formatDay(value: string | null): string {
 
 /** Bento 模块卡片：独立白色模块，内部纵向排布，高度随内容自适应 */
 const bentoCard =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+  `flex flex-col ${cardSurface} p-4`;
 
 /** Bento 网格：items-start 让同一行卡片不被拉齐到最高的一张 */
 const bentoGrid = "mt-3 grid items-start gap-3";

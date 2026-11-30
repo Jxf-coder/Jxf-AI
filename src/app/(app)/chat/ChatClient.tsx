@@ -28,6 +28,7 @@ import {
   badge,
   bodyText,
   btnGhost,
+  cardSurface,
   type Tone,
 } from "@/components/knowledge/tokens";
 import type { ThreadMemoryView } from "@/lib/runtime/memory";
@@ -995,7 +996,7 @@ export function ChatClient({
   return (
     <div className="grid w-full gap-4 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-stretch">
       <aside className="flex min-h-0 flex-col gap-3 lg:h-[calc(100vh-8.25rem)] lg:sticky lg:top-6">
-        <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-hairline bg-white shadow-card">
+        <section className={`flex min-h-0 flex-1 flex-col ${cardSurface}`}>
           <div className="flex items-baseline justify-between gap-2 px-4 pb-1 pt-4">
             <p className="text-[13px] font-semibold tracking-[-0.01em] text-zinc-900">会话</p>
             <span className="text-[11px] tabular-nums text-zinc-400">{threads.length}</span>
@@ -1252,7 +1253,7 @@ export function ChatClient({
         </section>
       </aside>
 
-      <section className="flex min-h-[32rem] min-w-0 flex-col overflow-hidden rounded-2xl border border-hairline bg-white shadow-card lg:h-[calc(100vh-8.25rem)]">
+      <section className={`flex min-h-[32rem] min-w-0 flex-col overflow-hidden ${cardSurface} lg:h-[calc(100vh-8.25rem)]`}>
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 sm:px-5">
           <div className="flex min-w-0 items-center gap-1.5">
             {activePinned ? (

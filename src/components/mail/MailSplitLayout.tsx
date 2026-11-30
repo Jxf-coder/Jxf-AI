@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { cardSurface } from "@/components/knowledge/tokens";
+
 /**
  * 邮件中心双栏结构容器：只负责外层卡片、左右两栏的响应式栅格与滚动区域。
  *
@@ -8,7 +10,7 @@ import type { ReactNode } from "react";
  */
 export function MailSplitLayout({ list, detail }: { list: ReactNode; detail: ReactNode }) {
   return (
-    <div className="min-w-0 overflow-hidden rounded-2xl border border-hairline bg-white shadow-card lg:grid lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+    <div className={`min-w-0 overflow-hidden ${cardSurface} lg:grid lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]`}>
       <section className="flex min-w-0 flex-col lg:min-h-0 lg:border-r lg:border-black/[0.05]">
         {list}
       </section>

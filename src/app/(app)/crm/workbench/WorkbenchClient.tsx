@@ -13,6 +13,7 @@ import {
   btnBlue,
   btnGhost,
   cardDesc,
+  cardSurface,
   headerRow,
   pageSubtitle,
   pageTitle,
@@ -45,7 +46,7 @@ const QUICK_LINKS = [
   { label: "我的审批", href: "/me/approvals" },
 ] as const;
 
-const panel = "rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const panel = `${cardSurface} p-4 sm:p-5`;
 
 function Stat({ label, value, href }: { label: string; value: number | string; href?: string }) {
   const body = (

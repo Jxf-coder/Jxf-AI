@@ -38,6 +38,7 @@ import {
   btnBlue,
   btnGhost,
   cardHover,
+  cardSurface,
   cardTitle,
   fieldLabel,
   input,
@@ -1130,7 +1131,7 @@ export function ProductsClient({
               {products.map((row) => (
                 <article
                   key={row.id}
-                  className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-hairline bg-white shadow-card ${cardHover} ${
+                  className={`group flex min-w-0 flex-col overflow-hidden ${cardSurface} ${cardHover} ${
                     selected.has(row.id) ? "ring-2 ring-apple-blue/20" : ""
                   }`}
                 >

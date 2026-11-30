@@ -7,13 +7,12 @@ import { useRouter } from "next/navigation";
 import { Ban, Download, Search } from "lucide-react";
 
 import { toast } from "@/components/ui/toast";
-import { fieldLabel, input } from "@/components/knowledge/tokens";
+import { cardSurface, fieldLabel, input } from "@/components/knowledge/tokens";
 import type { MailSuppressionEntry } from "@/lib/mail/types";
 
 import { addMailSuppression, exportMailSuppressionsCsv, removeMailSuppression } from "./mail-actions";
 
-const panel =
-  "flex flex-col rounded-2xl border border-hairline bg-white p-4 shadow-card";
+const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
 
 const REASON_LABEL: Record<MailSuppressionEntry["reason"], string> = {

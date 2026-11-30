@@ -22,6 +22,7 @@ import {
 import {
   btnBlue,
   btnGhost,
+  cardSurface,
   cardTitle,
   fieldLabel,
   input,
@@ -71,7 +72,7 @@ export interface ProductQueryCategory {
   name: string;
 }
 
-const panel = "min-w-0 rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5";
+const panel = `min-w-0 ${cardSurface} p-4 sm:p-5`;
 /** 单元格保持单行展示：内容由业务单元格内部自行截断 */
 const CELL = "whitespace-nowrap px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停同底色，发丝内阴影分隔 */
