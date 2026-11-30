@@ -564,7 +564,7 @@ route.ts[EW8S]: F:产线外部 Webhook 触发入口，用每产线独立令牌�
 ===E:/JXF-AI/src/app/===
 error.tsx[EO5T]: F:路由级错误边界，记录错误摘要并提供重试入口 | R:code:src/app/global-error.tsx | A:错误处理 | S:必须记录 digest 便于与服务器日志关联；不向用户暴露内部错误细节
 global-error.tsx[EO5T]: F:全局错误页，替换 root layout 渲染并自带 html 与 body | R:code:src/app/error.tsx | A:错误处理 | S:不依赖外部样式，全部内联，避免样式加载失败时页面不可读
-globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 root layout 注入 --brand-*；下拉统一走 .ui-select，表单字段加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select 并允许换行与 max-width 100%；toast 5 秒自动淡出且不占布局；末尾提供 prefers-reduced-motion 降级
+globals.css[CU7L]: F:全站样式基础，引入 Tailwind 并把设计令牌映射为 Apple 风格组件类 | R:code:tailwind.config.ts,code:src/app/layout.tsx,code:src/components/ui/select.tsx | A:全局样式 | S:品牌色由 root layout 注入 --brand-*；下拉统一走 .ui-select，表单字段加 .ui-select-field；紧凑筛选下拉用 .crm-filter-select 且允许换行；toast 5 秒自动淡出；按钮样式已迁到 components/ui/button.tsx，本文件不再维护 .button*；末尾保留 prefers-reduced-motion 降级
 layout.tsx[EC7T]: F:根布局，按数据库品牌生成元数据并把品牌色注入 CSS 变量（路径：src/app/layout.tsx） | R:code:src/lib/settings/store.ts,code:src/lib/settings/runtime-server.ts,code:src/app/globals.css | A:应用外壳 | S:force-dynamic；首个页面请求前要 ensureRuntimeSettings；品牌色已在服务端校验为 #RRGGBB 才可内联
 page.tsx[EU3T]: F:站点根路径，按登录状态跳转到 /crm/workbench 或 /login | R:code:src/auth.ts,code:src/app/(app)/crm/workbench/page.tsx | A:入口跳转 | S:force-dynamic；只做重定向；登录后的默认落地是 CRM 工作台
 
@@ -572,7 +572,7 @@ page.tsx[EU3T]: F:站点根路径，按登录状态跳转到 /crm/workbench 或 
 page.tsx[EO5T]: F:健康状态页面，调用就绪检查并展示实例信息与逐项结果 | R:code:src/lib/health.ts,code:src/app/api/health/route.ts | A:健康检查界面 | S:force-dynamic；检查抛错时展示 FAILED 而不是 500
 
 ===E:/JXF-AI/src/app/login/===
-LoginForm.tsx[EI6T]: F:登录表单，提交账号密码并区分凭证错误与其他失败 | R:code:src/app/login/page.tsx,code:src/auth.ts | A:登录界面 | S:使用 signIn 的 redirect:false 形式；登录成功后跳转 /crm/workbench
+LoginForm.tsx[EI6T]: F:登录表单，提交账号密码并区分凭证错误与其他失败 | R:code:src/app/login/page.tsx,code:src/auth.ts | A:登录界面 | S:使用 signIn 的 redirect:false 形式；登录成功后跳转 /crm/workbench；登录按钮靠 w-full 撑满表单，宽屏不依赖旧 .login-card .button 规则
 page.tsx[EI6T]: F:登录页面，按 reason 参数展示离职交接或停用提示并渲染登录表单（路径：src/app/login/page.tsx） | R:code:src/app/login/LoginForm.tsx,code:src/lib/settings/store.ts | A:登录界面 | S:force-dynamic；reason 只识别 pending_handover 与 disabled 两个值
 
 ===E:/JXF-AI/src/===
@@ -619,7 +619,7 @@ modal.tsx[CU6T]: F:表单类弹层组件，提供标题、可滚动内容与底�
 use-column-resize.ts[CU4M]: F:表头拖动调宽的共享 Hook：维护拖动状态，让相邻可见列反向补偿同宽，松手后由调用方持久化 | R:code:src/app/(app)/crm/archives/ArchivesClient.tsx,code:src/app/(app)/crm/archives/[id]/AccountDetailClient.tsx | A:UI 基础组件 | S:宽度上下限由调用方 clamp 决定；只与下一个可见列交换宽度；持久化不在这里做，避免与各页存储键耦合
 alert.tsx[CU4T]: F:轻量提示条组件：按 info/success/warning/error 四档色调渲染图标与文案 | R:code:src/components/ui/notice-bar.tsx,code:src/components/ui/icons.tsx | A:UI 基础组件 | S:四档色调必须收敛到设计令牌；不得在页面内自定义提示条颜色
 badge.tsx[CU3T]: F:胶囊徒章组件：按 neutral/ok/error/accent 四档渲染状态标签 | R:code:src/components/knowledge/tokens.ts | A:UI 基础组件 | S:色调只接受四个枚举
-button.tsx[CU4T]: F:按钮组件：primary/secondary/ghost/danger 四种变体，并导出按钮类名给链接与 label 复用 | R:code:src/components/ui/icons.tsx | A:UI 基础组件 | S:默认 primary；危险操作用 danger；图标必须来自 ui/icons；全仓 `.button*` 字面量只允许出现在本文件，链接/label 需要按钮外观时必须用 buttonClassName()；UI-08 删旧 CSS 前先换实现并做像素核对
+button.tsx[CU4T]: F:按钮组件：primary/secondary/ghost/danger 四种变体，并导出按钮类名给链接与 label 复用 | R:code:src/components/knowledge/tokens.ts,code:src/styles/tokens.css | A:UI 基础组件 | S:纯 Tailwind 实现，规格对齐全站主流按钮 h-9/px-4/13px/rounded-xl，旧 .button* CSS 已删除；链接/label 需要按钮外观时必须用 buttonClassName()；新增按钮不要再写组件类或回到 globals.css；danger 依赖 --error-hover/--error-active
 column-resize-table.tsx[CU5S]: F:可拖宽表格容器：合并 colgroup 列宽与分隔线拖动，并导出统一的表头与单元格样式常量 | R:code:src/components/ui/use-column-resize.ts,code:src/components/ui/table.tsx | A:UI 基础组件 | S:列宽由调用方按 settings 传入；固定操作列不参与拖宽；拖动只改本地宽度，持久化由页面负责
 drawer.tsx[CU5S]: F:右侧抽屉与内联面板组件：浮层形态复用 Overlay 的焦点与关闭语义，inline 形态只保留面板、内容区与底栏供整页编辑器复用 | R:code:src/components/ui/overlay.tsx | A:UI 基础组件 | S:presentation=inline 时不渲染遮罩、不锁 body 滚动、不接管 Escape，由调用方传 header/footer 与各段 className；浮层形态尺寸来自 SIZES，z 与投影可覆盖；页面不得另写遮罩
 overlay.tsx[CU7S]: F:弹层基础组件：统一遮罩、role=dialog、焦点栈与 Tab 循环，并在关闭后把焦点归还触发元素 | R:code:src/components/ui/drawer.tsx,code:src/components/ui/modal.tsx,code:src/components/ui/confirm-dialog.tsx | A:UI 基础组件 | S:焦点陷阱只作用于最上层弹层；Escape 关闭后必须归还焦点；遮罩按钮不进入 Tab 序列
@@ -1180,7 +1180,7 @@ composeHtml.ts[CG4T]: F:写信 HTML 纯函数：文本转义、纯文本分段�
 sidebar-state.ts[CU4T]: F:侧栏折叠偏好的 Cookie 名常量，供客户端写入、服务端 layout 读取首屏初始状态 | R:code:src/components/shell/Shell.tsx,code:src/app/(app)/layout.tsx | A:应用导航 | S:名称固定为 jxf_sidebar_collapsed；服务端按 Cookie 直接渲染收起或展开，避免首屏先展开再收起闪烁；纯常量模块不含逻辑
 
 ===E:/JXF-AI/src/styles/===
-tokens.css[CU9S]: F:设计令牌唯一真源：品牌色、apple RGB 通道、语义圆角、阴影、表面、控件规格、层级与字号阶梯 | R:code:tailwind.config.ts,code:src/app/globals.css | A:全局样式 | S:原始颜色、尺寸、圆角、阴影、层级与字号只在此定义；Tailwind 通过 var(--...) 映射；apple-* 的 RGB 通道是透明度修饰符的唯一来源；--radius-xl/lg/md/sm 仅为兼容别名；--workspace-max-w 默认 100% 跟随可用宽度
+tokens.css[CU9S]: F:设计令牌唯一真源：品牌色、apple RGB 通道、语义圆角、阴影、表面、控件规格、层级与字号阶梯 | R:code:tailwind.config.ts,code:src/app/globals.css | A:全局样式 | S:原始颜色、尺寸、圆角、阴影、层级与字号只在此定义；Tailwind 通过 var(--...) 映射；apple-* 的 RGB 通道是透明度修饰符的唯一来源；错误色分 --error / --error-hover / --error-active 三档，danger 按钮直接引用；--radius-xl/lg/md/sm 仅为兼容别名；--workspace-max-w 默认 100% 跟随可用宽度
 
 ===E:/JXF-AI/src/app/(app)/crm/accounts/merged/===
 MergedArchivesClient.tsx[EB6L]: F:已合并档案核对列表与详情：源/目标/归属人/合并时间与迁移计数表格，筛选、列宽拖拽、合并链路与审计字段对照抽屉，以及带备注的核对标记与撤销确认 | R:code:src/app/(app)/crm/accounts/merged/page.tsx,code:src/app/(app)/crm/accounts/merged/actions.ts,code:src/lib/crm/merge-archive.ts | A:客户档案 | S:只读详情不展示邮箱与电话；标记走 ConfirmDialog 二次确认并 toast；表格容器 overflow-x-auto；时间统一按 Asia/Shanghai 格式化，避免服务端 UTC 与浏览器时区不一致引发水合错误
