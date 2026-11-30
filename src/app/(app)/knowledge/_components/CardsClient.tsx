@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { btnBlue, btnGhost, input, inputInline } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
@@ -301,9 +301,9 @@ export function CardsClient({ cards, facets, canWrite, canConfirm, filter }: Car
       {canWrite ? <RetroPanel /> : null}
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-3 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
 
       {cards.length === 0 ? (

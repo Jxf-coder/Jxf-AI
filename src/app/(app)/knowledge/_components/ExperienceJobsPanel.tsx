@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { badge, meta } from "@/components/knowledge/tokens";
 import type { ExperienceJobFailure } from "@/lib/knowledge/experience/admin";
 
@@ -102,9 +102,9 @@ export function ExperienceJobsPanel({ rows }: { rows: ExperienceJobFailure[] }) 
       </div>
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-3">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
     </>
   );

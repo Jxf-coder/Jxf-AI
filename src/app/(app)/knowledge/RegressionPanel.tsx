@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { actions, badge, btnBlue, btnGhost, input } from "@/components/knowledge/tokens";
 import { runRegressionAction, seedRegressionAction } from "./actions";
@@ -71,9 +71,9 @@ export function RegressionPanel() {
       </div>
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-4 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-4 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
     </SectionCard>
   );

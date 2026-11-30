@@ -7,6 +7,7 @@ import {
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { Alert } from "@/components/ui/alert";
 import { listAiEmployees } from "@/lib/ai-employees";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -56,7 +57,9 @@ export default async function PipelinesPage() {
     return (
       <section className={pageWrap}>
         {header}
-        <div className={`mt-5 ${emptyState}`}>缺少「运行产线」权限，请联系管理员授权。</div>
+        <Alert tone="warning" className="mt-5">
+          缺少「运行产线」权限，请联系管理员授权。
+        </Alert>
       </section>
     );
   }

@@ -1,6 +1,6 @@
 import dynamic from "next/dynamic";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
 import { formatFileSizeLimit, maxFileBytes } from "@/lib/knowledge/ingest";
@@ -170,7 +170,7 @@ export async function KnowledgeTabPanel({
       ) : card ? (
         <WorkspaceEditor key={card.id} mode="card" card={card} canWrite={canWrite} />
       ) : wantsDocument || wantsCard ? (
-        <InlineMessage tone="error">找不到该条目，或当前部门无权查看。</InlineMessage>
+        <Alert tone="warning" variant="inline">找不到该条目，或当前部门无权查看。</Alert>
       ) : graph ? (
         <GraphView data={graph} />
       ) : null}

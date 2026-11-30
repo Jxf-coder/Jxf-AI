@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import {
   actions,
@@ -250,7 +250,7 @@ export function PipelinesClient({
 
   return (
     <>
-      {message ? <InlineMessage tone={message.tone}>{message.text}</InlineMessage> : null}
+      {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
 
       <SectionCard
         title="产线定义"

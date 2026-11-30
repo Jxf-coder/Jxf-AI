@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import {
   actions,
@@ -177,7 +177,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
       </div>
 
       <div className="mt-5 space-y-4">
-        {message ? <InlineMessage tone={message.tone}>{message.text}</InlineMessage> : null}
+        {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
 
         {creating && canEdit ? (
           <SectionCard title="注册新技能" desc="新增后即可绑定到部门与 AI 员工；模板型技能可填写提示词直接执行。">

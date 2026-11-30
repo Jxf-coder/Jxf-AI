@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
@@ -494,7 +494,7 @@ export function SettingsClient({
             还原为当前已保存值
           </button>
         </div>
-        {brandMessage ? <InlineMessage tone={brandMessage.tone}>{brandMessage.text}</InlineMessage> : null}
+        {brandMessage ? <Alert variant="inline" tone={brandMessage.tone}>{brandMessage.text}</Alert> : null}
       </SectionCard>
 
       <SectionCard
@@ -600,7 +600,7 @@ export function SettingsClient({
           </button>
           {keyConfigured ? <span className={meta}>库内 Key：{keyHint ?? "已配置"}</span> : null}
         </div>
-        {aiMessage ? <InlineMessage tone={aiMessage.tone}>{aiMessage.text}</InlineMessage> : null}
+        {aiMessage ? <Alert variant="inline" tone={aiMessage.tone}>{aiMessage.text}</Alert> : null}
       </SectionCard>
 
       <SectionCard
@@ -693,7 +693,7 @@ export function SettingsClient({
           </button>
           {passConfigured ? <span className={meta}>口令：{passHint ?? "已配置"}</span> : null}
         </div>
-        {mailMessage ? <InlineMessage tone={mailMessage.tone}>{mailMessage.text}</InlineMessage> : null}
+        {mailMessage ? <Alert variant="inline" tone={mailMessage.tone}>{mailMessage.text}</Alert> : null}
 
         <p className={`${meta} mt-3`}>
           环境变量兜底：<code className="font-mono">SMTP_HOST</code> /{" "}
@@ -740,7 +740,7 @@ export function SettingsClient({
           </button>
         </div>
         {retentionMessage ? (
-          <InlineMessage tone={retentionMessage.tone}>{retentionMessage.text}</InlineMessage>
+          <Alert variant="inline" tone={retentionMessage.tone}>{retentionMessage.text}</Alert>
         ) : null}
 
         <p className={`${meta} mt-3`}>
@@ -828,7 +828,7 @@ export function SettingsClient({
           </button>
         </div>
         {policyMessage ? (
-          <InlineMessage tone={policyMessage.tone}>{policyMessage.text}</InlineMessage>
+          <Alert variant="inline" tone={policyMessage.tone}>{policyMessage.text}</Alert>
         ) : null}
 
         <p className={`${meta} mt-3`}>
@@ -905,7 +905,7 @@ export function SettingsClient({
           </button>
         </div>
         {channelsMessage ? (
-          <InlineMessage tone={channelsMessage.tone}>{channelsMessage.text}</InlineMessage>
+          <Alert variant="inline" tone={channelsMessage.tone}>{channelsMessage.text}</Alert>
         ) : null}
       </SectionCard>
 
@@ -1029,7 +1029,7 @@ export function SettingsClient({
             {opsKind === "restore_verify" ? "提交中…" : "最近备份恢复演练"}
           </button>
         </div>
-        {opsMessage ? <InlineMessage tone={opsMessage.tone}>{opsMessage.text}</InlineMessage> : null}
+        {opsMessage ? <Alert variant="inline" tone={opsMessage.tone}>{opsMessage.text}</Alert> : null}
 
         {opsTasks.length === 0 ? (
           <div className="rounded-2xl bg-apple-canvas px-4 py-6 text-center text-[13px] text-zinc-500">

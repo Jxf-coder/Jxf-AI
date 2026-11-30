@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import {
   actions,
@@ -103,7 +103,7 @@ export function DistributePanel({ view, canManage }: DistributePanelProps) {
 
   return (
     <div className="space-y-4">
-      {message ? <InlineMessage tone={message.tone}>{message.text}</InlineMessage> : null}
+      {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
 
       <SectionCard title="账号分组" count={`${view.groups.length} 组`} desc="国内与海外可各指定一台发布机；登录仍在发布机本机完成。">
         <div className="flex flex-wrap items-end gap-2">

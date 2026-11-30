@@ -18,6 +18,7 @@ import {
   pageTitle,
   pageWrap,
 } from "@/components/knowledge/tokens";
+import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import { DistributePanel } from "./DistributePanel";
@@ -80,7 +81,7 @@ export default async function SkillDetailPage({
   if (!canUse) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前等级没有「使用技能」权限。</div>
+        <Alert tone="warning">当前等级没有「使用技能」权限。</Alert>
       </section>
     );
   }

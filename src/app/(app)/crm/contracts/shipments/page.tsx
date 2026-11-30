@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 
 import { badge, btnBlue, btnGhost, card, emptyState, input, pageSubtitle, pageTitle, pageWrap } from "@/components/knowledge/tokens";
 import { Pagination } from "@/components/ui/pagination";
+import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -219,7 +220,7 @@ export default async function ContractShipmentsReportPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看合同与出货」权限。</div>
+        <Alert tone="warning">当前账号没有「查看合同与出货」权限。</Alert>
       </section>
     );
   }

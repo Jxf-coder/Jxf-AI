@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 
+import { Alert } from "@/components/ui/alert";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -183,7 +184,7 @@ export default async function CrmProductQueryPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看产品」权限，无法查询产品。</div>
+        <Alert tone="warning">当前账号没有「查看产品」权限，无法查询产品。</Alert>
       </section>
     );
   }

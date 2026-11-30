@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { ChevronIcon } from "@/components/ui/icons";
 import {
   badge,
@@ -436,9 +436,9 @@ export function AiEmployeesClient({
 
       <div className="min-w-0">
         {message ? (
-          <InlineMessage tone={failed ? "error" : "info"} className="mb-3 mt-0">
+          <Alert variant="inline" tone={failed ? "error" : "info"} className="mb-3 mt-0">
             {message}
-          </InlineMessage>
+          </Alert>
         ) : null}
 
         {!detail ? (

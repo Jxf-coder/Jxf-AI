@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { Select } from "@/components/ui/select";
 import {
@@ -218,7 +218,7 @@ function ChannelEditor({
           {testBusy ? "发送中…" : "测试发送"}
         </button>
       </div>
-      {message ? <InlineMessage tone={message.tone}>{message.text}</InlineMessage> : null}
+      {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
     </div>
   );
 }

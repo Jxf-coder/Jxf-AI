@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { buttonClassName } from "@/components/ui/button";
-import { alertError } from "@/components/knowledge/tokens";
+import { Alert } from "@/components/ui/alert";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -146,9 +146,9 @@ export default async function ProfilePage({
       </header>
 
       {!data.permissions.canView ? (
-        <div className={alertError}>
+        <Alert tone="warning">
           无权查看该成员资料：仅本人、L1 老板与所在部门的上级管理者可以查看。
-        </div>
+        </Alert>
       ) : (
         <ProfileClient
           key={data.profile.id}

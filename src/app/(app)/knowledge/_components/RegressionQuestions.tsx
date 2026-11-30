@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { btnBlue, fieldLabel, input, linkBtn, meta } from "@/components/knowledge/tokens";
 
 import { addRegressionQuestionAction, removeRegressionQuestionAction } from "../actions";
@@ -72,9 +72,9 @@ export function RegressionQuestions({
       ) : null}
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-3 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
 
       {questions.length === 0 ? (

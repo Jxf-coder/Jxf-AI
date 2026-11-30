@@ -5,6 +5,7 @@ import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import { listSkillRuns, listSkills } from "@/lib/skills";
+import { Alert } from "@/components/ui/alert";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 
 import { SkillsClient } from "./SkillsClient";
@@ -38,7 +39,7 @@ export default async function SkillsPage() {
   if (!canUse) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前等级没有「使用技能」权限。</div>
+        <Alert tone="warning">当前等级没有「使用技能」权限。</Alert>
       </section>
     );
   }

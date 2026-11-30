@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { cardHover, fieldLabel, fileInput, input, linkBtn } from "@/components/knowledge/tokens";
+import { Alert } from "@/components/ui/alert";
 
 import {
   deleteCompanyLetterhead,
@@ -344,7 +345,7 @@ export function CompanySettingsTab({
 
   if (!canView) {
     return (
-      <EmptyState>无权查看企业设置：当前账号缺少「查看组织架构」权限。</EmptyState>
+      <Alert tone="warning">无权查看企业设置：当前账号缺少「查看组织架构」权限。</Alert>
     );
   }
 

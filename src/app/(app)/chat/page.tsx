@@ -1,4 +1,4 @@
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { aiStatus } from "@/lib/ai/openai";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext } from "@/lib/db/user-context";
@@ -40,7 +40,7 @@ export default async function ChatPage({
   if (accessDenied) {
     return (
       <section className="w-full py-2">
-        <InlineMessage tone="error">当前账号没有「使用 Skill」权限，无法进入 Agent。</InlineMessage>
+        <Alert tone="warning">当前账号没有「使用 Skill」权限，无法进入 Agent。</Alert>
       </section>
     );
   }

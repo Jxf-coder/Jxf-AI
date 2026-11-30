@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BrandMark } from "@/components/brand/BrandMark";
+import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   AttachmentIcon,
@@ -24,7 +25,6 @@ import {
   TrashIcon,
 } from "@/components/ui/icons";
 import {
-  alert,
   badge,
   bodyText,
   btnGhost,
@@ -1279,9 +1279,9 @@ export function ChatClient({
         </div>
 
         {!chatEnabled ? (
-          <div className={`${alert("error")} m-4`}>
+          <Alert variant="inline" tone="error" className="m-4">
             AI 生成未启用（缺少 Key 或 JXF_AI_ENABLED=false），当前只能受理任务但不能生成回答。
-          </div>
+          </Alert>
         ) : null}
 
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-8" aria-live="polite">

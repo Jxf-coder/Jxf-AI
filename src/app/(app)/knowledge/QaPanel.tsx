@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { Pill } from "@/components/knowledge/Pill";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import {
@@ -64,9 +64,9 @@ export function QaPanel({ aiEnabled }: { aiEnabled: boolean }) {
       </div>
 
       {result && !result.ok ? (
-        <InlineMessage tone="error" className="mt-4 mb-0">
+        <Alert variant="inline" tone="error" className="mt-4 mb-0">
           {result.message}
-        </InlineMessage>
+        </Alert>
       ) : null}
 
       {answer ? (

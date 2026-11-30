@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import {
   badge,
   badgeRow,
@@ -63,7 +63,7 @@ export default async function KnowledgeLayout({ children }: { children: ReactNod
     return (
       <section className={pageWrap}>
         {header}
-        <InlineMessage tone="error">当前账号没有「知识库查看」权限，请联系 L1 管理员授权。</InlineMessage>
+        <Alert tone="warning">当前账号没有「知识库查看」权限，请联系 L1 管理员授权。</Alert>
       </section>
     );
   }

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { actions, btnBlue } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
@@ -58,9 +58,9 @@ export function RouteStatsPanel() {
       </div>
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-4 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-4 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
     </SectionCard>
   );

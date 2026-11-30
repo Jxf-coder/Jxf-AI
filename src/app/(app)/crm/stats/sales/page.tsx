@@ -2,6 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
+import { Alert } from "@/components/ui/alert";
 import { emptyState, headerRow, pageSubtitle, pageTitle, pageWrap, tabActive, tabBar, tabIdle } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -182,7 +183,7 @@ export default async function SalesStatsPage({
   if (!data.canRead) {
     return (
       <section className={pageWrap}>
-        <div className={emptyState}>当前账号没有「查看合同」权限，无法查看销售统计。</div>
+        <Alert tone="warning">当前账号没有「查看合同」权限，无法查看销售统计。</Alert>
       </section>
     );
   }

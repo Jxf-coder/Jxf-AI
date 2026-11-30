@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 
 import { AlertTriangle, CheckCircle2, RotateCcw, ShieldAlert } from "lucide-react";
 
+import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { alert, badge, btnBlue, btnGhost, fieldLabel, inputInline, meta } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, fieldLabel, inputInline, meta } from "@/components/knowledge/tokens";
 
 import { executeMailUnmerge, previewMailUnmerge, type UnmergePreview } from "./actions";
 
@@ -114,7 +115,7 @@ export function MailUnmergeClient() {
     <div className="flex min-h-0 flex-col gap-3 lg:h-full lg:overflow-y-auto">
       {/* 重要提示 */}
       <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-5 lg:flex-1">
-        <div className={alert("info")}>
+        <Alert variant="inline">
           <p className="flex items-center gap-1.5 text-[13px] font-semibold">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             重要提示
@@ -127,7 +128,7 @@ export function MailUnmergeClient() {
               <li key={item}>{item}</li>
             ))}
           </ol>
-        </div>
+        </Alert>
 
         <div className="mt-4">
           <span className={fieldLabel}>

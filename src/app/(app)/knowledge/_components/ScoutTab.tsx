@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { Pill } from "@/components/knowledge/Pill";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { badge, btnBlue, btnGhost, formGrid, input, linkBtn, meta } from "@/components/knowledge/tokens";
@@ -301,7 +301,7 @@ export function ScoutTab({
         desc="点击左侧任意目录即可切换目标（空目录也可点）；归属由目录决定（公司资料或一级产品类别），越权预填会被服务端拦截。"
       >
         {targetError ? (
-          <InlineMessage tone="error">{targetError}</InlineMessage>
+          <Alert variant="inline" tone="error">{targetError}</Alert>
         ) : activeTarget ? (
           <div className="flex flex-wrap items-center gap-2">
             <TargetChip
@@ -314,7 +314,7 @@ export function ScoutTab({
             </span>
           </div>
         ) : (
-          <InlineMessage>可从左侧目录选择上传目标；未指定时默认落到「公司资料（共享）」的「01-原始素材」。</InlineMessage>
+          <Alert variant="inline">可从左侧目录选择上传目标；未指定时默认落到「公司资料（共享）」的「01-原始素材」。</Alert>
         )}
       </SectionCard>
 
@@ -406,7 +406,7 @@ export function ScoutTab({
         desc="支持 PDF / DOC / DOCX / TXT / Markdown / CSV；可以拖文件夹，按顺序逐个入库，扫描件会标记为「待 OCR」。"
       >
         {!canWrite ? (
-          <InlineMessage>当前账号没有「知识入库」权限，只能查阅公司共享的文档与知识卡。</InlineMessage>
+          <Alert variant="inline">当前账号没有「知识入库」权限，只能查阅公司共享的文档与知识卡。</Alert>
         ) : (
           <>
             <div className={formGrid}>
@@ -526,9 +526,9 @@ export function ScoutTab({
             </div>
 
             {message ? (
-              <InlineMessage tone={failed ? "error" : "info"} className="mt-3 mb-0">
+              <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3 mb-0">
                 {message}
-              </InlineMessage>
+              </Alert>
             ) : null}
           </>
         )}

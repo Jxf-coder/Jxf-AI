@@ -1,4 +1,4 @@
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { listCardFacets, listCards, type CardFilterStatus, type CardFilters } from "@/lib/knowledge/cards";
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
@@ -56,7 +56,7 @@ export async function CardsTab({ context, searchParams }: CardsTabProps) {
 
   if (!access.canRead) {
     return (
-      <InlineMessage tone="error">当前账号没有「知识库查看」权限，请联系 L1 管理员授权。</InlineMessage>
+      <Alert tone="warning" variant="inline">当前账号没有「知识库查看」权限，请联系 L1 管理员授权。</Alert>
     );
   }
 

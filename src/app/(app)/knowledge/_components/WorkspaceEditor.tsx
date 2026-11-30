@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { btnBlue, btnGhost, fieldLabel, input, linkBtn } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
 import type { EvidenceChunkOption, EvidenceDocumentOption } from "@/lib/knowledge/card-evidence";
@@ -533,7 +533,7 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
       ) : null}
 
       {readOnlyReason ? (
-        <InlineMessage className="mt-3 mb-0">{readOnlyReason}</InlineMessage>
+        <Alert variant="inline" className="mt-3 mb-0">{readOnlyReason}</Alert>
       ) : null}
 
       {isDocument &&
@@ -570,9 +570,9 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
             </span>
           </div>
           {ocrMessage ? (
-            <InlineMessage tone={ocrFailed ? "error" : "info"} className="mt-2 mb-0">
+            <Alert variant="inline" tone={ocrFailed ? "error" : "info"} className="mt-2 mb-0">
               {ocrMessage}
-            </InlineMessage>
+            </Alert>
           ) : null}
         </div>
       ) : null}
@@ -748,9 +748,9 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
               </div>
 
               {evidenceMessage ? (
-                <InlineMessage tone={evidenceFailed ? "error" : "info"} className="mt-1 mb-0">
+                <Alert variant="inline" tone={evidenceFailed ? "error" : "info"} className="mt-1 mb-0">
                   {evidenceMessage}
-                </InlineMessage>
+                </Alert>
               ) : null}
             </div>
           ) : null}
@@ -765,9 +765,9 @@ export function WorkspaceEditor(props: WorkspaceEditorProps) {
       ) : null}
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-3 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
 
       {!isDocument && props.card.versions.length > 0 ? (

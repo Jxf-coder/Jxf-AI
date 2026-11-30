@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { InlineMessage } from "@/components/knowledge/InlineMessage";
+import { Alert } from "@/components/ui/alert";
 import { actions, btnDark, input } from "@/components/knowledge/tokens";
 
 import { createRetroAction } from "../actions";
@@ -75,9 +75,9 @@ export function RetroPanel() {
       </p>
 
       {message ? (
-        <InlineMessage tone={failed ? "error" : "info"} className="mt-3 mb-0">
+        <Alert variant="inline" tone={failed ? "error" : "info"} className="mt-3 mb-0">
           {message}
-        </InlineMessage>
+        </Alert>
       ) : null}
     </details>
   );

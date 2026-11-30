@@ -9,7 +9,7 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 import type { AdminMember, AdminTemplate } from "@/types/permission-admin";
 import type { ResolvedPermissions } from "@/types/permission";
 
-import { alertError } from "@/components/knowledge/tokens";
+import { Alert } from "@/components/ui/alert";
 
 import { buildModules, loadRoleTemplatesAndMembers } from "./admin-data";
 
@@ -37,7 +37,7 @@ export async function RolesTab() {
   });
 
   if (!data.canManage) {
-    return <div className={alertError}>仅 L1 老板可以管理权限。</div>;
+    return <Alert tone="warning">仅 L1 老板可以管理权限。</Alert>;
   }
 
   return (

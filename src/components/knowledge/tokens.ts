@@ -147,14 +147,6 @@ export const badgeRow = "mb-3 flex flex-wrap items-center gap-1.5";
 
 export const emptyState =
   "rounded-2xl bg-apple-canvas px-4 py-8 text-center text-[13px] leading-relaxed text-zinc-500";
-const alertBase = "mb-4 rounded-2xl border px-4 py-3 text-[13px] leading-relaxed";
-export function alert(tone: "info" | "error" = "info"): string {
-  return `${alertBase} ${
-    tone === "error"
-      ? "border-rose-100 bg-rose-50 text-rose-600"
-      : "border-apple-blue/10 bg-apple-blue-soft text-[#0a63c4]"
-  }`;
-}
 
 export const bodyText = "whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-600";
 export const evidenceList = "mt-2 flex list-none flex-col gap-2 p-0";
