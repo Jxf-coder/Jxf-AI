@@ -764,6 +764,20 @@
       "when": 1797278400000,
       "tag": "0108_handover_membership_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1797364800000,
+      "tag": "0109_reminder_target_campaign",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1797451200000,
+      "tag": "0110_reminder_urge_events",
+      "breakpoints": true
     }
   ]
 }
