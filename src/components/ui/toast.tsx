@@ -26,10 +26,21 @@ export function toast(message: string, tone: ToastTone = "success"): void {
 }
 
 const TONE_CLASS: Record<ToastTone, string> = {
-  success: "toast-success",
-  error: "toast-error",
-  info: "toast-info",
+  success: "text-[color:var(--ok)]",
+  error: "text-[color:var(--error)]",
+  info: "text-apple-blue",
 };
+
+const LAYER =
+  "pointer-events-none fixed inset-x-0 top-4 z-toast flex flex-col items-center gap-2 px-4";
+
+/** 队列项外壳：与旧 `.toast` 规则逐值一致，只把进出场动画改为两个互斥类 */
+const ITEM =
+  "pointer-events-auto max-w-[min(32rem,92vw)] cursor-pointer rounded-full bg-white/[0.94] px-[0.9375rem] py-2 " +
+  "text-center text-[0.8125rem] font-medium leading-[1.45] break-words " +
+  "shadow-[var(--shadow-pop),var(--hairline)] backdrop-blur-[24px] backdrop-saturate-[1.8]";
+const ENTER = "animate-[toast-in_0.18s_ease]";
+const LEAVE = "animate-[toast-out_0.22s_ease_forwards]";
 
 export function ToastViewport() {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -92,12 +103,12 @@ export function ToastViewport() {
   }
 
   return (
-    <div aria-live="polite" className="toast-layer">
+    <div aria-live="polite" className={LAYER}>
       {items.map((item) => (
         <div
           key={item.id}
           role="status"
-          className={`toast ${TONE_CLASS[item.tone]} ${item.leaving ? "is-leaving" : ""}`}
+          className={`${ITEM} ${TONE_CLASS[item.tone]} ${item.leaving ? LEAVE : ENTER}`}
         >
           {item.message}
         </div>

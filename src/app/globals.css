@@ -1087,40 +1087,6 @@ a.nav-item-primary.is-active .nav-icon {
   gap: 1.125rem;
 }
 
-/* 胶囊徽章：极淡底 + 精致文字 */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.125rem 0.5625rem;
-  border: 1px solid var(--separator);
-  border-radius: 999px;
-  background: var(--sidebar-bg);
-  color: var(--text-secondary);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-
-.badge-ok {
-  border-color: rgba(16, 185, 129, 0.16);
-  background: rgba(16, 185, 129, 0.09);
-  color: var(--ok);
-}
-
-.badge-error {
-  border-color: rgba(225, 29, 72, 0.16);
-  background: rgba(244, 63, 94, 0.09);
-  color: var(--error);
-}
-
-.badge-accent {
-  border-color: rgba(0, 113, 227, 0.14);
-  background: var(--active-bg);
-  color: var(--brand-500);
-}
-
 /* 键值信息 */
 .meta-grid {
   display: grid;
@@ -1387,56 +1353,9 @@ a.nav-item-primary.is-active .nav-icon {
 }
 
 /* ------------------------------------------------------------------------- */
-/* 全局 Toast 轻提示：顶部居中悬浮，5 秒自动淡出，不占页面布局                    */
+/* 全局 Toast 轻提示：顶部居中悬浮，5 秒自动淡出，不占页面布局；
+   外观与定位由 ui/toast.tsx 的 Tailwind 类承载，这里只保留进出场关键帧       */
 /* ------------------------------------------------------------------------- */
-
-.toast-layer {
-  position: fixed;
-  top: 1rem;
-  left: 0;
-  right: 0;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0 1rem;
-  pointer-events: none;
-}
-
-.toast {
-  max-width: min(32rem, 92vw);
-  padding: 0.5rem 0.9375rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: var(--shadow-pop), var(--hairline);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.45;
-  text-align: center;
-  word-break: break-word;
-  pointer-events: auto;
-  cursor: pointer;
-  animation: toast-in 0.18s ease;
-}
-
-.toast-success {
-  color: var(--ok);
-}
-
-.toast-error {
-  color: var(--error);
-}
-
-.toast-info {
-  color: var(--brand-500);
-}
-
-.toast.is-leaving {
-  animation: toast-out 0.22s ease forwards;
-}
 
 @keyframes toast-in {
   from {
