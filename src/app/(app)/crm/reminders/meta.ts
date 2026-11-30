@@ -1,5 +1,7 @@
 /** 提醒中心的服务端与客户端共享类型与展示口径 */
 
+import { REMINDER_RULES } from "@/lib/crm/reminder-rules";
+
 export interface ReminderRow {
   id: string;
   ruleKey: string;
@@ -16,13 +18,12 @@ export interface ReminderRow {
   escalationStopped: boolean;
 }
 
-export const RULE_META: Record<string, string> = {
-  "mail.no_reply": "入站邮件未回复",
-  "contract.receivable_due": "合同收款到期",
-  "crm.next_follow_due": "计划跟进到期",
-};
+/** 由规则目录派生，避免新增规则后筛选下拉与列表标签仍显示原始 key */
+export const RULE_META: Record<string, string> = Object.fromEntries(
+  REMINDER_RULES.map((rule) => [rule.key, rule.label]),
+);
 
-export const RULE_OPTIONS = Object.entries(RULE_META).map(([key, label]) => ({ key, label }));
+export const RULE_OPTIONS = REMINDER_RULES.map((rule) => ({ key: rule.key, label: rule.label }));
 
 export const STATUS_OPTIONS = [
   { key: "open", label: "未处理" },

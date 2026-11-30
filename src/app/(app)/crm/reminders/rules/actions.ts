@@ -40,6 +40,9 @@ export async function saveReminderRule(input: {
     if (!rule) {
       throw new Error("提醒规则不存在");
     }
+    if (!rule.overridable) {
+      throw new Error("该规则阈值固定，不支持部门覆盖");
+    }
     const severity = text(input.severity);
     if (!["normal", "high", "critical"].includes(severity)) {
       throw new Error("请选择有效的提醒级别");

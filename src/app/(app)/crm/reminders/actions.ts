@@ -6,7 +6,10 @@ import { headers } from "next/headers";
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
 import { invalidateShellBellCounts } from "@/lib/bell-counts";
+import { reminderRuleByKey } from "@/lib/crm/reminder-rules";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { errorMessage, log } from "@/lib/logger";
+import { notifyCrmReminder } from "@/lib/notifications/events";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -147,6 +150,97 @@ export async function snoozeReminder(reminderId: string, hours: number): Promise
 
 export async function doneReminder(reminderId: string): Promise<ActionResult> {
   return applyTransition(reminderId, "done");
+}
+
+/**
+ * 督办：催办一条仍未处理的提醒。
+ *
+ * reminders 的 UPDATE RLS 只校验负责人或部门可写，比 crm:reminder_urge 更宽，
+ * 因此必须在这里显式判定权限键；事件写入 `urged` 同时重置 24 小时自动催办计时。
+ */
+export async function urgeReminder(reminderId: string): Promise<ActionResult> {
+  try {
+    const id = text(reminderId);
+    if (!id) {
+      throw new Error("提醒不存在");
+    }
+
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    let notifyTarget: { ruleLabel: string; summary: string; severity: string } | null = null;
+
+    await withUserContext(context, async (client) => {
+      const current = await client.query<{
+        rule_key: string;
+        summary: string;
+        severity: string;
+        status: string;
+        department_id: string | null;
+        assignee_user_id: string | null;
+      }>(
+        `select rule_key, summary, severity, status, department_id, assignee_user_id
+           from reminders
+          where id = $1 and tenant_id = $2`,
+        [id, context.tenantId],
+      );
+      const reminder = current.rows[0];
+      if (!reminder) {
+        throw new Error("提醒不存在或你无权处理");
+      }
+      if (reminder.status === "done") {
+        throw new Error("该提醒已完成，无需督办");
+      }
+
+      await requireContextPermission(client, context, "crm:reminder_urge", {
+        kind: "reminder",
+        id,
+        departmentId: reminder.department_id,
+        ownerUserId: reminder.assignee_user_id,
+      });
+
+      await client.query(
+        `insert into reminder_events (tenant_id, reminder_id, event, actor_user_id, note)
+         values ($1, $2, 'urged', $3, '主管督办')`,
+        [context.tenantId, id, context.userId],
+      );
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: reminder.department_id,
+        action: "reminder.urge",
+        targetType: "reminder",
+        targetId: id,
+        payload: { ruleKey: reminder.rule_key, source: "crm_reminder_center" },
+      });
+
+      notifyTarget = {
+        ruleLabel: reminderRuleByKey(reminder.rule_key)?.label ?? reminder.rule_key,
+        summary: reminder.summary,
+        severity: reminder.severity,
+      };
+    });
+
+    // 通知失败不影响督办事件落库，避免“督办成功但请求报错”的假失败
+    if (notifyTarget) {
+      try {
+        await notifyCrmReminder({ items: [notifyTarget] });
+      } catch (error) {
+        log("warn", "crm_reminder_manual_urge_notify_failed", {
+          reminder_id: id,
+          error: errorMessage(error),
+        });
+      }
+    }
+
+    revalidatePath("/crm/reminders");
+    revalidatePath("/crm/workbench");
+    invalidateShellBellCounts();
+    return { ok: true, message: "已督办，并已通知订阅渠道" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
 }
 
 /** L1 终止单条提醒的后续升级 */

@@ -24,7 +24,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
-import { ackReminder, doneReminder, snoozeReminder, stopEscalation } from "./actions";
+import { ackReminder, doneReminder, snoozeReminder, stopEscalation, urgeReminder } from "./actions";
 import {
   RULE_OPTIONS,
   SEVERITY_META,
@@ -51,7 +51,9 @@ export function RemindersClient({
   rows,
   filters,
   canManage,
+  canUrge,
   canStopEscalation,
+  canViewBoard,
   total,
   openCount,
   criticalCount,
@@ -62,7 +64,9 @@ export function RemindersClient({
   rows: ReminderRow[];
   filters: { status: string; rule: string };
   canManage: boolean;
+  canUrge: boolean;
   canStopEscalation: boolean;
+  canViewBoard: boolean;
   total: number;
   openCount: number;
   criticalCount: number;
@@ -122,6 +126,11 @@ export function RemindersClient({
               升级中 <span className="ml-1 tabular-nums">{escalatedCount}</span>
             </span>
           ) : null}
+          {canViewBoard ? (
+            <Link href="/crm/reminders/board" className={btnGhost}>
+              团队看板
+            </Link>
+          ) : null}
           {canManage ? (
             <Link href="/crm/reminders/rules" className={btnGhost}>
               提醒规则
@@ -169,7 +178,7 @@ export function RemindersClient({
 
       <section className={`mt-3 overflow-hidden ${cardSurface}`}>
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] table-fixed border-collapse">
+            <table className="w-full min-w-[1080px] table-fixed border-collapse">
               <thead>
                 <tr className="border-b border-black/[0.05] bg-apple-canvas/60">
                   <th className={`${TH} w-[90px]`}>级别</th>
@@ -178,7 +187,7 @@ export function RemindersClient({
                   <th className={`${TH} w-[100px]`}>负责人</th>
                   <th className={`${TH} w-[130px]`}>到期时间</th>
                   <th className={`${TH} w-[90px]`}>状态</th>
-                  <th className={`${TH_STICKY} w-[240px]`}>操作</th>
+                  <th className={`${TH_STICKY} w-[280px]`}>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -249,6 +258,16 @@ export function RemindersClient({
                             >
                               稍后
                             </button>
+                            {canUrge ? (
+                              <button
+                                type="button"
+                                className="rounded-lg px-2 py-1 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-50 disabled:opacity-40"
+                                disabled={pending}
+                                onClick={() => run(() => urgeReminder(row.id))}
+                              >
+                                督办
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="rounded-lg px-2 py-1 text-[11px] font-medium text-emerald-600 transition-colors hover:bg-emerald-50 disabled:opacity-40"

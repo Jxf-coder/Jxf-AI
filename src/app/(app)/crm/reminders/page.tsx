@@ -83,6 +83,7 @@ export default async function RemindersPage({
       return {
         canRead: false,
         canManage: false,
+        canUrge: false,
         rows: [] as QueryRow[],
         total: 0,
         openCount: 0,
@@ -151,6 +152,7 @@ export default async function RemindersPage({
     return {
       canRead: true,
       canManage: permissions.grants.has("crm:reminder_manage"),
+      canUrge: permissions.grants.has("crm:reminder_urge"),
       rows: rows.rows,
       total,
       openCount: Number(counts.rows[0]?.open_count ?? 0),
@@ -190,7 +192,9 @@ export default async function RemindersPage({
       rows={rows}
       filters={filters}
       canManage={data.canManage}
+      canUrge={data.canUrge}
       canStopEscalation={context.accessLevel === "L1"}
+      canViewBoard={context.accessLevel === "L1" || context.accessLevel === "L2"}
       total={data.total}
       openCount={data.openCount}
       criticalCount={data.criticalCount}

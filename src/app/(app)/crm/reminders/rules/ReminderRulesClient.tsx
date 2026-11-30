@@ -23,7 +23,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import type { ReminderRuleConfig } from "@/lib/crm/reminder-rules";
+import { thresholdUnitLabel, type ReminderRuleConfig } from "@/lib/crm/reminder-rules";
 
 import { resetReminderRule, saveReminderRule } from "./actions";
 
@@ -67,6 +67,10 @@ export function ReminderRulesClient({
   }
 
   function save(rule: ReminderRuleConfig) {
+    if (!rule.overridable) {
+      toast("该规则阈值固定，不支持部门覆盖", "error");
+      return;
+    }
     const draft = drafts[rule.key];
     const threshold = Number(draft.threshold);
     if (!Number.isInteger(threshold) || threshold < rule.min || threshold > rule.max) {
@@ -129,7 +133,8 @@ export function ReminderRulesClient({
       <div className="mt-5 grid gap-3 lg:grid-cols-3">
         {rules.map((rule) => {
           const draft = drafts[rule.key];
-          const unitLabel = rule.unit === "hours" ? "小时" : "天";
+          const unitLabel = thresholdUnitLabel(rule);
+          const thresholdDisabled = !canManage || pending || !rule.overridable;
           return (
             <section key={rule.key} className={panel}>
               <div className={cardHead}>
@@ -174,9 +179,19 @@ export function ReminderRulesClient({
                     max={rule.max}
                     step={1}
                     value={draft.threshold}
-                    disabled={!canManage || pending}
+                    disabled={thresholdDisabled}
                     onChange={(event) => update(rule.key, { threshold: event.target.value })}
                   />
+                  {rule.thresholdHint ? (
+                    <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
+                      {rule.thresholdHint}
+                    </span>
+                  ) : null}
+                  {!rule.overridable ? (
+                    <span className="mt-1 block text-[11px] text-zinc-400">
+                      该规则阈值固定，不支持部门覆盖。
+                    </span>
+                  ) : null}
                 </label>
               </div>
 
@@ -184,7 +199,7 @@ export function ReminderRulesClient({
                 <button
                   type="button"
                   className={btnBlue}
-                  disabled={!canManage || pending}
+                  disabled={!canManage || pending || !rule.overridable}
                   onClick={() => save(rule)}
                 >
                   {pending ? "保存中…" : "保存"}
