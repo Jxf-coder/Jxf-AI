@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-11-30T08:32:12Z",
+  "updated_at": "2026-11-30T08:41:30Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "0ab856ae79cfb612cf708328128af8450e98c99739d47bfa2ce7143931ec6ae1",
-      "size": 404105,
-      "normalized_sha256": "0ab856ae79cfb612cf708328128af8450e98c99739d47bfa2ce7143931ec6ae1"
+      "sha256": "0ab24f3cad78df4975aefe16a6bf2ea45353e669318b0b20486c1e7f30479477",
+      "size": 404480,
+      "normalized_sha256": "0ab24f3cad78df4975aefe16a6bf2ea45353e669318b0b20486c1e7f30479477"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -2122,9 +2122,9 @@
     },
     "src/app/(app)/admin/organization/CompanySettingsTab.tsx": {
       "role": "index",
-      "sha256": "c53df41f54c270fa4c404dd2b96ffbdd93b140eaca6575aa9b90f116a039af6b",
-      "size": 21507,
-      "normalized_sha256": "c53df41f54c270fa4c404dd2b96ffbdd93b140eaca6575aa9b90f116a039af6b"
+      "sha256": "feb04a2bc8f4f580d8bc5be9c5bb0834defcafe004735cbeb1717b5bc009d1db",
+      "size": 21530,
+      "normalized_sha256": "feb04a2bc8f4f580d8bc5be9c5bb0834defcafe004735cbeb1717b5bc009d1db"
     },
     "src/app/(app)/admin/organization/MembersTab.tsx": {
       "role": "index",
@@ -3574,9 +3574,9 @@
     },
     "src/app/(app)/me/approvals/MergeApprovals.tsx": {
       "role": "index",
-      "sha256": "c9fc0a3ea6bb30cbf071745a9c69d539e91937eef8c224f303e7669140cf5fda",
-      "size": 12653,
-      "normalized_sha256": "c9fc0a3ea6bb30cbf071745a9c69d539e91937eef8c224f303e7669140cf5fda"
+      "sha256": "ccd8708d7bfd641341894e38e063d5c873803a1c330b483e0e6b3b5f51c2b925",
+      "size": 12621,
+      "normalized_sha256": "ccd8708d7bfd641341894e38e063d5c873803a1c330b483e0e6b3b5f51c2b925"
     },
     "src/app/(app)/me/approvals/QuoteApprovals.tsx": {
       "role": "index",
@@ -4288,9 +4288,9 @@
     },
     "src/components/ui/searchable-select.tsx": {
       "role": "index",
-      "sha256": "b03e73d04a751717462c564903c655ad3f56d093ae2090dd9174afa0e059805c",
-      "size": 13285,
-      "normalized_sha256": "b03e73d04a751717462c564903c655ad3f56d093ae2090dd9174afa0e059805c"
+      "sha256": "585386c8bf60ed37c75235dfbc063703c9f228bcbc0d1236c4b85dd54025763f",
+      "size": 13747,
+      "normalized_sha256": "585386c8bf60ed37c75235dfbc063703c9f228bcbc0d1236c4b85dd54025763f"
     },
     "src/components/ui/select.tsx": {
       "role": "index",
@@ -4348,9 +4348,9 @@
     },
     "src/components/ui/use-combobox-panel.ts": {
       "role": "index",
-      "sha256": "0e2a8a200f9e9c47ce27a18526cd26536e83de3b9d54f068bd620de7e73f2fac",
-      "size": 3054,
-      "normalized_sha256": "0e2a8a200f9e9c47ce27a18526cd26536e83de3b9d54f068bd620de7e73f2fac"
+      "sha256": "46a13676d0b31f39dba58844c73768e6ad178a008280b29b9bc93ffd3e63317a",
+      "size": 3168,
+      "normalized_sha256": "46a13676d0b31f39dba58844c73768e6ad178a008280b29b9bc93ffd3e63317a"
     },
     "src/instrumentation.ts": {
       "role": "index",
