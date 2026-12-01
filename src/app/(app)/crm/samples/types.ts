@@ -4,6 +4,9 @@ export type SampleSource = "customer" | "supplier" | "self";
 export type SampleShipmentTarget = "customer" | "supplier" | "general";
 export type SampleShipmentStatus =
   | "requested"
+  | "pending_approval"
+  | "approved"
+  | "rejected"
   | "preparing"
   | "shipped"
   | "received"
@@ -25,6 +28,9 @@ export const SAMPLE_TARGET_LABEL: Record<SampleShipmentTarget, string> = {
 
 export const SAMPLE_STATUS_LABEL: Record<SampleShipmentStatus, string> = {
   requested: "已登记",
+  pending_approval: "待审批",
+  approved: "已审批",
+  rejected: "已驳回",
   preparing: "备样中",
   shipped: "已寄出",
   received: "已签收",
@@ -46,11 +52,14 @@ export function sampleStatusTone(
     case "shipped":
       return "blue";
     case "received":
+    case "approved":
       return "ok";
     case "returned":
     case "cancelled":
+    case "rejected":
       return "error";
     case "preparing":
+    case "pending_approval":
       return "warn";
     default:
       return "muted";

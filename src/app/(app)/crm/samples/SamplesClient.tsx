@@ -33,6 +33,7 @@ import {
   updateSampleShipmentStatus,
   type SampleShipmentAction,
 } from "./actions";
+import { submitSampleShipmentApproval } from "./approval-actions";
 import { loadSampleOptions, loadSampleShipmentDetail } from "./form-actions";
 import {
   SAMPLE_STATUS_LABEL,
@@ -69,6 +70,8 @@ export interface SampleRowView {
   currency: string;
   itemCount: number;
   salesName: string;
+  /** 审批驳回原因（仅 rejected 状态有值） */
+  approvalNote: string;
 }
 
 interface ShipmentForm {
@@ -187,7 +190,7 @@ export function SamplesClient({
 
   const [confirm, setConfirm] = useState<{
     id: string;
-    action: SampleShipmentAction | "delete";
+    action: SampleShipmentAction | "delete" | "submit";
     title: string;
     description: string;
     danger?: boolean;
@@ -303,7 +306,9 @@ export function SamplesClient({
     const result =
       confirm.action === "delete"
         ? await deleteSampleShipment(confirm.id)
-        : await updateSampleShipmentStatus(confirm.id, confirm.action);
+        : confirm.action === "submit"
+          ? await submitSampleShipmentApproval(confirm.id)
+          : await updateSampleShipmentStatus(confirm.id, confirm.action);
     setBusy(false);
     toast(result.message, result.ok ? "success" : "error");
     setConfirm(null);
@@ -316,7 +321,17 @@ export function SamplesClient({
   const statusTabs: { key: string; label: string }[] = [
     { key: "", label: `全部(${Object.values(counts).reduce((sum, value) => sum + value, 0)})` },
     ...(
-      ["requested", "preparing", "shipped", "received", "returned", "cancelled"] as SampleShipmentStatus[]
+      [
+        "requested",
+        "pending_approval",
+        "approved",
+        "rejected",
+        "preparing",
+        "shipped",
+        "received",
+        "returned",
+        "cancelled",
+      ] as SampleShipmentStatus[]
     ).map((key) => ({ key, label: `${SAMPLE_STATUS_LABEL[key]}(${counts[key] ?? 0})` })),
   ];
 
@@ -466,33 +481,60 @@ export function SamplesClient({
                       <span className={badge(sampleStatusTone(row.status))}>
                         {SAMPLE_STATUS_LABEL[row.status] ?? row.status}
                       </span>
+                      {row.status === "rejected" && row.approvalNote ? (
+                        <p
+                          className="mt-1 max-w-[180px] truncate text-[11px] text-rose-600"
+                          title={row.approvalNote}
+                        >
+                          {row.approvalNote}
+                        </p>
+                      ) : null}
                     </td>
                     <td className={STICKY_CELL}>
                       <div className="flex flex-wrap items-center justify-end gap-0.5">
-                        {canWrite && ["requested", "preparing"].includes(row.status) ? (
-                          <>
-                            <button
-                              type="button"
-                              className={rowActionPrimary}
-                              onClick={() => void openEditor(row.id)}
-                            >
-                              编辑
-                            </button>
-                            <button
-                              type="button"
-                              className={rowActionOk}
-                              onClick={() =>
-                                setConfirm({
-                                  id: row.id,
-                                  action: "ship",
-                                  title: "标记寄出",
-                                  description: `确认将 ${row.code} 标记为已寄出？寄出日期为空时会自动填今天。`,
-                                })
-                              }
-                            >
-                              寄出
-                            </button>
-                          </>
+                        {canWrite && ["requested", "preparing", "rejected"].includes(row.status) ? (
+                          <button
+                            type="button"
+                            className={rowActionPrimary}
+                            onClick={() => void openEditor(row.id)}
+                          >
+                            编辑
+                          </button>
+                        ) : null}
+                        {canWrite && ["requested", "rejected"].includes(row.status) ? (
+                          <button
+                            type="button"
+                            className={rowActionOk}
+                            onClick={() =>
+                              setConfirm({
+                                id: row.id,
+                                action: "submit",
+                                title: "提交寄样审批",
+                                description: `提交 ${row.code} 给上级审批？L1 提交将免审直接通过。`,
+                              })
+                            }
+                          >
+                            提交审批
+                          </button>
+                        ) : null}
+                        {canWrite && ["approved", "preparing"].includes(row.status) ? (
+                          <button
+                            type="button"
+                            className={rowActionOk}
+                            onClick={() =>
+                              setConfirm({
+                                id: row.id,
+                                action: "ship",
+                                title: "标记寄出",
+                                description: `确认将 ${row.code} 标记为已寄出？寄出日期为空时会自动填今天。`,
+                              })
+                            }
+                          >
+                            寄出
+                          </button>
+                        ) : null}
+                        {row.status === "pending_approval" ? (
+                          <span className="px-1 text-[11px] text-zinc-400">等待审批</span>
                         ) : null}
                         {canWrite && row.status === "shipped" ? (
                           <button
@@ -526,7 +568,10 @@ export function SamplesClient({
                             退回
                           </button>
                         ) : null}
-                        {canWrite && ["requested", "preparing"].includes(row.status) ? (
+                        {canWrite &&
+                        ["requested", "pending_approval", "approved", "rejected", "preparing"].includes(
+                          row.status,
+                        ) ? (
                           <button
                             type="button"
                             className={rowAction}
@@ -543,7 +588,8 @@ export function SamplesClient({
                             作废
                           </button>
                         ) : null}
-                        {canWrite && ["requested", "preparing", "cancelled"].includes(row.status) ? (
+                        {canWrite &&
+                        ["requested", "preparing", "cancelled", "rejected"].includes(row.status) ? (
                           <button
                             type="button"
                             className={rowActionDanger}

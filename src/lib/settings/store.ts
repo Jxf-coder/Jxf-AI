@@ -48,6 +48,10 @@ export interface RuntimeSettings {
   smtpPassEnc: string | null;
   smtpPassHint: string | null;
   notifyEmailTo: string | null;
+  notifyApprovalEmail: boolean;
+  notifyApprovalFeishu: boolean;
+  notifyApprovalWecom: boolean;
+  notifyApprovalInapp: boolean;
 }
 
 interface SettingsRow {
@@ -81,6 +85,10 @@ interface SettingsRow {
   wecom_webhook_configured: boolean;
   wecom_webhook_hint: string | null;
   notify_wecom_events: string[] | null;
+  notify_approval_email: boolean;
+  notify_approval_feishu: boolean;
+  notify_approval_wecom: boolean;
+  notify_approval_inapp: boolean;
   updated_at: Date | string;
 }
 
@@ -99,6 +107,7 @@ const SETTINGS_QUERY = `
          notify_wecom_enabled,
          wecom_webhook_enc is not null as wecom_webhook_configured, wecom_webhook_hint,
          notify_wecom_events,
+         notify_approval_email, notify_approval_feishu, notify_approval_wecom, notify_approval_inapp,
          updated_at
     from app_settings
    where id = 1
@@ -270,6 +279,12 @@ export async function readPlatformSettings(context: UserContext): Promise<Platfo
           null,
           row?.notify_wecom_events,
         ),
+        approval: {
+          email: row ? row.notify_approval_email : true,
+          feishu: row ? row.notify_approval_feishu : true,
+          wecom: row ? row.notify_approval_wecom : true,
+          inapp: row ? row.notify_approval_inapp : true,
+        },
         recent: deliveries.rows.map((item) => {
           const payload = item.payload ?? {};
           return {
@@ -311,6 +326,10 @@ export async function readRuntimeSettings(): Promise<RuntimeSettings> {
     smtpPassHint: typeof raw.smtp_pass_hint === "string" && raw.smtp_pass_hint ? raw.smtp_pass_hint : null,
     notifyEmailTo:
       typeof raw.notify_email_to === "string" && raw.notify_email_to ? raw.notify_email_to : null,
+    notifyApprovalEmail: raw.notify_approval_email !== false,
+    notifyApprovalFeishu: raw.notify_approval_feishu !== false,
+    notifyApprovalWecom: raw.notify_approval_wecom !== false,
+    notifyApprovalInapp: raw.notify_approval_inapp !== false,
   };
 }
 
@@ -503,6 +522,37 @@ export async function saveAiSettings(
   });
 
   return saved;
+}
+
+/** 审批结果通知的渠道开关：只改开关，不涉及密钥 */
+export async function saveApprovalNoticeSettings(
+  context: UserContext,
+  input: { email: boolean; feishu: boolean; wecom: boolean; inapp: boolean },
+): Promise<void> {
+  await withUserContext(context, async (client) => {
+    await requireSettingsPermission(client, context);
+
+    await client.query(
+      `update app_settings
+          set notify_approval_email = $1,
+              notify_approval_feishu = $2,
+              notify_approval_wecom = $3,
+              notify_approval_inapp = $4,
+              updated_at = now(),
+              updated_by_user_id = $5
+        where id = 1`,
+      [input.email, input.feishu, input.wecom, input.inapp, context.userId],
+    );
+
+    await auditInTx(client, context, {
+      actorUserId: context.userId,
+      action: "settings.approval_notice_updated",
+      targetType: "app_settings",
+      targetId: null,
+      departmentId: context.activeDepartmentId,
+      payload: { ...input },
+    });
+  });
 }
 
 export async function saveAuditRetention(

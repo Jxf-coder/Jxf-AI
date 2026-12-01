@@ -13,6 +13,7 @@ import {
 import { collectOutwardChineseIssues, outwardChineseMessage } from "@/lib/crm/outward-text";
 import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { loadNotifyEmail, notifyApprovalDecision } from "@/lib/notifications/approval";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 
 import type { QuoteApprovalResult } from "./types";
@@ -211,13 +212,67 @@ export async function decideQuoteApproval(
     const requestId = (await headers()).get("x-request-id") ?? undefined;
     const context = await resolveUserContext(session.userId, requestId);
 
+    let notice:
+      | {
+          code: string;
+          accountName: string | null;
+          approverName: string | null;
+          submitterEmail: string | null;
+        }
+      | null = null;
+
     await withUserContext(context, async (client) => {
       await client.query("select app.quote_decide($1, $2, $3) as data", [id, approve, reason]);
+
+      // 审批结果通知：取提交人与审批人信息，失败不影响审批本身
+      const meta = await client.query<{
+        code: string;
+        submitted_by: string | null;
+        account_name: string | null;
+      }>(
+        `select q.code, q.submitted_by, a.name as account_name
+           from quotes q
+           left join crm_accounts a on a.id = q.account_id
+          where q.id = $1 and q.tenant_id = $2`,
+        [id, context.tenantId],
+      );
+      const row = meta.rows[0];
+      if (row) {
+        const approver = await client.query<{ name: string | null }>(
+          "select name from users where id = $1",
+          [context.userId],
+        );
+        notice = {
+          code: row.code,
+          accountName: row.account_name?.trim() || null,
+          approverName: approver.rows[0]?.name?.trim() || null,
+          submitterEmail: await loadNotifyEmail(client, row.submitted_by),
+        };
+      }
     });
 
     revalidatePath("/crm/quotes");
     revalidatePath("/me/approvals");
     invalidateShellBellCounts();
+    const noticeData = notice as {
+      code: string;
+      accountName: string | null;
+      approverName: string | null;
+      submitterEmail: string | null;
+    } | null;
+    if (noticeData) {
+      await notifyApprovalDecision({
+        docType: "报价单",
+        code: noticeData.code,
+        accountName: noticeData.accountName,
+        decision: approve ? "approved" : "rejected",
+        approverName: noticeData.approverName,
+        note: reason || null,
+        at: new Date().toISOString(),
+        path: "/crm/quotes",
+        submitterEmail: noticeData.submitterEmail,
+      });
+    }
     return { ok: true, message: approve ? "审批已通过" : "已驳回该报价单" };
   } catch (error) {
     return { ok: false, message: translateApprovalError(error) };

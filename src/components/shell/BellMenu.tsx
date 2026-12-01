@@ -11,6 +11,7 @@ export interface BellMenuProps {
   pendingMergeApprovals: number;
   pendingQuoteApprovals: number;
   pendingContractApprovals: number;
+  pendingSampleApprovals: number;
   pendingShareApprovals: number;
   pendingReminders: number;
   canManage: boolean;
@@ -27,6 +28,7 @@ export function BellMenu({
   pendingMergeApprovals,
   pendingQuoteApprovals,
   pendingContractApprovals,
+  pendingSampleApprovals,
   pendingShareApprovals,
   pendingReminders,
   canManage,
@@ -41,6 +43,7 @@ export function BellMenu({
     pendingMergeApprovals +
     pendingQuoteApprovals +
     pendingContractApprovals +
+    pendingSampleApprovals +
     pendingShareApprovals;
   const reminderTotal = canReminder ? pendingReminders : 0;
   const total = approvalTotal + reminderTotal;
@@ -50,6 +53,7 @@ export function BellMenu({
     pendingMergeApprovals > 0 ||
     pendingQuoteApprovals > 0 ||
     pendingContractApprovals > 0 ||
+    pendingSampleApprovals > 0 ||
     pendingShareApprovals > 0 ||
     reminderTotal > 0;
 
@@ -86,6 +90,14 @@ export function BellMenu({
           key: "contracts",
           label: "合同审批",
           count: pendingContractApprovals,
+          href: "/me/approvals",
+        }
+      : null,
+    pendingSampleApprovals > 0
+      ? {
+          key: "samples",
+          label: "寄样审批",
+          count: pendingSampleApprovals,
           href: "/me/approvals",
         }
       : null,

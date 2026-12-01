@@ -18,11 +18,12 @@ import {
 import { SUBSCRIPTION_EVENTS, SUBSCRIPTION_EVENT_LABELS } from "@/lib/notifications/content";
 import {
   CLEAR_API_KEY,
+  type ApprovalNoticeSettings,
   type NotificationChannelView,
   type NotificationSettings,
 } from "@/lib/settings/types";
 
-import { saveChannelAction, testChannelAction } from "./actions";
+import { saveApprovalNoticeAction, saveChannelAction, testChannelAction } from "./actions";
 
 interface Message {
   tone: "info" | "error";
@@ -223,11 +224,91 @@ function ChannelEditor({
   );
 }
 
+function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }) {
+  const [form, setForm] = useState(approval);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+
+  const items: {
+    key: keyof ApprovalNoticeSettings;
+    label: string;
+    hint: string;
+    disabled?: boolean;
+  }[] = [
+    { key: "email", label: "邮件", hint: "发送到提交人的登录邮箱" },
+    { key: "feishu", label: "飞书群", hint: "发送到已启用的飞书机器人" },
+    { key: "wecom", label: "企业微信群", hint: "发送到已启用的企微机器人" },
+    {
+      key: "inapp",
+      label: "站内通知",
+      hint: "二期上线后生效，当前仅保存偏好",
+      disabled: true,
+    },
+  ];
+
+  function toggle(key: keyof ApprovalNoticeSettings) {
+    setForm((current) => ({ ...current, [key]: !current[key] }));
+  }
+
+  async function submit() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await saveApprovalNoticeAction(form);
+      setMessage({ tone: result.ok ? "info" : "error", text: result.message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex flex-wrap gap-x-6 gap-y-3">
+        {items.map((item) => (
+          <label
+            key={item.key}
+            className={`inline-flex items-start gap-2 text-[12px] ${
+              item.disabled ? "text-zinc-400" : "text-zinc-700"
+            }`}
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={form[item.key]}
+              disabled={item.disabled || busy}
+              onChange={() => toggle(item.key)}
+            />
+            <span>
+              <span className="font-medium">{item.label}</span>
+              <span className="ml-1 text-[11px] text-zinc-400">{item.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className={actions}>
+        <button type="button" className={btnBlue} disabled={busy} onClick={submit}>
+          {busy ? "保存中…" : "保存审批通知偏好"}
+        </button>
+      </div>
+      {message ? (
+        <Alert variant="inline" tone={message.tone}>
+          {message.text}
+        </Alert>
+      ) : null}
+    </div>
+  );
+}
+
 export function NotifyChannels({ settings }: { settings: NotificationSettings }) {
   const enabledCount =
     Number(settings.enabled) + Number(settings.feishu.enabled) + Number(settings.wecom.enabled);
+  const approvalEnabled =
+    Number(settings.approval.email) +
+    Number(settings.approval.feishu) +
+    Number(settings.approval.wecom);
 
   return (
+    <>
     <SectionCard
       title="IM 通知（飞书 / 企微）"
       desc="在飞书或企业微信群里添加「群机器人」，把 Webhook 地址填到这里即可收到故障卡片。地址与签名密钥加密入库，只回显主机名与末 4 位。"
@@ -293,5 +374,18 @@ export function NotifyChannels({ settings }: { settings: NotificationSettings })
         )}
       </div>
     </SectionCard>
+
+      <SectionCard
+        title="审批结果通知"
+        desc="报价单、合同、寄样单审批通过或驳回后推送结果：邮件发到提交人本人，飞书/企微发到上面已启用的群机器人；关闭后不再推送。"
+        right={
+          <span className={badge(approvalEnabled > 0 ? "ok" : "muted")}>
+            {approvalEnabled > 0 ? `${approvalEnabled} 个渠道启用` : "全部关闭"}
+          </span>
+        }
+      >
+        <ApprovalNoticeEditor approval={settings.approval} />
+      </SectionCard>
+    </>
   );
 }

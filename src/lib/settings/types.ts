@@ -53,8 +53,17 @@ export interface NotificationSettings {
   /** IM 群机器人（飞书 / 企微）：地址与签名密钥只回显脱敏提示 */
   feishu: NotificationChannelView;
   wecom: NotificationChannelView;
+  /** 审批结果通知的渠道开关（站内为二期能力，当前仅保存偏好） */
+  approval: ApprovalNoticeSettings;
   /** 最近投递记录（来自审计，倒序） */
   recent: NotificationDeliveryView[];
+}
+
+export interface ApprovalNoticeSettings {
+  email: boolean;
+  feishu: boolean;
+  wecom: boolean;
+  inapp: boolean;
 }
 
 export interface NotificationChannelView {

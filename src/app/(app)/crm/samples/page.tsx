@@ -10,7 +10,17 @@ import { SamplesClient, type SampleListFilters, type SampleRowView } from "./Sam
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 50;
-const STATUS_VALUES = ["requested", "preparing", "shipped", "received", "returned", "cancelled"];
+const STATUS_VALUES = [
+  "requested",
+  "pending_approval",
+  "approved",
+  "rejected",
+  "preparing",
+  "shipped",
+  "received",
+  "returned",
+  "cancelled",
+];
 const TARGET_VALUES = ["customer", "supplier", "general"];
 
 interface SampleShipmentQueryRow {
@@ -30,6 +40,7 @@ interface SampleShipmentQueryRow {
   currency: string;
   item_count: number;
   sales_name: string | null;
+  approval_note: string | null;
 }
 
 function single(value: string | string[] | undefined): string {
@@ -98,7 +109,7 @@ export default async function SamplesPage({
               s.courier_fee::text as courier_fee, s.sample_fee::text as sample_fee,
               s.currency,
               (select count(*)::int from sample_shipment_items i where i.shipment_id = s.id) as item_count,
-              u.name as sales_name
+              u.name as sales_name, s.approval_note
          from sample_shipments s
          left join crm_accounts a on a.id = s.account_id
          left join users u on u.id = s.sales_user_id
@@ -147,6 +158,7 @@ export default async function SamplesPage({
     courierFee: row.courier_fee,
     sampleFee: row.sample_fee,
     currency: row.currency,
+    approvalNote: row.approval_note ?? "",
     itemCount: row.item_count,
     salesName: row.sales_name ?? "",
   }));

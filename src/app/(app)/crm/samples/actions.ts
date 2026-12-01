@@ -35,10 +35,15 @@ const SHIPMENT_TRANSITION: Record<
   SampleShipmentAction,
   { from: SampleShipmentStatus[]; to: SampleShipmentStatus; label: string }
 > = {
-  ship: { from: ["requested", "preparing"], to: "shipped", label: "已标记寄出" },
+  // 寄出前必须审批通过：旧单据需先提交审批，再进入寄出
+  ship: { from: ["approved", "preparing"], to: "shipped", label: "已标记寄出" },
   receive: { from: ["shipped"], to: "received", label: "已登记签收" },
   return: { from: ["shipped", "received"], to: "returned", label: "已登记退回" },
-  cancel: { from: ["requested", "preparing"], to: "cancelled", label: "已作废" },
+  cancel: {
+    from: ["requested", "pending_approval", "approved", "rejected", "preparing"],
+    to: "cancelled",
+    label: "已作废",
+  },
 };
 
 function text(value: unknown, max = 200): string {
@@ -411,8 +416,8 @@ export async function saveSampleShipment(input: {
         if (!row) {
           throw new Error("寄样单不存在或你无权修改");
         }
-        if (!["requested", "preparing"].includes(row.status)) {
-          throw new Error("只有已登记或备样中的寄样单可以修改");
+        if (!["requested", "preparing", "rejected"].includes(row.status)) {
+          throw new Error("只有已登记、备样中或已驳回的寄样单可以修改");
         }
         departmentId = row.department_id;
         await requireSampleWrite(client, context, row.department_id, row.sales_user_id);
@@ -683,7 +688,7 @@ export async function deleteSampleShipment(shipmentId: string): Promise<SampleAc
         throw new Error("寄样单不存在或你无权删除");
       }
       await requireSampleWrite(client, context, row.department_id, row.sales_user_id);
-      if (!["requested", "preparing", "cancelled"].includes(row.status)) {
+      if (!["requested", "preparing", "cancelled", "rejected"].includes(row.status)) {
         throw new Error("已寄出的寄样单不能删除，请先作废或退回");
       }
       await client.query("delete from sample_shipments where id = $1 and tenant_id = $2", [

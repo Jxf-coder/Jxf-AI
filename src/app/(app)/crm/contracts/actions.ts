@@ -12,6 +12,7 @@ import {
   isRejectReasonFilled,
 } from "@/lib/crm/approval-reason";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
+import { loadNotifyEmail, notifyApprovalDecision } from "@/lib/notifications/approval";
 import { authorize } from "@/lib/permissions/authorize";
 import { PermissionDeniedError, toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission, resolveContextPermissions } from "@/lib/permissions/server";
@@ -791,6 +792,14 @@ export async function updateContractStatus(
     }
 
     let autoApproved = false;
+    let notice:
+      | {
+          code: string;
+          accountName: string | null;
+          approverName: string | null;
+          submitterEmail: string | null;
+        }
+      | null = null;
     await withUserContext(context, async (client) => {
       const current = await loadContractForWrite(client, context, id);
       await requireContextPermission(client, context, "trade:contract_write", {
@@ -875,9 +884,57 @@ export async function updateContractStatus(
         targetId: id,
         payload: { from: current.status, to: effectiveTo, reason: rejectReason || null },
       });
+
+      // 审批结果通知：通过 / 驳回后通知合同提交人
+      if (action === "approve" || action === "reject") {
+        const meta = await client.query<{
+          code: string;
+          sales_user_id: string | null;
+          created_by: string | null;
+          account_name: string | null;
+        }>(
+          `select c.code, c.sales_user_id, c.created_by, a.name as account_name
+             from contracts c
+             left join crm_accounts a on a.id = c.account_id
+            where c.id = $1 and c.tenant_id = $2`,
+          [id, context.tenantId],
+        );
+        const row = meta.rows[0];
+        if (row) {
+          const approver = await client.query<{ name: string | null }>(
+            "select name from users where id = $1",
+            [context.userId],
+          );
+          notice = {
+            code: row.code,
+            accountName: row.account_name?.trim() || null,
+            approverName: approver.rows[0]?.name?.trim() || null,
+            submitterEmail: await loadNotifyEmail(client, row.sales_user_id ?? row.created_by),
+          };
+        }
+      }
     });
 
     refresh();
+    const noticeData = notice as {
+      code: string;
+      accountName: string | null;
+      approverName: string | null;
+      submitterEmail: string | null;
+    } | null;
+    if (noticeData) {
+      await notifyApprovalDecision({
+        docType: "合同",
+        code: noticeData.code,
+        accountName: noticeData.accountName,
+        decision: action === "approve" ? "approved" : "rejected",
+        approverName: noticeData.approverName,
+        note: rejectReason || null,
+        at: new Date().toISOString(),
+        path: "/crm/contracts",
+        submitterEmail: noticeData.submitterEmail,
+      });
+    }
     const message =
       action === "submit"
         ? autoApproved

@@ -23,6 +23,8 @@ export interface ShellBellCounts {
   quoteApprovals: number;
   /** 待我审批的合同 */
   contractApprovals: number;
+  /** 待我审批的寄样单 */
+  sampleApprovals: number;
   /** 待 L1 审批的知识库公司共享 */
   shareApprovals: number;
   reminders: number;
@@ -56,6 +58,7 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
       mergeApprovals: 0,
       quoteApprovals: 0,
       contractApprovals: 0,
+      sampleApprovals: 0,
       shareApprovals: 0,
       reminders: 0,
     };
@@ -132,6 +135,23 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
     );
     counts.contractApprovals = contractCount.rows[0]?.count ?? 0;
 
+    // 寄样单：L1 全部、L2 只看本部门 L3 提交，排除自己提交的（与 app.sample_shipment_decide 一致）
+    const sampleCount = await client.query<{ count: number }>(
+      `select count(*)::int as count
+         from sample_shipments s
+        where s.tenant_id = $1
+          and s.status = 'pending_approval'
+          and s.submitted_by <> app.current_user_id()
+          and (
+            app.current_access_level() = 'L1'
+            or (app.current_access_level() = 'L2'
+                and s.submitted_level = 'L3'
+                and app.can_write(s.department_id))
+          )`,
+      [context.tenantId],
+    );
+    counts.sampleApprovals = sampleCount.rows[0]?.count ?? 0;
+
     // 知识库公司共享：仅 L1 审批，文档与知识卡两类来源合计
     const shareCount = await client.query<{ count: number }>(
       `select case
@@ -197,6 +217,7 @@ export async function loadShellBellCounts(context: UserContext): Promise<ShellBe
       mergeApprovals: 0,
       quoteApprovals: 0,
       contractApprovals: 0,
+      sampleApprovals: 0,
       shareApprovals: 0,
       reminders: 0,
     };

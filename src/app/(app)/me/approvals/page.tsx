@@ -12,6 +12,7 @@ import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
 import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
 import { MergeApprovals, type MergeApprovalItem } from "./MergeApprovals";
 import { QuoteApprovals, type QuoteApprovalItem } from "./QuoteApprovals";
+import { SampleApprovals, type SampleApprovalItem } from "./SampleApprovals";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,16 @@ interface ContractQueryRow {
   sales_name: string | null;
   total_amount: string;
   currency: string;
+  submitted_at: string | null;
+}
+
+interface SampleApprovalQueryRow {
+  id: string;
+  code: string;
+  target_type: string;
+  counterparty: string | null;
+  submitter_name: string | null;
+  submitted_level: string | null;
   submitted_at: string | null;
 }
 
@@ -141,6 +152,7 @@ export default async function ApprovalsPage() {
         claims: [] as ClaimApprovalItem[],
         quotes: [] as QuoteApprovalItem[],
         contracts: [] as ContractApprovalItem[],
+        samples: [] as SampleApprovalItem[],
         merges: [] as MergeApprovalItem[],
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
@@ -246,6 +258,38 @@ export default async function ApprovalsPage() {
       submittedAt: row.submitted_at ?? "—",
     }));
 
+    // 寄样审批：L1 批全部，L2 只能批本部门 L3 提交（与 app.sample_shipment_decide 一致）
+    const sampleRows = await client.query<SampleApprovalQueryRow>(
+      `select s.id, s.code, s.target_type,
+              coalesce(a.name, s.supplier_name) as counterparty,
+              u.name as submitter_name, s.submitted_level,
+              to_char(s.submitted_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD HH24:MI') as submitted_at
+         from sample_shipments s
+         left join crm_accounts a on a.id = s.account_id
+         left join users u on u.id = s.submitted_by
+        where s.tenant_id = $1
+          and s.status = 'pending_approval'
+          and s.submitted_by <> app.current_user_id()
+          and (
+            app.current_access_level() = 'L1'
+            or (app.current_access_level() = 'L2'
+                and s.submitted_level = 'L3'
+                and app.can_write(s.department_id))
+          )
+        order by s.submitted_at`,
+      [context.tenantId],
+    );
+
+    const sampleApprovals: SampleApprovalItem[] = sampleRows.rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      targetType: row.target_type,
+      counterparty: row.counterparty?.trim() || "",
+      submitterName: row.submitter_name?.trim() || "未命名成员",
+      submitterLevel: row.submitted_level ?? "L3",
+      submittedAt: row.submitted_at ?? "—",
+    }));
+
     // 合并申请：L1 可审批全部，L2 只能审批本部门 L3 的申请（与 app.crm_merge_decide 一致）
     const mergeRows = await client.query<{
       id: string;
@@ -298,6 +342,7 @@ export default async function ApprovalsPage() {
         claims,
         quotes,
         contracts: contractApprovals,
+        samples: sampleApprovals,
         merges: mergeApprovals,
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
@@ -366,6 +411,7 @@ export default async function ApprovalsPage() {
       claims,
       quotes,
       contracts: contractApprovals,
+      samples: sampleApprovals,
       merges: mergeApprovals,
       pending: pendingRows.rows.map(toPending),
       decided: decidedRows.rows.map(toDecided),
@@ -398,12 +444,14 @@ export default async function ApprovalsPage() {
           <MergeApprovals requests={data.merges} />
           <QuoteApprovals requests={data.quotes} />
           <ContractApprovals contracts={data.contracts} />
+          <SampleApprovals shipments={data.samples} />
 
           {!data.canApprove ? (
             data.claims.length === 0 &&
             data.merges.length === 0 &&
             data.quotes.length === 0 &&
-            data.contracts.length === 0 ? (
+            data.contracts.length === 0 &&
+            data.samples.length === 0 ? (
               <p className="hint">当前没有待处理的审批。</p>
             ) : null
           ) : (

@@ -24,6 +24,7 @@ import { testAiConnection, type AiTestResult } from "@/lib/settings/ai";
 import { refreshRuntimeSettings } from "@/lib/settings/runtime-server";
 import {
   saveAiSettings,
+  saveApprovalNoticeSettings,
   saveAuditRetention,
   saveBranding,
   saveChannelSettings,
@@ -222,6 +223,27 @@ export async function testChannelAction(channel: ImChannelKey): Promise<Settings
     return { ok: false, message: `${label}发送失败：${result?.error ?? "未知错误"}` };
   } catch (error) {
     return failure("test_notification_channel", error);
+  }
+}
+
+export async function saveApprovalNoticeAction(input: {
+  email: boolean;
+  feishu: boolean;
+  wecom: boolean;
+  inapp: boolean;
+}): Promise<SettingsActionResult> {
+  try {
+    await saveApprovalNoticeSettings(await contextOf(), {
+      email: input.email === true,
+      feishu: input.feishu === true,
+      wecom: input.wecom === true,
+      inapp: input.inapp === true,
+    });
+    invalidateNotificationConfigCache();
+    revalidatePath("/settings");
+    return { ok: true, message: "审批结果通知偏好已保存" };
+  } catch (error) {
+    return failure("save_approval_notice", error);
   }
 }
 

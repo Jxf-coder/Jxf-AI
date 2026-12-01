@@ -26,6 +26,7 @@ export async function BellSlot({
       pendingMergeApprovals={counts.mergeApprovals}
       pendingQuoteApprovals={counts.quoteApprovals}
       pendingContractApprovals={counts.contractApprovals}
+      pendingSampleApprovals={counts.sampleApprovals}
       pendingShareApprovals={counts.shareApprovals}
       pendingReminders={counts.reminders}
       canManage={canManage}
