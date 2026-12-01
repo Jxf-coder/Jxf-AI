@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -70,6 +70,7 @@ import {
   listMailBackfillTasks,
   moveMailMessages,
   openMailMessage,
+  requestMailSync,
   setMailRead,
   startMailBackfill,
   syncMailAccount,
@@ -77,9 +78,9 @@ import {
   type MailContactOption,
 } from "./actions";
 
-/** 进入邮件中心时的自动增量同步：同一标签页与账号最近同步过就跳过 */
-const AUTO_SYNC_INTERVAL_MS = 2 * 60 * 1000;
-const AUTO_SYNC_STAMP_KEY = "crm_mail_auto_sync_at";
+/** 页面打开时，只有账号最近同步时间早于该间隔才登记后台收信请求 */
+const FOREGROUND_REQUEST_INTERVAL_MS = 5 * 60 * 1000;
+const FOREGROUND_STAMP_PREFIX = "crm_mail_foreground_requested";
 
 const FOLDER_ITEMS: { key: MailFolderKey; label: string; icon: typeof Inbox }[] = [
   { key: "inbox", label: "收件箱", icon: Inbox },
@@ -198,6 +199,7 @@ function buildQuery(input: {
   attachment: boolean;
   range: string;
   page: number;
+  snapshot: string;
 }): string {
   const params = new URLSearchParams();
   if (input.folder !== "inbox") params.set("folder", input.folder);
@@ -206,7 +208,11 @@ function buildQuery(input: {
   if (input.unread) params.set("unread", "1");
   if (input.attachment) params.set("attachment", "1");
   if (input.range) params.set("range", input.range);
-  if (input.page > 1) params.set("page", String(input.page));
+  if (input.page > 1) {
+    params.set("page", String(input.page));
+    // 第 2 页起冻结结果，避免新邮件导致重复/漏项
+    if (input.snapshot) params.set("snapshot", input.snapshot);
+  }
   const query = params.toString();
   return query ? `/crm/mail?${query}` : "/crm/mail";
 }
@@ -229,9 +235,9 @@ function detailReceiptStatus(detail: MailMessageDetail): { text: string; tone: s
 
 export function MailCenterClient({
   accounts,
-  counts,
-  messages,
-  total,
+  counts: initialCounts,
+  messages: initialMessages,
+  total: initialTotal,
   page,
   pageSize,
   folder,
@@ -240,6 +246,12 @@ export function MailCenterClient({
   unreadOnly,
   attachmentsOnly,
   range,
+  snapshot,
+  initialVersion,
+  pulseEnabled,
+  pulseIntervalMs,
+  pulseHidden,
+  sseEnabled,
   focusMessageId,
   initialBackfillCrmAccountId,
   crmOptions,
@@ -259,6 +271,17 @@ export function MailCenterClient({
   unreadOnly: boolean;
   attachmentsOnly: boolean;
   range: string;
+  /** 第 2 页起进入该页时的时间戳；第 1 页为空串 */
+  snapshot: string;
+  /** 页面渲染时的内容版本，pulse 以它为基线判断是否需要静默替换 */
+  initialVersion: string | null;
+  /** 是否启用 pulse 轮询（MAIL_PULSE_ENABLED） */
+  pulseEnabled: boolean;
+  pulseIntervalMs: number;
+  /** 标签页隐藏时是否继续轮询（MAIL_PULSE_HIDDEN） */
+  pulseHidden: boolean;
+  /** 是否启用 SSE 推送（MAIL_SSE_ENABLED）；失败时自动降级为轮询 */
+  sseEnabled: boolean;
   /** 从 CRM 客户时间线等深链进入时要自动打开的邮件 ID */
   focusMessageId: string;
   /** 从客户详情「历史邮件补拉」进入时预选客户并打开补拉弹窗 */
@@ -273,7 +296,12 @@ export function MailCenterClient({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [syncing, setSyncing] = useState(false);
-  const autoSyncStarted = useRef(false);
+  /** 列表、计数与总数改为本地状态：同步完成后静默替换，不整页刷新 */
+  const [messages, setMessages] = useState(initialMessages);
+  const [counts, setCounts] = useState(initialCounts);
+  const [total, setTotal] = useState(initialTotal);
+  /** 页面打开只登记一次后台收信请求（每会话每账号一次） */
+  const foregroundRequested = useRef(false);
   /** 详情请求序号：快速切换邮件时丢弃过期响应 */
   const detailRequestRef = useRef(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -303,6 +331,48 @@ export function MailCenterClient({
   } | null>(null);
 
   const [composeOpening, setComposeOpening] = useState(false);
+
+  /** 当前阅读邮件已不在筛选结果中（静默刷新后保留右栏并提示） */
+  const [missingFromList, setMissingFromList] = useState(false);
+  /** 第 2 页停留期间有新邮件：提示回到第 1 页而不是静默替换 */
+  const [newMailOnLaterPage, setNewMailOnLaterPage] = useState(false);
+  /** pulse 轮询被 401/403 终止 */
+  const [pulseStopped, setPulseStopped] = useState(false);
+  const [pulseAccounts, setPulseAccounts] = useState<
+    Record<string, { lastSyncAt: string | null; lastNewAt: string | null; locked: boolean }>
+  >({});
+  /** 首次收信期间的骨架屏，最多展示 10 秒，避免无 runner 时一直空转 */
+  const [firstLoadGrace, setFirstLoadGrace] = useState(true);
+
+  /** 列表滚动容器：静默刷新时按高度差做滚动锚定 */
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const scrollAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  /** 列表请求序号：只接受最后一次响应，避免轮询与手动同步互相覆盖 */
+  const listRequestRef = useRef(0);
+  /** 当前筛选/分页指纹：导航后丢弃旧筛选的在途响应 */
+  const listKey = `${folder}|${accountId}|${query}|${unreadOnly}|${attachmentsOnly}|${range}|${page}`;
+  const listKeyRef = useRef(listKey);
+  listKeyRef.current = listKey;
+  /** 下一次列表变化是否来自静默刷新（保留阅读区）而不是导航 */
+  const silentRefreshRef = useRef(false);
+  /** 搜索框聚焦或输入未提交时暂停自动替换 */
+  const searchPausedRef = useRef(false);
+  const searchDirtyRef = useRef(false);
+  /** pulse 版本基线：与页面渲染时的版本对齐 */
+  const pulseVersionRef = useRef<string | null>(initialVersion);
+  /** 429 限流后的限时重试次数：避免 SSE 事件在限流窗口内被永久丢弃 */
+  const pulseRetryRef = useRef(0);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const filtersRef = useRef({ folder, accountId, query, unreadOnly, attachmentsOnly, range });
+  filtersRef.current = { folder, accountId, query, unreadOnly, attachmentsOnly, range };
+  const refreshRef = useRef<(options?: { anchorScroll?: boolean }) => Promise<boolean>>(
+    async () => false,
+  );
+  const pulseCheckRef = useRef<() => Promise<"ok" | "stopped" | "failed">>(async () => "ok");
+  /** SSE 连续失败后降级为 P1 轮询 */
+  const [sseFailed, setSseFailed] = useState(false);
+  searchDirtyRef.current = search.trim() !== query;
 
   const [claimAccountId, setClaimAccountId] = useState("");
   const [claimContactId, setClaimContactId] = useState("");
@@ -346,6 +416,28 @@ export function MailCenterClient({
       accountCount: summaries.length,
     };
   }, [accounts, accountId]);
+
+  /** 当前可见账号的实时状态（来自 pulse）：后台同步中与最近同步时间 */
+  const liveLocked = accountId
+    ? Boolean(pulseAccounts[accountId]?.locked)
+    : Object.values(pulseAccounts).some((item) => item.locked);
+  const liveLastSync = accountId
+    ? pulseAccounts[accountId]?.lastSyncAt ?? null
+    : Object.values(pulseAccounts).reduce<string | null>(
+        (latest, item) =>
+          item.lastSyncAt && (!latest || Date.parse(item.lastSyncAt) > Date.parse(latest))
+            ? item.lastSyncAt
+            : latest,
+        null,
+      );
+  /** 首次收信骨架屏：启用轮询、仍在宽限期内、且可见账号从未同步过 */
+  const showFirstLoadSkeleton =
+    pulseEnabled &&
+    firstLoadGrace &&
+    messages.length === 0 &&
+    (accountId ? accounts.filter((account) => account.id === accountId) : accounts).some(
+      (account) => account.canManage && !account.lastSyncAt,
+    );
 
   const detailCanManage = detail
     ? accounts.find((item) => item.id === detail.accountId)?.canManage ?? false
@@ -391,21 +483,37 @@ export function MailCenterClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, query]);
 
-  // 自动选中：深链指定邮件优先，否则列表第一封；切换文件夹/筛选时同步重选
+  // 自动选中：深链指定邮件优先，否则列表第一封；
+  // 静默刷新导致当前邮件不在结果中时保留右栏并提示，导航换列表时重选第一封
   useEffect(() => {
+    const wasSilent = silentRefreshRef.current;
+    silentRefreshRef.current = false;
     if (messages.length === 0) {
+      if (selectedMailId && wasSilent) {
+        setMissingFromList(true);
+        return;
+      }
       setSelectedMailId("");
       setDetail(null);
       setDetailLoading(false);
+      setMissingFromList(false);
       return;
     }
-    if (selectedMailId && messages.some((message) => message.id === selectedMailId)) {
-      return;
+    if (selectedMailId) {
+      if (messages.some((message) => message.id === selectedMailId)) {
+        setMissingFromList(false);
+        return;
+      }
+      if (wasSilent) {
+        setMissingFromList(true);
+        return;
+      }
     }
     const preferred =
       focusMessageId && messages.some((message) => message.id === focusMessageId)
         ? focusMessageId
         : messages[0].id;
+    setMissingFromList(false);
     selectMessage(preferred, { markRead: Boolean(focusMessageId), force: true });
     // selectMessage 为组件内函数，不参与依赖，避免列表刷新时重复拉取
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -491,48 +599,202 @@ export function MailCenterClient({
     };
   }, [claimAccountId, detail?.fromAddr]);
 
+  // 服务端 props 变化（导航或其它动作刷新）时同步回本地状态
   useEffect(() => {
-    if (autoSyncStarted.current || !canSyncCurrent) {
+    setMessages(initialMessages);
+  }, [initialMessages]);
+  useEffect(() => {
+    setCounts(initialCounts);
+  }, [initialCounts]);
+  useEffect(() => {
+    setTotal(initialTotal);
+  }, [initialTotal]);
+
+  // 服务端渲染出的版本就是 pulse 基线，避免导航后第一次轮询误判为「有新邮件」
+  useEffect(() => {
+    pulseVersionRef.current = initialVersion;
+  }, [initialVersion]);
+
+  // 回到第 1 页后不再保留「有新邮件」提示
+  useEffect(() => {
+    if (page <= 1) {
+      setNewMailOnLaterPage(false);
+    }
+  }, [page]);
+
+  /**
+   * 页面打开不再等待 IMAP：只在账号最近同步时间落后时登记一次后台收信请求，
+   * 每会话每账号只请求一次；列表更新交给静默刷新与后台收信。
+   */
+  useEffect(() => {
+    if (foregroundRequested.current || !canSyncCurrent) {
       return;
     }
-    autoSyncStarted.current = true;
-
-    const relevant = accountId ? accounts.filter((item) => item.id === accountId) : accounts;
+    const relevant = (
+      accountId ? accounts.filter((item) => item.id === accountId) : accounts
+    ).filter((item) => item.canManage);
     if (relevant.length === 0) {
       return;
     }
-    // 以最久未同步的账号为准，避免新增账号一直不触发
-    const oldest = Math.min(
-      ...relevant.map((item) => (item.lastSyncAt ? Date.parse(item.lastSyncAt) : 0)),
-    );
-    if (Date.now() - oldest < AUTO_SYNC_INTERVAL_MS) {
+    const stale = relevant.some((item) => {
+      const last = item.lastSyncAt ? Date.parse(item.lastSyncAt) : 0;
+      return Date.now() - last >= FOREGROUND_REQUEST_INTERVAL_MS;
+    });
+    if (!stale) {
       return;
     }
+
     try {
-      const stamped = Number(window.sessionStorage.getItem(AUTO_SYNC_STAMP_KEY) ?? 0);
-      if (Date.now() - stamped < AUTO_SYNC_INTERVAL_MS) {
+      const stampKey = `${FOREGROUND_STAMP_PREFIX}:${accountId || "all"}`;
+      const stamped = Number(window.sessionStorage.getItem(stampKey) ?? 0);
+      if (Date.now() - stamped < FOREGROUND_REQUEST_INTERVAL_MS) {
         return;
       }
-      window.sessionStorage.setItem(AUTO_SYNC_STAMP_KEY, String(Date.now()));
+      window.sessionStorage.setItem(stampKey, String(Date.now()));
     } catch {
       // 隐私模式下拿不到 sessionStorage 时只按服务端同步时间判断
     }
 
-    void (async () => {
-      setSyncing(true);
-      try {
-        const result = await syncMailAccount({ accountId: accountId || undefined });
-        if (result.ok && result.message.includes("新增")) {
-          toast(result.message, "success");
-        }
-        router.refresh();
-      } catch {
-        // 自动同步失败静默处理，用户仍可手动点「收邮件 / 同步」
-      } finally {
-        setSyncing(false);
+    foregroundRequested.current = true;
+    void requestMailSync({
+      accountId: accountId || undefined,
+      trigger: "foreground",
+    }).catch(() => {
+      // 后台请求失败静默处理，用户仍可手动点「收邮件 / 同步」
+    });
+  }, [accountId, accounts, canSyncCurrent]);
+
+  // 首次收信骨架屏最多展示 10 秒，避免没有 runner 时一直空转
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFirstLoadGrace(false), 10_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // 静默刷新后按高度差恢复滚动位置，新邮件插入顶部时不跳动
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    scrollAnchorRef.current = null;
+    const element = listRef.current;
+    if (!anchor || !element) {
+      return;
+    }
+    element.scrollTop = Math.max(0, element.scrollHeight - anchor.height + anchor.top);
+  }, [messages]);
+
+  /**
+   * pulse 轮询（P1）：可见时按间隔查询版本，变化后静默替换列表。
+   * - SSE 健康时由事件驱动，不再轮询；SSE 失败后才降级到这里；
+   * - 标签页隐藏时暂停（除非 MAIL_PULSE_HIDDEN=1），恢复可见立即查一次；
+   * - 连续失败 2 次退避到 60 秒；401/403 直接停止。
+   */
+  useEffect(() => {
+    const usePolling = pulseEnabled && (!sseEnabled || sseFailed);
+    if (!usePolling || pulseStopped) {
+      return;
+    }
+    let stopped = false;
+    let timer: number | undefined;
+    let failures = 0;
+
+    const schedule = () => {
+      if (stopped) {
+        return;
       }
-    })();
-  }, [accountId, accounts, canSyncCurrent, router]);
+      const delay = failures >= 2 ? Math.max(pulseIntervalMs, 60_000) : pulseIntervalMs;
+      timer = window.setTimeout(() => void run(), delay);
+    };
+
+    const run = async () => {
+      if (stopped) {
+        return;
+      }
+      if (document.visibilityState === "hidden" && !pulseHidden) {
+        schedule();
+        return;
+      }
+      if (searchPausedRef.current || searchDirtyRef.current) {
+        schedule();
+        return;
+      }
+
+      const result = await pulseCheckRef.current();
+      if (result === "stopped") {
+        stopped = true;
+        setPulseStopped(true);
+        return;
+      }
+      failures = result === "failed" ? failures + 1 : 0;
+      schedule();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !stopped) {
+        if (timer) {
+          window.clearTimeout(timer);
+        }
+        void run();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    schedule();
+    return () => {
+      stopped = true;
+      if (timer) {
+        window.clearTimeout(timer);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [pulseEnabled, pulseIntervalMs, pulseHidden, sseEnabled, sseFailed, pulseStopped]);
+
+  /**
+   * SSE 推送（P3）：收到事件后走与轮询相同的 pulse 检查。
+   * 连接打开/重连成功先补一次 pulse；连续失败或连接被关闭时降级为 P1 轮询。
+   */
+  useEffect(() => {
+    if (!sseEnabled || sseFailed) {
+      return;
+    }
+    let failures = 0;
+    let disposed = false;
+    let source: EventSource | null = null;
+
+    try {
+      source = new EventSource("/api/mail/events");
+    } catch {
+      setSseFailed(true);
+      return;
+    }
+
+    source.onopen = () => {
+      failures = 0;
+      // 重连成功先补齐断线期间的变化
+      void pulseCheckRef.current();
+    };
+    source.onmessage = () => {
+      if (disposed) {
+        return;
+      }
+      void pulseCheckRef.current();
+    };
+    source.onerror = () => {
+      if (disposed) {
+        return;
+      }
+      failures += 1;
+      // EventSource 会自行重连；关闭或连续失败 3 次后交给轮询
+      if (source?.readyState === EventSource.CLOSED || failures >= 3) {
+        disposed = true;
+        source?.close();
+        setSseFailed(true);
+      }
+    };
+
+    return () => {
+      disposed = true;
+      source?.close();
+    };
+  }, [sseEnabled, sseFailed]);
 
   // 只有存在待处理补拉任务时才轮询；依赖用派生布尔，避免每次响应换数组引用重建定时器
   const hasPendingBackfill = backfillTasks.some(
@@ -563,7 +825,12 @@ export function MailCenterClient({
     attachment?: boolean;
     range?: string;
     page?: number;
+    /** 回第 1 页时传空串清除 snapshot */
+    snapshot?: string;
   }) {
+    const nextPage = next.page ?? 1;
+    const nextSnapshot =
+      nextPage > 1 ? (next.snapshot ?? snapshot) || new Date().toISOString() : "";
     router.push(
       buildQuery({
         folder: next.folder ?? folder,
@@ -572,7 +839,8 @@ export function MailCenterClient({
         unread: next.unread ?? unreadOnly,
         attachment: next.attachment ?? attachmentsOnly,
         range: next.range ?? range,
-        page: next.page ?? 1,
+        page: nextPage,
+        snapshot: nextSnapshot,
       }),
     );
   }
@@ -757,14 +1025,165 @@ export function MailCenterClient({
     openComposeWindow({ forwardOf: detail.id });
   }
 
+  /** pulse 检查：版本变化时静默替换列表；轮询与 SSE 共用同一套逻辑 */
+  async function checkMailPulse(): Promise<"ok" | "stopped" | "failed"> {
+    // 搜索框聚焦/输入期间暂停自动替换：SSE 事件与轮询都走这里
+    if (searchPausedRef.current || searchDirtyRef.current) {
+      return "ok";
+    }
+    const filters = filtersRef.current;
+    const params = new URLSearchParams();
+    if (filters.folder !== "inbox") params.set("folder", filters.folder);
+    if (filters.accountId) params.set("account", filters.accountId);
+    if (filters.query) params.set("q", filters.query);
+    if (filters.unreadOnly) params.set("unread", "1");
+    if (filters.attachmentsOnly) params.set("attachment", "1");
+    if (filters.range) params.set("range", filters.range);
+
+    try {
+      const response = await fetch(`/api/mail/pulse?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (response.status === 401 || response.status === 403) {
+        return "stopped";
+      }
+      // 服务端会话级限流（10 秒 3 次）：本轮跳过并限时重试，避免事件被永久丢弃
+      if (response.status === 429) {
+        if (
+          pulseRetryRef.current < 3 &&
+          (document.visibilityState !== "hidden" || pulseHidden)
+        ) {
+          pulseRetryRef.current += 1;
+          window.setTimeout(() => {
+            void pulseCheckRef.current();
+          }, 4_000);
+        }
+        return "ok";
+      }
+      pulseRetryRef.current = 0;
+      if (!response.ok) {
+        return "failed";
+      }
+      const data = (await response.json()) as {
+        version: string | null;
+        accounts: Array<{
+          id: string;
+          lastSyncAt: string | null;
+          lastNewAt: string | null;
+          locked: boolean;
+        }>;
+      };
+      const nextAccounts: Record<
+        string,
+        { lastSyncAt: string | null; lastNewAt: string | null; locked: boolean }
+      > = {};
+      for (const account of data.accounts) {
+        nextAccounts[account.id] = {
+          lastSyncAt: account.lastSyncAt,
+          lastNewAt: account.lastNewAt ?? null,
+          locked: Boolean(account.locked),
+        };
+      }
+      setPulseAccounts(nextAccounts);
+
+      const changed = Boolean(data.version) && data.version !== pulseVersionRef.current;
+      if (data.version) {
+        pulseVersionRef.current = data.version;
+      }
+      if (changed) {
+        if (pageRef.current > 1) {
+          setNewMailOnLaterPage(true);
+        } else {
+          await refreshRef.current({ anchorScroll: true });
+        }
+      }
+      return "ok";
+    } catch {
+      return "failed";
+    }
+  }
+  pulseCheckRef.current = checkMailPulse;
+
+  /** 静默刷新列表与计数：与页面同源的只读接口，不整页刷新、不丢筛选 */
+  async function refreshMailList(options: { anchorScroll?: boolean } = {}): Promise<boolean> {
+    const requestId = listRequestRef.current + 1;
+    listRequestRef.current = requestId;
+    const requestKey = listKeyRef.current;
+
+    const params = new URLSearchParams();
+    if (folder !== "inbox") params.set("folder", folder);
+    if (accountId) params.set("account", accountId);
+    if (query) params.set("q", query);
+    if (unreadOnly) params.set("unread", "1");
+    if (attachmentsOnly) params.set("attachment", "1");
+    if (range) params.set("range", range);
+    if (page > 1) {
+      params.set("page", String(page));
+      if (snapshot) params.set("snapshot", snapshot);
+    }
+
+    try {
+      const response = await fetch(`/api/mail/messages?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        return false;
+      }
+      const data = (await response.json()) as {
+        messages: MailListItem[];
+        counts: MailFolderCounts;
+        total: number;
+      };
+      // 只接受最后一次请求，且筛选/分页未变化，避免慢响应覆盖新结果
+      if (requestId !== listRequestRef.current || requestKey !== listKeyRef.current) {
+        return false;
+      }
+      if (options.anchorScroll && listRef.current && listRef.current.scrollTop > 0) {
+        scrollAnchorRef.current = {
+          height: listRef.current.scrollHeight,
+          top: listRef.current.scrollTop,
+        };
+      }
+      silentRefreshRef.current = true;
+      setMessages(data.messages);
+      setCounts(data.counts);
+      setTotal(data.total);
+      // 批量选择对账：移除已不在列表中的 ID，保留仍存在的
+      setSelected((current) => {
+        const visible = new Set(data.messages.map((message) => message.id));
+        const next = current.filter((id) => visible.has(id));
+        return next.length === current.length ? current : next;
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  refreshRef.current = refreshMailList;
+
+  /**
+   * 同步按钮：「全部邮箱」只登记后台请求并立即返回；
+   * 选中具体邮箱时才走单账号同步，租约被占用提示「后台同步中」而不是等待。
+   */
   function syncMailbox() {
     if (syncing) return;
+    if (!accountId) {
+      startTransition(async () => {
+        const result = await requestMailSync({ trigger: "manual" });
+        toast(result.message || "已提交后台队列，列表将陆续更新", result.ok ? "success" : "error");
+      });
+      return;
+    }
     setSyncing(true);
     startTransition(async () => {
       try {
-        const result = await syncMailAccount({ accountId: accountId || undefined });
-        toast(result.message, result.ok ? "success" : "error");
-        router.refresh();
+        const result = await syncMailAccount({ accountId });
+        if (!result.ok) {
+          toast(result.message, result.code === "busy" ? "info" : "error");
+          return;
+        }
+        toast(result.message, "success");
+        await refreshMailList();
       } finally {
         setSyncing(false);
       }
@@ -1030,6 +1449,20 @@ export function MailCenterClient({
         </div>
       ) : null}
 
+      {!syncStatus && liveLastSync ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+          <span className="min-w-0 truncate">
+            上次收信
+            <span className="ml-1.5 tabular-nums text-zinc-600">{formatDate(liveLastSync)}</span>
+          </span>
+          {liveLocked ? <span className="text-apple-blue">后台同步中</span> : null}
+        </div>
+      ) : null}
+
+      {pulseStopped ? (
+        <p className="mt-2 text-[11px] text-amber-600">实时更新已停止，请重新登录后再试。</p>
+      ) : null}
+
       {counts.unreplied > 0 && folder !== "unreplied" ? (
         <div className={`${panel} mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5`}>
           <span className="flex min-w-0 items-center gap-2 text-[12px] text-zinc-600">
@@ -1067,10 +1500,16 @@ export function MailCenterClient({
               className={sideBtn}
               onClick={syncMailbox}
               disabled={pending || syncing || !canSyncCurrent}
-              title={canSyncCurrent ? "立即收信并同步当前邮箱" : "当前邮箱只读，无法同步"}
+              title={
+                canSyncCurrent
+                  ? accountId
+                    ? "立即收信并同步当前邮箱"
+                    : "登记后台收信请求，列表将陆续更新"
+                  : "当前邮箱只读，无法同步"
+              }
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin motion-reduce:animate-none" : ""}`} />
-              {syncing ? "同步中…" : "收邮件 / 同步"}
+              {accountId ? (syncing ? "同步中…" : "收邮件 / 同步") : "全部收信"}
             </button>
             <button
               type="button"
@@ -1081,6 +1520,11 @@ export function MailCenterClient({
               <History className="h-3.5 w-3.5" />
               历史补拉
             </button>
+            {liveLocked ? (
+              <p className="px-1 pt-0.5 text-[10px] leading-relaxed text-apple-blue">
+                后台同步中，列表将自动更新
+              </p>
+            ) : null}
           </div>
 
           <p className={sideLabel}>文件夹</p>
@@ -1156,6 +1600,12 @@ export function MailCenterClient({
                     className={searchInput}
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
+                    onFocus={() => {
+                      searchPausedRef.current = true;
+                    }}
+                    onBlur={() => {
+                      searchPausedRef.current = false;
+                    }}
                     placeholder="搜索邮件"
                     aria-label="搜索邮件"
                   />
@@ -1270,7 +1720,49 @@ export function MailCenterClient({
               </div>
             ) : null}
 
-            {messages.length === 0 ? (
+            {newMailOnLaterPage ? (
+              <div className="flex items-center justify-between gap-2 border-b border-black/[0.05] bg-apple-blue-soft/50 px-3 py-2 text-[11px] text-apple-blue">
+                <span>有新邮件到达；当前页已冻结，不会插入重复项。</span>
+                <button
+                  type="button"
+                  className="shrink-0 whitespace-nowrap font-semibold transition-opacity hover:opacity-70"
+                  onClick={() => {
+                    setNewMailOnLaterPage(false);
+                    navigate({ page: 1, snapshot: "" });
+                  }}
+                >
+                  回到第 1 页
+                </button>
+              </div>
+            ) : null}
+
+            {missingFromList ? (
+              <div className="flex items-center justify-between gap-2 border-b border-black/[0.05] bg-amber-50/60 px-3 py-2 text-[11px] text-amber-700">
+                <span>当前阅读的邮件已不在筛选结果中，右栏内容已保留。</span>
+                <button
+                  type="button"
+                  className="shrink-0 whitespace-nowrap font-semibold transition-opacity hover:opacity-70"
+                  onClick={() => {
+                    setMissingFromList(false);
+                    setSelectedMailId("");
+                    setDetail(null);
+                  }}
+                >
+                  切到列表第一封
+                </button>
+              </div>
+            ) : null}
+
+            {messages.length === 0 && showFirstLoadSkeleton ? (
+              <SkeletonGroup
+                label="正在收取邮件"
+                className="flex flex-col gap-2 border-t border-black/[0.05] px-3 py-3"
+              >
+                {Array.from({ length: 6 }, (_, index) => (
+                  <span key={index} className="block h-9 rounded-lg bg-black/[0.05]" />
+                ))}
+              </SkeletonGroup>
+            ) : messages.length === 0 ? (
               <EmptyState className="m-3">
                 {query || unreadOnly || attachmentsOnly || range ? (
                   <span className="inline-flex flex-col items-center gap-2">
@@ -1297,7 +1789,10 @@ export function MailCenterClient({
                 )}
               </EmptyState>
             ) : (
-              <ul className="max-h-[52vh] min-h-0 flex-1 divide-y divide-black/[0.04] overflow-y-auto border-t border-black/[0.05] lg:max-h-[600px]">
+              <ul
+                ref={listRef}
+                className="max-h-[52vh] min-h-0 flex-1 divide-y divide-black/[0.04] overflow-y-auto border-t border-black/[0.05] lg:max-h-[600px]"
+              >
                 {messages.map((message) => {
                   const active = selectedMailId === message.id;
                   return (

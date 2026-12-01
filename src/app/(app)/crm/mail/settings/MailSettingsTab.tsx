@@ -462,7 +462,10 @@ export function MailSettingsTab({
   function runSync(account: MailAccountRow) {
     startTransition(async () => {
       const result = await syncMailAccount({ accountId: account.id });
-      toast(result.message, result.ok ? "success" : "error");
+      toast(
+        result.message,
+        result.ok ? "success" : result.code === "busy" ? "info" : "error",
+      );
       router.refresh();
     });
   }
