@@ -233,17 +233,11 @@ function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }
     key: keyof ApprovalNoticeSettings;
     label: string;
     hint: string;
-    disabled?: boolean;
   }[] = [
     { key: "email", label: "邮件", hint: "发送到提交人的登录邮箱" },
     { key: "feishu", label: "飞书群", hint: "发送到已启用的飞书机器人" },
     { key: "wecom", label: "企业微信群", hint: "发送到已启用的企微机器人" },
-    {
-      key: "inapp",
-      label: "站内通知",
-      hint: "二期上线后生效，当前仅保存偏好",
-      disabled: true,
-    },
+    { key: "inapp", label: "站内通知", hint: "提交人在铃铛与「我的通知」中查看" },
   ];
 
   function toggle(key: keyof ApprovalNoticeSettings) {
@@ -267,15 +261,13 @@ function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }
         {items.map((item) => (
           <label
             key={item.key}
-            className={`inline-flex items-start gap-2 text-[12px] ${
-              item.disabled ? "text-zinc-400" : "text-zinc-700"
-            }`}
+            className="inline-flex items-start gap-2 text-[12px] text-zinc-700"
           >
             <input
               type="checkbox"
               className="mt-0.5"
               checked={form[item.key]}
-              disabled={item.disabled || busy}
+              disabled={busy}
               onChange={() => toggle(item.key)}
             />
             <span>
@@ -305,7 +297,8 @@ export function NotifyChannels({ settings }: { settings: NotificationSettings })
   const approvalEnabled =
     Number(settings.approval.email) +
     Number(settings.approval.feishu) +
-    Number(settings.approval.wecom);
+    Number(settings.approval.wecom) +
+    Number(settings.approval.inapp);
 
   return (
     <>
@@ -377,7 +370,7 @@ export function NotifyChannels({ settings }: { settings: NotificationSettings })
 
       <SectionCard
         title="审批结果通知"
-        desc="报价单、合同、寄样单审批通过或驳回后推送结果：邮件发到提交人本人，飞书/企微发到上面已启用的群机器人；关闭后不再推送。"
+        desc="报价单、合同、寄样单审批通过或驳回后推送结果：站内通知进铃铛与「我的通知」，邮件发到提交人本人，飞书/企微发到上面已启用的群机器人；关闭后对应渠道不再推送。"
         right={
           <span className={badge(approvalEnabled > 0 ? "ok" : "muted")}>
             {approvalEnabled > 0 ? `${approvalEnabled} 个渠道启用` : "全部关闭"}

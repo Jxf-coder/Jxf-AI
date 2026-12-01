@@ -1,13 +1,13 @@
 /**
- * 顶栏待办铃铛计数（交接审批 / 客户领用 / 合并 / 报价 / 合同 / 知识共享 / 提醒中心）。
+ * 顶栏待办铃铛计数（交接审批 / 客户领用 / 合并 / 报价 / 合同 / 寄样 / 知识共享 / 站内通知 / 提醒中心）。
  *
- * 七个计数都是 RLS 裁剪后的实时聚合，单次成本很低但每次渲染都会打库。
+ * 九个计数都是 RLS 裁剪后的实时聚合，单次成本很低但每次渲染都会打库。
  * 这里加 10 秒进程内缓存：
  * - 命中缓存时不再占用连接，多人并发下显著降低重复计数；
- * - 用户自己的写操作（审批、提醒状态流转、合并/报价提交与审批）会主动清空缓存，保证"我处理完角标立刻掉"；
- * - 跨用户的变化（别人提交的申请）最多滞后 10 秒，角标属于提示性数据，可接受。
+ * - 用户自己的写操作（审批、提醒状态流转、合并/报价提交与审批、通知已读）会主动清空缓存，保证"我处理完角标立刻掉"；
+ * - 跨用户的变化（别人提交的申请、别人给我发的通知）最多滞后 10 秒，角标属于提示性数据，可接受。
  *
- * 七个查询仍按「单连接串行 await」执行，不引入并发查询。
+ * 九个查询仍按「单连接串行 await」执行，不引入并发查询。
  */
 
 import type { UserContext } from "@/lib/db/user-context";
@@ -27,6 +27,8 @@ export interface ShellBellCounts {
   sampleApprovals: number;
   /** 待 L1 审批的知识库公司共享 */
   shareApprovals: number;
+  /** 我的未读站内通知 */
+  notifications: number;
   reminders: number;
 }
 
@@ -60,6 +62,7 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
       contractApprovals: 0,
       sampleApprovals: 0,
       shareApprovals: 0,
+      notifications: 0,
       reminders: 0,
     };
 
@@ -167,6 +170,17 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
     );
     counts.shareApprovals = shareCount.rows[0]?.count ?? 0;
 
+    // 站内通知未读：只看本人（RLS 已按 user_id 限定，这里显式再收一次）
+    const notificationCount = await client.query<{ count: number }>(
+      `select count(*)::int as count
+         from user_notifications
+        where tenant_id = $1
+          and user_id = app.current_user_id()
+          and read_at is null`,
+      [context.tenantId],
+    );
+    counts.notifications = notificationCount.rows[0]?.count ?? 0;
+
     // 提醒中心未处理数：可见范围由 reminders RLS 按负责人与部门裁剪
     try {
       const reminderCount = await client.query<{ count: number }>(
@@ -219,6 +233,7 @@ export async function loadShellBellCounts(context: UserContext): Promise<ShellBe
       contractApprovals: 0,
       sampleApprovals: 0,
       shareApprovals: 0,
+      notifications: 0,
       reminders: 0,
     };
   }

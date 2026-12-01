@@ -96,6 +96,7 @@ export async function decideSampleShipmentApproval(
           accountName: string | null;
           approverName: string | null;
           submitterEmail: string | null;
+          submitterUserId: string | null;
         }
       | null = null;
 
@@ -125,6 +126,7 @@ export async function decideSampleShipmentApproval(
         accountName: meta.rows[0]?.account_name?.trim() || null,
         approverName: approver.rows[0]?.name?.trim() || null,
         submitterEmail: await loadNotifyEmail(client, data.submitted_by ?? null),
+        submitterUserId: data.submitted_by ?? null,
       };
     });
 
@@ -136,6 +138,7 @@ export async function decideSampleShipmentApproval(
       accountName: string | null;
       approverName: string | null;
       submitterEmail: string | null;
+      submitterUserId: string | null;
     } | null;
     if (noticeData) {
       await notifyApprovalDecision({
@@ -148,6 +151,8 @@ export async function decideSampleShipmentApproval(
         at: new Date().toISOString(),
         path: "/crm/samples",
         submitterEmail: noticeData.submitterEmail,
+        submitterUserId: noticeData.submitterUserId,
+        tenantId: context.tenantId,
       });
     }
     return { ok: true, message: approve ? "寄样审批已通过" : "已驳回该寄样单" };

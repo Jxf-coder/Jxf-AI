@@ -218,6 +218,7 @@ export async function decideQuoteApproval(
           accountName: string | null;
           approverName: string | null;
           submitterEmail: string | null;
+          submitterUserId: string | null;
         }
       | null = null;
 
@@ -247,6 +248,7 @@ export async function decideQuoteApproval(
           accountName: row.account_name?.trim() || null,
           approverName: approver.rows[0]?.name?.trim() || null,
           submitterEmail: await loadNotifyEmail(client, row.submitted_by),
+          submitterUserId: row.submitted_by,
         };
       }
     });
@@ -259,6 +261,7 @@ export async function decideQuoteApproval(
       accountName: string | null;
       approverName: string | null;
       submitterEmail: string | null;
+      submitterUserId: string | null;
     } | null;
     if (noticeData) {
       await notifyApprovalDecision({
@@ -271,6 +274,8 @@ export async function decideQuoteApproval(
         at: new Date().toISOString(),
         path: "/crm/quotes",
         submitterEmail: noticeData.submitterEmail,
+        submitterUserId: noticeData.submitterUserId,
+        tenantId: context.tenantId,
       });
     }
     return { ok: true, message: approve ? "审批已通过" : "已驳回该报价单" };

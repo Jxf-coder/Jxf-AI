@@ -223,6 +223,14 @@ const WHITELIST = new Map([
     "src/app/(app)/crm/accounts/merged/actions.ts::fetchMergeAuditChanges",
     "已合并档案审计变更只读：先过 JXF_MERGE_ARCHIVE_USER_IDS 单用户白名单，再经 withUserContext + RLS 读 crm_accounts，越权按不存在处理",
   ],
+  [
+    "src/app/(app)/me/notifications/actions.ts::markNotificationRead",
+    "只把本人通知置为已读：UPDATE 由 RLS 限定 user_id = 当前用户，越权更新 0 行，不涉及业务数据",
+  ],
+  [
+    "src/app/(app)/me/notifications/actions.ts::markAllNotificationsRead",
+    "一键已读同样由 RLS 限定本人通知，越权更新 0 行，不涉及业务数据",
+  ],
 ]);
 
 const FUNCTION_PATTERN = /export\s+(?:async\s+)?function\s+([A-Za-z0-9_]+)/g;

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePermission } from "@/components/permissions/usePermission";
 import { Badge } from "@/components/ui/badge";
 import {
+  BellIcon,
   ChevronIcon,
   LogoutIcon,
   OrgIcon,
@@ -81,6 +82,10 @@ export function ProfileMenu({ email, name, accessLevel }: ProfileMenuProps) {
               个人资料
             </Link>
           ) : null}
+          <Link href="/me/notifications" role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
+            <BellIcon className="menu-icon" />
+            我的通知
+          </Link>
           <Link href="/settings" role="menuitem" className="menu-item" onClick={() => setOpen(false)}>
             <SettingsIcon className="menu-icon" />
             设置

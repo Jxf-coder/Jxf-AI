@@ -798,6 +798,7 @@ export async function updateContractStatus(
           accountName: string | null;
           approverName: string | null;
           submitterEmail: string | null;
+          submitterUserId: string | null;
         }
       | null = null;
     await withUserContext(context, async (client) => {
@@ -905,11 +906,13 @@ export async function updateContractStatus(
             "select name from users where id = $1",
             [context.userId],
           );
+          const submitterUserId = row.sales_user_id ?? row.created_by;
           notice = {
             code: row.code,
             accountName: row.account_name?.trim() || null,
             approverName: approver.rows[0]?.name?.trim() || null,
-            submitterEmail: await loadNotifyEmail(client, row.sales_user_id ?? row.created_by),
+            submitterEmail: await loadNotifyEmail(client, submitterUserId),
+            submitterUserId,
           };
         }
       }
@@ -921,6 +924,7 @@ export async function updateContractStatus(
       accountName: string | null;
       approverName: string | null;
       submitterEmail: string | null;
+      submitterUserId: string | null;
     } | null;
     if (noticeData) {
       await notifyApprovalDecision({
@@ -933,6 +937,8 @@ export async function updateContractStatus(
         at: new Date().toISOString(),
         path: "/crm/contracts",
         submitterEmail: noticeData.submitterEmail,
+        submitterUserId: noticeData.submitterUserId,
+        tenantId: context.tenantId,
       });
     }
     const message =

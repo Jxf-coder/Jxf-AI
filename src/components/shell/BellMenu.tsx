@@ -13,6 +13,7 @@ export interface BellMenuProps {
   pendingContractApprovals: number;
   pendingSampleApprovals: number;
   pendingShareApprovals: number;
+  pendingNotifications: number;
   pendingReminders: number;
   canManage: boolean;
   canReminder: boolean;
@@ -30,6 +31,7 @@ export function BellMenu({
   pendingContractApprovals,
   pendingSampleApprovals,
   pendingShareApprovals,
+  pendingNotifications,
   pendingReminders,
   canManage,
   canReminder,
@@ -46,7 +48,7 @@ export function BellMenu({
     pendingSampleApprovals +
     pendingShareApprovals;
   const reminderTotal = canReminder ? pendingReminders : 0;
-  const total = approvalTotal + reminderTotal;
+  const total = approvalTotal + reminderTotal + pendingNotifications;
   const show =
     canManage ||
     pendingClaimApprovals > 0 ||
@@ -55,6 +57,7 @@ export function BellMenu({
     pendingContractApprovals > 0 ||
     pendingSampleApprovals > 0 ||
     pendingShareApprovals > 0 ||
+    pendingNotifications > 0 ||
     reminderTotal > 0;
 
   const items = [
@@ -107,6 +110,14 @@ export function BellMenu({
           label: "知识共享",
           count: pendingShareApprovals,
           href: "/knowledge?tab=scout",
+        }
+      : null,
+    pendingNotifications > 0
+      ? {
+          key: "notifications",
+          label: "我的通知",
+          count: pendingNotifications,
+          href: "/me/notifications",
         }
       : null,
     canReminder
