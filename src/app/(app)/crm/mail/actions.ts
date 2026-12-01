@@ -9,7 +9,7 @@ import type { PoolClient } from "pg";
 import { auditInTx } from "@/lib/audit";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
-import { archiveInteraction, findCrmTarget } from "@/lib/mail/archive";
+import { archiveInteraction, archivePendingMessages, findCrmTarget } from "@/lib/mail/archive";
 import {
   mailAttachmentKey,
   putMailAttachment,
@@ -179,6 +179,9 @@ interface PreparedAttachment {
   mime: string;
   bytes: Uint8Array;
   sha256: string;
+  /** 复用草稿/定时邮件已落盘的存储 key，避免重复写文件 */
+  storageKey?: string;
+  sizeBytes?: number;
 }
 
 async function readAttachments(formData: FormData): Promise<PreparedAttachment[]> {
@@ -256,6 +259,63 @@ function parseQuoteAttachments(raw: unknown): QuoteAttachmentRef[] {
   return items;
 }
 
+/** 草稿附件引用：只用于标识“保留哪些已保存附件”，真实元数据以数据库为准 */
+interface DraftAttachmentRef {
+  name: string;
+  mime: string;
+  sizeBytes: number;
+  storageKey: string;
+}
+
+/**
+ * 解析草稿附件保留列表。
+ * - 未提供（null）：老版本客户端，保留草稿现有附件；
+ * - 提供了空数组：用户把附件全部移除，保存时要删除；
+ * - 提供了列表：只保留列表内的 storage_key。
+ */
+function parseDraftAttachments(raw: unknown): DraftAttachmentRef[] | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const value = raw.trim();
+  if (!value) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error("草稿附件参数格式不正确");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("草稿附件参数格式不正确");
+  }
+  const items: DraftAttachmentRef[] = [];
+  for (const entry of parsed.slice(0, MAX_ATTACHMENTS)) {
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+    const source = entry as Record<string, unknown>;
+    const storageKey = typeof source.storageKey === "string" ? source.storageKey.trim() : "";
+    const name = typeof source.name === "string" ? source.name.trim() : "";
+    if (!storageKey || !name) {
+      continue;
+    }
+    items.push({
+      name: name.slice(0, 200),
+      storageKey,
+      mime: typeof source.mime === "string" ? source.mime : "application/octet-stream",
+      sizeBytes: Number(source.sizeBytes ?? 0) || 0,
+    });
+  }
+  return items;
+}
+
+/** 草稿附件目录：uploads/mail/<accountId>/<draftId>/，只允许在该目录下读写 */
+function draftAttachmentPrefix(accountId: string, draftId: string): string {
+  return `uploads/mail/${accountId}/${draftId}/`;
+}
+
 /** 发信：事务外 SMTP，成功后落邮件、附件元数据、联系记录与审计 */
 export async function sendMail(formData: FormData): Promise<ActionResult> {
   try {
@@ -328,6 +388,59 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
     const rawForwardId = text(formData.get("forwardMessageId"));
     const forwardMessageId = rawForwardId && UUID_PATTERN.test(rawForwardId) ? rawForwardId : "";
     const attachments = await readAttachments(formData);
+
+    // 草稿附件：以数据库记录为准，只保留前端仍未移除的附件；发送成功后由 sendMailCore 重新挂到已发送邮件
+    if (draftId) {
+      const draftKeep = parseDraftAttachments(formData.get("draftAttachments"));
+      const keepKeys = draftKeep ? new Set(draftKeep.map((item) => item.storageKey)) : null;
+      const prefix = draftAttachmentPrefix(accountId, draftId);
+      const rows = await withUserContext(context, async (client) => {
+        const result = await client.query<{
+          filename: string;
+          mime: string | null;
+          storage_key: string;
+          size_bytes: string | number;
+          sha256: string | null;
+        }>(
+          `select filename, mime, storage_key, size_bytes, sha256
+             from mail_attachments
+            where message_id = $1 and tenant_id = $2
+            order by created_at`,
+          [draftId, context.tenantId],
+        );
+        return result.rows;
+      });
+      let draftTotal = attachments.reduce((sum, item) => sum + item.bytes.byteLength, 0);
+      for (const row of rows) {
+        if (attachments.length >= MAX_ATTACHMENTS) {
+          break;
+        }
+        if (!row.storage_key.startsWith(prefix)) {
+          continue;
+        }
+        if (keepKeys && !keepKeys.has(row.storage_key)) {
+          continue;
+        }
+        const size = Number(row.size_bytes ?? 0);
+        if (size > MAX_ATTACHMENT_BYTES || draftTotal + size > MAX_TOTAL_ATTACHMENT_BYTES) {
+          throw new Error("附件总大小超过 40MB 限制，请减少或压缩附件");
+        }
+        try {
+          const object = await readMailAttachment(row.storage_key);
+          attachments.push({
+            filename: row.filename,
+            mime: row.mime || object.contentType || "application/octet-stream",
+            bytes: object.body,
+            sha256: row.sha256 || createHash("sha256").update(object.body).digest("hex"),
+            storageKey: row.storage_key,
+            sizeBytes: object.body.byteLength,
+          });
+          draftTotal += object.body.byteLength;
+        } catch {
+          throw new Error(`草稿附件「${row.filename}」已被清理，请重新上传`);
+        }
+      }
+    }
 
     // 转发：把原邮件附件读成字节，重新落盘到新邮件，避免与原邮件共用存储 key
     if (forwardMessageId) {
@@ -569,6 +682,12 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
             );
           }
 
+          // 计划阶段的附件以 outbox_attachments 为准：清掉草稿阶段挂的行，发送时由 sendMailCore 重建
+          await client.query(
+            "delete from mail_attachments where message_id = $1 and tenant_id = $2",
+            [outboxId, context.tenantId],
+          );
+
           await auditInTx(client, context, {
             actorUserId: context.userId,
             departmentId: loaded.account.department_id,
@@ -610,11 +729,14 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
       bodyHtml,
       replyTo,
       signature: loaded.signature,
+      signatureId,
       attachments: attachments.map((item) => ({
         filename: item.filename,
         mime: item.mime,
         sha256: item.sha256,
         bytes: item.bytes,
+        storageKey: item.storageKey,
+        sizeBytes: item.sizeBytes ?? item.bytes.byteLength,
       })),
       dsnRequested,
       mdnRequested,
@@ -631,8 +753,21 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
   }
 }
 
-/** 保存草稿：不经过 SMTP，只落本地草稿；带 draftId 时原地更新，附件不随草稿保存 */
-export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
+/** 保存草稿结果：返回草稿 ID 与保存后的附件，便于前端继续编辑时直接回显 */
+export interface SaveDraftResult {
+  ok: boolean;
+  message: string;
+  draftId: string;
+  attachments: { name: string; mime: string; sizeBytes: number; storageKey: string }[];
+  updated: boolean;
+}
+
+/**
+ * 保存草稿：不经过 SMTP，只落本地草稿；带 draftId 时原地更新。
+ * 附件随草稿一起保存：新文件落盘并写入 mail_attachments，已移除的附件同步删除。
+ */
+export async function saveMailDraft(formData: FormData): Promise<SaveDraftResult> {
+  const storedKeys: string[] = [];
   try {
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -660,14 +795,17 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
     const threadKey = rawThreadKey ? rawThreadKey.slice(0, 400) : null;
     const dsnRequested = text(formData.get("dsnRequested")) === "1";
     const mdnRequested = text(formData.get("mdnRequested")) === "1";
-    const hasFiles = formData.getAll("attachments").some(
-      (value) => typeof File !== "undefined" && value instanceof File && value.size > 0,
-    );
+    // 本次新选的附件文件；已保存附件通过 draftAttachments 保留列表回传
+    const preparedAttachments = await readAttachments(formData);
+    const draftKeep = parseDraftAttachments(formData.get("draftAttachments"));
 
     let updated = false;
+    let savedId = draftId;
+    let savedAttachments: SaveDraftResult["attachments"] = [];
+    const removedKeys: string[] = [];
+
     await withUserContext(context, async (client) => {
       const account = await loadSendAccount(client, context, accountId);
-      let savedId = draftId;
 
       if (draftId) {
         const result = await client.query(
@@ -709,24 +847,119 @@ export async function saveMailDraft(formData: FormData): Promise<ActionResult> {
         );
       }
 
+      // 现有草稿附件：按保留列表清理，未列出的（或不在本草稿目录的）一律删除
+      const existing = await client.query<{
+        id: string;
+        filename: string;
+        mime: string | null;
+        storage_key: string;
+        size_bytes: string | number;
+      }>(
+        `select id, filename, mime, storage_key, size_bytes
+           from mail_attachments
+          where message_id = $1 and tenant_id = $2
+          order by created_at`,
+        [savedId, context.tenantId],
+      );
+      const prefix = draftAttachmentPrefix(accountId, savedId);
+      const keepKeys = draftKeep === null ? null : new Set(draftKeep.map((item) => item.storageKey));
+      for (const row of existing.rows) {
+        const keep = row.storage_key.startsWith(prefix) && (keepKeys === null || keepKeys.has(row.storage_key));
+        if (keep) {
+          savedAttachments.push({
+            name: row.filename,
+            mime: row.mime ?? "application/octet-stream",
+            sizeBytes: Number(row.size_bytes ?? 0) || 0,
+            storageKey: row.storage_key,
+          });
+          continue;
+        }
+        removedKeys.push(row.storage_key);
+        await client.query(
+          "delete from mail_attachments where id = $1 and tenant_id = $2",
+          [row.id, context.tenantId],
+        );
+      }
+
+      let totalBytes = savedAttachments.reduce((sum, item) => sum + item.sizeBytes, 0);
+      for (const item of preparedAttachments) {
+        if (savedAttachments.length >= MAX_ATTACHMENTS) {
+          throw new Error(`附件最多 ${MAX_ATTACHMENTS} 个`);
+        }
+        if (totalBytes + item.bytes.byteLength > MAX_TOTAL_ATTACHMENT_BYTES) {
+          throw new Error("附件总大小超过 40MB 限制");
+        }
+        const key = mailAttachmentKey({
+          accountId,
+          messageId: savedId,
+          filename: item.filename,
+          sha256: item.sha256,
+        });
+        await putMailAttachment(key, item.bytes);
+        storedKeys.push(key);
+        await client.query(
+          `insert into mail_attachments
+             (tenant_id, message_id, filename, storage_key, mime, size_bytes, sha256)
+           values ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            context.tenantId,
+            savedId,
+            item.filename,
+            key,
+            item.mime,
+            item.bytes.byteLength,
+            item.sha256,
+          ],
+        );
+        savedAttachments.push({
+          name: item.filename,
+          mime: item.mime,
+          sizeBytes: item.bytes.byteLength,
+          storageKey: key,
+        });
+        totalBytes += item.bytes.byteLength;
+      }
+
+      await client.query(
+        "update mail_messages set has_attachments = $1 where id = $2 and tenant_id = $3",
+        [savedAttachments.length > 0, savedId, context.tenantId],
+      );
+
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId: account.department_id,
         action: "mail.draft_saved",
         targetType: "mail_message",
         targetId: savedId,
-        payload: { accountEmail: account.email, subject, updated },
+        payload: { accountEmail: account.email, subject, updated, attachments: savedAttachments.length },
       });
     });
 
-    refresh();
-    const notes = [updated ? "草稿已更新" : "草稿已保存"];
-    if (hasFiles) {
-      notes.push("附件不随草稿保存");
+    // 被移除的附件在提交后清理文件，避免占用存储
+    for (const key of removedKeys) {
+      await deleteObject(key).catch(() => undefined);
     }
-    return { ok: true, message: notes.join("，") };
+
+    refresh();
+    return {
+      ok: true,
+      message: updated ? "草稿已更新" : "草稿已保存",
+      draftId: savedId,
+      attachments: savedAttachments,
+      updated,
+    };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    // 事务失败时清掉本次已落盘的文件，避免残留
+    for (const key of storedKeys) {
+      await deleteObject(key).catch(() => undefined);
+    }
+    return {
+      ok: false,
+      message: toPermissionMessage(error),
+      draftId: "",
+      attachments: [],
+      updated: false,
+    };
   }
 }
 
@@ -1286,14 +1519,14 @@ export async function openMailMessage(input: { id: string; markRead?: boolean })
         date: Date | null;
       }>(
         `select m.id, m.from_addr, m.subject, m.direction, m.is_read,
-                coalesce(m.sent_at, m.received_at, m.created_at) as date
+                coalesce(m.received_at, m.sent_at, m.created_at) as date
            from mail_messages m
           where m.tenant_id = $1
             and m.account_id = $2
             and coalesce(m.thread_key, m.message_id) = $3
             and m.id <> $4
             and m.folder <> 'trash'
-          order by coalesce(m.sent_at, m.received_at, m.created_at) asc
+          order by coalesce(m.received_at, m.sent_at, m.created_at) asc
           limit 20`,
         [context.tenantId, row.account_id, threadIdentity, id],
       );
@@ -1817,6 +2050,11 @@ export async function syncMailAccount(input: { accountId: string }): Promise<Mai
         () => undefined,
       );
 
+      // 存量补归档：把本次邮箱里「已入库但未关联客户」的邮件按当前档案再匹配一次
+      const backfilled = await withUserContext(context, (client) =>
+        archivePendingMessages(client, context, { accountId: account.id }),
+      ).catch(() => 0);
+
       const parts: string[] = [];
       if (stats.inboxInserted > 0) {
         parts.push(`收件箱新增 ${stats.inboxInserted} 封`);
@@ -1829,6 +2067,9 @@ export async function syncMailAccount(input: { accountId: string }): Promise<Mai
       }
       if (stats.archived > 0) {
         parts.push(`${stats.archived} 封已自动匹配客户`);
+      }
+      if (backfilled > 0) {
+        parts.push(`${backfilled} 封存量邮件已补归档`);
       }
       if (stats.skipped > 0) {
         parts.push(`${stats.skipped} 封超出大小限制已跳过`);

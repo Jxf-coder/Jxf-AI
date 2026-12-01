@@ -11,13 +11,21 @@ export interface MailKeywordOption {
   label: string;
 }
 
-/** 单发 / 群发统一的 5 个关键词 */
+/**
+ * 单发 / 群发统一的关键词：中文与英文两套 token 指向同一字段，
+ * 英文写作时可直接选英文关键词，替换规则完全一致。
+ */
 export const MAIL_KEYWORD_OPTIONS: MailKeywordOption[] = [
   { token: "{{收件人名字}}", label: "收件人名字" },
   { token: "{{客户名字}}", label: "客户名字" },
-  { token: "{{email}}", label: "收件人邮箱" },
-  { token: "{{subject}}", label: "邮件主题" },
-  { token: "{{date}}", label: "当前日期" },
+  { token: "{{收件人邮箱}}", label: "收件人邮箱" },
+  { token: "{{邮件主题}}", label: "邮件主题" },
+  { token: "{{当前日期}}", label: "当前日期" },
+  { token: "{{recipient_name}}", label: "Recipient name（英文）" },
+  { token: "{{customer_name}}", label: "Customer name（英文）" },
+  { token: "{{email}}", label: "Recipient email（英文）" },
+  { token: "{{subject}}", label: "Subject（英文）" },
+  { token: "{{date}}", label: "Date（英文）" },
 ];
 
 export interface MailVariableContext {
@@ -38,8 +46,11 @@ type VariableKey = keyof MailVariableContext;
 /** 统一别名：中文变量与历史英文变量都指向同一字段 */
 const TOKEN_ALIASES: Record<string, VariableKey> = {
   email: "email",
+  收件人邮箱: "email",
   subject: "subject",
+  邮件主题: "subject",
   date: "dateText",
+  当前日期: "dateText",
   recipient_name: "recipientName",
   收件人名字: "recipientName",
   收件人姓名: "recipientName",

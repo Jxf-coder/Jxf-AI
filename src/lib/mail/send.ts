@@ -77,6 +77,8 @@ export interface SendMailCoreInput {
   bodyHtml: string;
   replyTo: string;
   signature: MailSignatureImageRow | null;
+  /** 本次使用的签名 ID：正文里 /api/mail/signature/image/<id> 预览地址按它转成 cid */
+  signatureId?: string;
   attachments: MailSendAttachment[];
   dsnRequested: boolean;
   mdnRequested: boolean;
@@ -154,6 +156,81 @@ export async function loadMailSecret(client: PoolClient, accountId: string): Pro
   return secret;
 }
 
+/** 正文内嵌图片：站内地址在发信时转成 cid，收件端才能显示 */
+interface InlineBodyImage {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+  cid: string;
+  contentDisposition: "inline";
+}
+
+/**
+ * 把正文里的站内图片地址换成 cid 引用：
+ * - `/uploads/mail/<当前用户>/compose-images/...`：编辑器上传的正文图片；
+ * - `/api/mail/signature/image/<本次签名 ID>`：签名图片预览地址。
+ * 其他地址（公网图片）保持原样。
+ */
+async function inlineBodyImages(
+  html: string,
+  options: { userId: string; domain: string; signatureApiId: string; signatureCid: string },
+): Promise<{ html: string; images: InlineBodyImage[] }> {
+  if (!html || !html.includes("<img")) {
+    return { html, images: [] };
+  }
+  const imagePattern = /(<img\b[^>]*?\bsrc=")([^"]+)(")/gi;
+  const sources = new Set<string>();
+  for (const match of html.matchAll(imagePattern)) {
+    if (match[2]) {
+      sources.add(match[2]);
+    }
+  }
+  const userPrefix = `/uploads/mail/${options.userId}/compose-images/`;
+  const signaturePrefix = options.signatureApiId
+    ? `/api/mail/signature/image/${options.signatureApiId}`
+    : "";
+  const replacements = new Map<string, string>();
+  const images: InlineBodyImage[] = [];
+  for (const src of sources) {
+    if (signaturePrefix && src.startsWith(signaturePrefix)) {
+      if (options.signatureCid) {
+        replacements.set(src, `cid:${options.signatureCid}`);
+      }
+      continue;
+    }
+    if (!src.startsWith(userPrefix)) {
+      continue;
+    }
+    try {
+      const key = src.slice(1);
+      const object = await readMailAttachment(key);
+      const filename = key.split("/").pop() || "inline-image";
+      const cid = `body-${randomUUID()}@${options.domain || "local.mail"}`;
+      images.push({
+        filename,
+        content: Buffer.from(object.body),
+        contentType: object.contentType || "application/octet-stream",
+        cid,
+        contentDisposition: "inline",
+      });
+      replacements.set(src, `cid:${cid}`);
+    } catch {
+      // 文件已被清理时保留原地址，不阻塞发信
+    }
+  }
+  if (replacements.size === 0) {
+    return { html, images: [] };
+  }
+  const output = html.replace(
+    imagePattern,
+    (match, before: string, src: string, after: string) => {
+      const cid = replacements.get(src);
+      return cid ? `${before}${cid}${after}` : match;
+    },
+  );
+  return { html: output, images };
+}
+
 /** SMTP 发送 + 本地留档 + 附件落盘 + 客户归档 + 审计 */
 export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCoreResult> {
   const {
@@ -168,6 +245,7 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
     bodyHtml,
     replyTo,
     signature,
+    signatureId = "",
     attachments,
     dsnRequested,
     mdnRequested,
@@ -218,11 +296,27 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
 
   // 富文本正文与签名图合并到同一个 HTML 部件；没有富文本时退回纯文本渲染
   const signatureImageSrc = signatureUrl || (signatureImage ? `cid:${signatureCid}` : "");
+  // 新版写邮件会把签名预览（含站内图片地址）直接拼进正文：此时只做地址替换，不再重复追加
+  const hasSignatureRef =
+    Boolean(signatureImageSrc) &&
+    ((signatureId ? bodyHtml.includes(`/api/mail/signature/image/${signatureId}`) : false) ||
+      (signatureUrl ? bodyHtml.includes(signatureUrl) : false));
   const htmlBody = bodyHtml
-    ? signatureImageSrc
-      ? appendSignatureImageHtml(bodyHtml, signatureImageSrc)
-      : bodyHtml
+    ? hasSignatureRef
+      ? bodyHtml
+      : signatureImageSrc
+        ? appendSignatureImageHtml(bodyHtml, signatureImageSrc)
+        : bodyHtml
     : "";
+
+  // 正文内嵌图片：站内上传的图片收件人访问不到，发信前换成 cid 内嵌部件
+  const bodyImages = await inlineBodyImages(htmlBody, {
+    userId: context.userId,
+    domain: account.email.split("@")[1] ?? "",
+    signatureApiId: signatureImage ? signatureId : "",
+    signatureCid,
+  });
+  const smtpHtml = bodyImages.html;
 
   const smtpHost = await assertPublicMailHost(account.smtp_host, account.smtp_port);
   const sent = await sendSmtpMail(
@@ -242,8 +336,8 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
       subject,
       // 带内嵌签名图时只发 HTML，避免 related 被套进 alternative；公网图片地址可以并存
       text: signatureImage ? "" : body,
-      html: htmlBody
-        ? htmlBody
+      html: smtpHtml
+        ? smtpHtml
         : signatureUrl
           ? buildSignatureUrlHtml(body, signatureUrl)
           : signatureImage
@@ -257,6 +351,7 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
           content: Buffer.from(item.bytes ?? new Uint8Array()),
           contentType: item.mime,
         })),
+        ...bodyImages.images,
         ...(signatureImage
           ? [
               {
@@ -385,6 +480,14 @@ export async function sendMailCore(input: SendMailCoreInput): Promise<SendMailCo
             mdnRequested,
             htmlBody || null,
           ],
+        );
+      }
+
+      if (draftReused) {
+        // 草稿附件在保存阶段就挂在草稿行上：发送成功后按本次实际附件重建，避免重复行
+        await client.query(
+          "delete from mail_attachments where message_id = $1 and tenant_id = $2",
+          [localId, context.tenantId],
         );
       }
 

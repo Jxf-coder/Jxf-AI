@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
+import { buildSignatureBlock } from "@/components/mail/composeHtml";
 import { requireSession } from "@/lib/auth/session";
 import { privateAccountScopeSql } from "@/lib/crm/account-scope";
 import {
@@ -173,13 +174,13 @@ function quoteHtml(
 
 /**
  * 默认签名：优先当前发件邮箱绑定签名，其次通用签名。
- * - 公网图片地址可直接内嵌；
- * - 站内读取地址收件人无法访问，回传签名 ID，由发信服务内嵌为 cid 图片。
+ * - 编辑区用 previewHtml 预览（站内图片走 /api/mail/signature/image/<id>）；
+ * - 发信正文用 html（站内图片不写地址），并回传签名 ID 由发信服务转成 cid 内嵌。
  */
 function buildSignature(
   library: MailComposeLibrary,
   accountId: string,
-): { html: string; embedId: string; selectedId: string } {
+): { previewHtml: string; embedId: string; selectedId: string } {
   const signatures = library.signatures;
   const picked =
     signatures.find((item) => item.accountId === accountId && item.isDefault) ??
@@ -188,20 +189,12 @@ function buildSignature(
     signatures.find((item) => !item.accountId) ??
     null;
   if (!picked) {
-    return { html: "", embedId: "", selectedId: "" };
+    return { previewHtml: "", embedId: "", selectedId: "" };
   }
-  const text = picked.text.trim();
-  const parts: string[] = [];
-  if (text) {
-    parts.push(textToHtml(text));
-  }
-  if (picked.hostedImageUrl) {
-    parts.push(`<p><img src="${escapeHtml(picked.hostedImageUrl)}" alt="${escapeHtml(picked.name)}" /></p>`);
-  }
-  const needsEmbed = Boolean(picked.imageUrl) && !picked.hostedImageUrl;
+  const built = buildSignatureBlock(picked);
   return {
-    html: parts.join(""),
-    embedId: needsEmbed ? picked.id : "",
+    previewHtml: built.previewHtml,
+    embedId: built.embedId,
     selectedId: picked.id,
   };
 }
@@ -315,8 +308,30 @@ export default async function MailComposePage({
         )
       : { rows: [] as MessageRow[] };
 
+    // 草稿附件随草稿保存：重新打开时按邮件 ID 读回元数据，发送时由服务端校验存储归属
+    const draftAttachments = draft.rows[0]
+      ? await client.query<{
+          filename: string;
+          mime: string | null;
+          size_bytes: string | number;
+          storage_key: string;
+        }>(
+          `select filename, mime, size_bytes, storage_key
+             from mail_attachments
+            where message_id = $1 and tenant_id = $2
+            order by created_at`,
+          [draft.rows[0].id, context.tenantId],
+        )
+      : { rows: [] as { filename: string; mime: string | null; size_bytes: string | number; storage_key: string }[] };
+
     // 页面只回填最近一封往来邮件，不需要附件元数据（转发附件在发送时按邮件 ID 复制）
-    return { accounts: accounts.rows, library, draft: draft.rows[0] ?? null, source: source.rows[0] ?? null };
+    return {
+      accounts: accounts.rows,
+      library,
+      draft: draft.rows[0] ?? null,
+      source: source.rows[0] ?? null,
+      draftAttachments: draftAttachments.rows,
+    };
   });
 
   const accounts: MailAccountOption[] = data.accounts.map((row) => ({
@@ -512,6 +527,15 @@ export default async function MailComposePage({
   // 报价来源默认挂 PDF：固定文件名覆盖写入 exports 目录，重复进入不会堆积垃圾文件
   let initialAttachments: ComposeAttachment[] = [];
   let noticeToast: { message: string; tone?: "info" | "error" } | undefined;
+  if (draft && data.draftAttachments.length > 0) {
+    // 草稿附件：文件与草稿一起保留，回填后无需重新上传
+    initialAttachments = data.draftAttachments.map((row) => ({
+      name: row.filename,
+      mime: row.mime ?? "application/octet-stream",
+      sizeBytes: Number(row.size_bytes ?? 0) || 0,
+      storageKey: row.storage_key,
+    }));
+  }
   if (quoteDocument) {
     try {
       const pdfBytes = await renderQuotePdf(quoteDocument);
@@ -567,7 +591,7 @@ export default async function MailComposePage({
         forwardMessageId,
         dsnRequested,
         mdnRequested,
-        signatureHtml: signature.html,
+        signaturePreviewHtml: signature.previewHtml,
         signatureId: signature.embedId,
         signatureSelectedId: signature.selectedId,
       }}

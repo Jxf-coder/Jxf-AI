@@ -98,7 +98,6 @@ declare
   v_user uuid := app.current_user_id();
   v_tenant uuid := app.current_tenant_id();
   v_account record;
-  v_cap integer;
 begin
   if v_user is null or v_tenant is null then
     raise exception 'missing identity' using errcode = '42501';
@@ -122,10 +121,8 @@ begin
     raise exception 'only public accounts can be claimed' using errcode = '23514';
   end if;
 
-  v_cap := app.crm_effective_holder_cap(v_user);
-  if v_cap is not null and v_cap > 0 and app.crm_held_count(v_user) >= v_cap then
-    raise exception 'holder cap reached' using errcode = '23514';
-  end if;
+  -- 与建档 / 导入 / 分配共用同一按次校验（含并发锁与 0=不限口径）
+  perform app.crm_assert_holder_cap(v_user, 1);
 
   update crm_accounts
      set owner_user_id = v_user,

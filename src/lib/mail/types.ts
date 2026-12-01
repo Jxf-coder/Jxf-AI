@@ -219,6 +219,8 @@ export interface MailSignatureItem {
   imageUrl: string | null;
   /** 公网图片地址；非空时发信按远程图片引用，邮件里不带图片部件 */
   hostedImageUrl: string | null;
+  /** 图片在签名中的位置：文字上方 / 下方（默认下方） */
+  imagePosition: "above" | "below";
   imageName: string;
   updatedAt: string;
 }

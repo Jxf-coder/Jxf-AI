@@ -226,6 +226,7 @@ async function processOutbox(owner: Client, row: OutboxRow): Promise<"sent" | "f
       bodyHtml: row.body_html ?? "",
       replyTo: "",
       signature: prepared.signature,
+      signatureId: row.signature_id ?? "",
       attachments,
       dsnRequested: row.dsn_requested,
       mdnRequested: row.mdn_requested,

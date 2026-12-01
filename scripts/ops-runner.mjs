@@ -50,7 +50,7 @@ import {
 import { runMailAutoReplyTick } from "../src/lib/mail/auto-reply.ts";
 import { runMailCampaignTick } from "../src/lib/mail/campaign.ts";
 import { runMailOutboxTick } from "../src/lib/mail/outbox.ts";
-import { syncMailAccountsBackground } from "../src/lib/mail/background-sync.ts";
+import { syncMailAccountsBackground, backfillMailArchives } from "../src/lib/mail/background-sync.ts";
 import { createMailIdleManager } from "../src/lib/mail/idle.ts";
 import { remindUnrepliedMail } from "../src/lib/mail/reminders.ts";
 import { advancePipelineRuns, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
@@ -77,6 +77,9 @@ const PIPELINE_TICK_MS =
 /** 邮件定时收信的调度间隔；单个邮箱的实际间隔由 MAIL_SYNC_INTERVAL_MINUTES 控制 */
 const MAIL_SYNC_TICK_MS =
   Number.parseInt(process.env.MAIL_SYNC_TICK_MS ?? "60000", 10) || 60_000;
+/** 存量补归档间隔：只读写数据库、不连 IMAP，与收信节奏解耦 */
+const MAIL_ARCHIVE_TICK_MS =
+  Number.parseInt(process.env.MAIL_ARCHIVE_TICK_MS ?? "120000", 10) || 120_000;
 /** 历史补拉任务推进间隔；任务本身按 UID 游标分页，不抢占实时收信 */
 const MAIL_BACKFILL_TICK_MS =
   Number.parseInt(process.env.MAIL_BACKFILL_TICK_MS ?? "60000", 10) || 60_000;
@@ -324,6 +327,23 @@ async function runMailSync(client) {
     }
   } catch (error) {
     log("邮件收信失败", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+/** 存量补归档：客户建档晚于邮件到达时，把已入库未关联的邮件补写进联系记录 */
+async function runMailArchiveBackfill(client) {
+  const startedAt = Date.now();
+  try {
+    const summary = await backfillMailArchives(client);
+    if (summary.archived > 0) {
+      log("邮件补归档完成", {
+        accounts: summary.accounts,
+        archived: summary.archived,
+        duration_ms: Date.now() - startedAt,
+      });
+    }
+  } catch (error) {
+    log("邮件补归档失败", { error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -654,6 +674,8 @@ async function main() {
   let lastHealthAt = args.once === true ? Date.now() : 0;
   let lastPipelineAt = args.once === true ? Date.now() : 0;
   let lastMailSyncAt = args.once === true ? Date.now() : 0;
+  // 启动即扫一次存量补归档，之后按 MAIL_ARCHIVE_TICK_MS 周期执行
+  let lastMailArchiveAt = 0;
   let lastMailBackfillAt = args.once === true ? Date.now() : 0;
   let lastMailReminderAt = args.once === true ? Date.now() : 0;
   // CRM 提醒首次进入循环立即扫一次
@@ -724,6 +746,11 @@ async function main() {
       if (mailSyncEnabled && Date.now() - lastMailSyncAt >= MAIL_SYNC_TICK_MS) {
         lastMailSyncAt = Date.now();
         await runMailSync(client);
+      }
+
+      if (mailSyncEnabled && Date.now() - lastMailArchiveAt >= MAIL_ARCHIVE_TICK_MS) {
+        lastMailArchiveAt = Date.now();
+        await runMailArchiveBackfill(client);
       }
 
       if (mailBackfillEnabled && Date.now() - lastMailBackfillAt >= MAIL_BACKFILL_TICK_MS) {

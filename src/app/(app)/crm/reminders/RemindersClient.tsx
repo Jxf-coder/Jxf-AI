@@ -132,7 +132,7 @@ export function RemindersClient({
             </Link>
           ) : null}
           {canManage ? (
-            <Link href="/crm/reminders/rules" className={btnGhost}>
+            <Link href="/crm/settings?tab=reminder" className={btnGhost}>
               提醒规则
             </Link>
           ) : null}

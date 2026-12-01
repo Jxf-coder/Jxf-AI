@@ -1,27 +1,14 @@
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
-import {
-  normalizeSeverity,
-  REMINDER_RULES,
-  thresholdFromMinutes,
-  type ReminderRuleConfig,
-} from "@/lib/crm/reminder-rules";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
-import { ReminderRulesClient } from "./ReminderRulesClient";
-
 export const dynamic = "force-dynamic";
 
-interface OverrideRow {
-  rule_key: string;
-  enabled: boolean;
-  severity: string;
-  threshold_minutes: number;
-}
-
+/** 提醒规则已并入 CRM 设置，旧地址直达对应 tab */
 export default async function ReminderRulesPage() {
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -35,25 +22,15 @@ export default async function ReminderRulesPage() {
     );
   }
 
-  const data = await withUserContext(context, async (client) => {
+  const permission = await withUserContext(context, async (client) => {
     const permissions = await resolveContextPermissions(client, context);
-    const canRead = permissions.grants.has("crm:reminder_read");
-    const canManage = permissions.grants.has("crm:reminder_manage");
-    if (!canRead) {
-      return { canRead: false, canManage: false, rows: [] as OverrideRow[] };
-    }
-    const rows = context.activeDepartmentId
-      ? await client.query<OverrideRow>(
-          `select rule_key, enabled, severity, threshold_minutes
-             from reminder_rules
-            where tenant_id = $1 and department_id = $2`,
-          [context.tenantId, context.activeDepartmentId],
-        )
-      : { rows: [] as OverrideRow[] };
-    return { canRead: true, canManage, rows: rows.rows };
+    return {
+      canRead: permissions.grants.has("crm:reminder_read"),
+      canManage: permissions.grants.has("crm:reminder_manage"),
+    };
   });
 
-  if (!data.canRead) {
+  if (!permission.canRead) {
     return (
       <section className={pageWrap}>
         <div className={emptyState}>当前账号没有「查看提醒」权限。</div>
@@ -61,23 +38,6 @@ export default async function ReminderRulesPage() {
     );
   }
 
-  const overrides = new Map(data.rows.map((row) => [row.rule_key, row]));
-  const rules: ReminderRuleConfig[] = REMINDER_RULES.map((rule) => {
-    const override = overrides.get(rule.key);
-    return {
-      ...rule,
-      enabled: override ? override.enabled : true,
-      configured: Boolean(override),
-      severity: override ? normalizeSeverity(override.severity) : rule.severity,
-      threshold: override ? thresholdFromMinutes(rule, override.threshold_minutes) : rule.threshold,
-    };
-  });
-
-  return (
-    <ReminderRulesClient
-      rules={rules}
-      canManage={data.canManage}
-      departmentName={context.activeDepartmentName ?? "当前部门"}
-    />
-  );
+  // 规则维护已并入 CRM 设置；只有查看权限的账号回提醒中心
+  redirect(permission.canManage ? "/crm/settings?tab=reminder" : "/crm/reminders");
 }

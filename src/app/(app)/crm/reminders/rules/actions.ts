@@ -21,7 +21,7 @@ function text(value: unknown): string {
 }
 
 function refresh(): void {
-  revalidatePath("/crm/reminders/rules");
+  revalidatePath("/crm/settings");
   revalidatePath("/crm/reminders");
 }
 

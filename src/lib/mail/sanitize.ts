@@ -139,7 +139,20 @@ function safeHref(raw: string): string {
 
 function safeImageSrc(raw: string): string {
   const value = raw.trim();
-  return /^https?:\/\//i.test(value) ? value : "";
+  // 正文内嵌图片：公网地址、站内上传目录（发信时转成 cid）、已转换的 cid 引用
+  if (/^https?:\/\//i.test(value)) {
+    return value;
+  }
+  if (/^\/uploads\/mail\/[\w./%\-\u4e00-\u9fa5]+$/i.test(value)) {
+    return value;
+  }
+  if (/^\/api\/mail\/signature\/image\/[0-9a-f-]{36}(?:\?v=\d+)?$/i.test(value)) {
+    return value;
+  }
+  if (/^cid:[\w.@%-]+$/i.test(value)) {
+    return value;
+  }
+  return "";
 }
 
 function escapeAttribute(value: string): string {
@@ -161,9 +174,30 @@ function safeInt(raw: string, min: number, max: number): string {
 /** 内联样式白名单：只保留排版相关属性，并拒绝 url()/expression 等可执行值 */
 function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): string {
   const allowed: Record<string, string[]> = {
-    align: ["text-align"],
-    table: ["border-collapse", "width", "text-align"],
-    cell: ["text-align", "vertical-align", "width", "background-color", "color", "font-weight"],
+    // align 同时承担正文字号：工具栏把字号写成 span/p 的 font-size
+    align: ["text-align", "font-size", "font-weight", "color"],
+    table: [
+      "border-collapse",
+      "width",
+      "text-align",
+      "border",
+      "border-width",
+      "border-style",
+      "border-color",
+    ],
+    cell: [
+      "text-align",
+      "vertical-align",
+      "width",
+      "background-color",
+      "color",
+      "font-weight",
+      "border",
+      "border-width",
+      "border-style",
+      "border-color",
+      "padding",
+    ],
     image: ["width", "height"],
   };
   const props = allowed[kind] ?? [];
@@ -175,13 +209,13 @@ function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): str
     }
     const prop = declaration.slice(0, index).trim().toLowerCase();
     const value = declaration.slice(index + 1).trim();
-    if (!props.includes(prop) || !value || value.length > 40) {
+    if (!props.includes(prop) || !value || value.length > 60) {
       continue;
     }
     if (/url\s*\(|expression|javascript|@import|\/\*/i.test(value)) {
       continue;
     }
-    if (!/^[#a-zA-Z0-9\s.,%()\-]+$/.test(value)) {
+    if (!/^[#a-zA-Z0-9\s.,%()\-\u4e00-\u9fa5]+$/.test(value)) {
       continue;
     }
     if (prop === "text-align" && !/^(left|center|right|justify)$/i.test(value)) {
@@ -191,6 +225,37 @@ function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): str
       continue;
     }
     if ((prop === "width" || prop === "height") && !/^\d{1,4}(px|%)?$/i.test(value)) {
+      continue;
+    }
+    if (prop === "padding" && !/^\d{1,2}px(\s+\d{1,2}px){0,3}$/i.test(value)) {
+      continue;
+    }
+    if (prop === "font-size" && !/^\d{1,2}(?:\.\d)?(pt|px|em|rem|%)$/i.test(value)) {
+      continue;
+    }
+    if (prop === "font-weight" && !/^(normal|bold|[1-9]00)$/i.test(value)) {
+      continue;
+    }
+    if (
+      prop === "border-color" &&
+      !/^#[0-9a-f]{3,6}$/i.test(value) &&
+      !/^rgb\([\d,\s]{5,20}\)$/i.test(value) &&
+      !/^(black|gray|grey|silver|#000|#000000)$/i.test(value)
+    ) {
+      continue;
+    }
+    if (prop === "border-style" && !/^(solid|dashed|dotted|double)$/i.test(value)) {
+      continue;
+    }
+    if (prop === "border-width" && !/^\d{1,2}px$/i.test(value)) {
+      continue;
+    }
+    if (
+      prop === "border" &&
+      !/^\d{1,2}px\s+(solid|dashed|dotted|double)\s+(#[0-9a-f]{3,6}|rgb\([\d,\s]{5,20}\)|[a-z]{3,20})$/i.test(
+        value,
+      )
+    ) {
       continue;
     }
     if (

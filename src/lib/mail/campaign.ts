@@ -363,6 +363,7 @@ async function processCampaign(owner: Client, campaign: CampaignRow): Promise<{
           : "",
         replyTo: campaign.reply_to ?? "",
         signature: prepared.signature,
+        signatureId: campaign.signature_id ?? "",
         attachments: preparedAttachments,
         dsnRequested: campaign.dsn_requested,
         mdnRequested: campaign.mdn_requested,

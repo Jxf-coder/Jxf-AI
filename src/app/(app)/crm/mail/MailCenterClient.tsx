@@ -1463,24 +1463,6 @@ export function MailCenterClient({
         <p className="mt-2 text-[11px] text-amber-600">实时更新已停止，请重新登录后再试。</p>
       ) : null}
 
-      {counts.unreplied > 0 && folder !== "unreplied" ? (
-        <div className={`${panel} mt-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5`}>
-          <span className="flex min-w-0 items-center gap-2 text-[12px] text-zinc-600">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
-            有
-            <span className="font-semibold tabular-nums text-zinc-900">{counts.unreplied}</span>
-            个客户会话超过 24 小时未回复
-          </span>
-          <button
-            type="button"
-            className="shrink-0 whitespace-nowrap text-[12px] font-medium text-apple-blue transition-opacity hover:opacity-70"
-            onClick={() => navigate({ folder: "unreplied", page: 1 })}
-          >
-            查看待回复 →
-          </button>
-        </div>
-      ) : null}
-
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-[228px_minmax(0,1fr)]">
         <aside className={`${panel} p-2.5`}>
           <button
@@ -2038,7 +2020,7 @@ export function MailCenterClient({
                     </span>
                     <span className="shrink-0 text-zinc-300">·</span>
                     <span className="shrink-0 tabular-nums">
-                      {formatDateTime(detail.sentAt ?? detail.receivedAt ?? "")}
+                      {formatDateTime(detail.receivedAt ?? detail.sentAt ?? "")}
                     </span>
                   </div>
                   {metaOpen ? (

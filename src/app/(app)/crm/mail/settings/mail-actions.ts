@@ -1044,6 +1044,8 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
     if (rawImageUrl && !imageUrl) {
       throw new Error("图片地址必须是 http(s) 开头的完整链接，且不超过 2048 字");
     }
+    // 签名图片位置：文字上方 / 下方（默认下方）
+    const imagePosition = text(formData.get("imagePosition")) === "above" ? "above" : "below";
 
     const file = formData.get("image");
     let upload: {
@@ -1116,6 +1118,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
                     image_size_bytes = coalesce($9, case when $6 then null else image_size_bytes end),
                     image_sha256 = coalesce($10, case when $6 then null else image_sha256 end),
                     image_url = $14,
+                    image_position = $15,
                     updated_at = now()
               where id = $11 and tenant_id = $12 and user_id = $13`,
             [
@@ -1133,6 +1136,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
               context.tenantId,
               context.userId,
               imageUrl || null,
+              imagePosition,
             ],
           );
         } else {
@@ -1143,8 +1147,8 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
             `insert into mail_signatures
                (tenant_id, user_id, name, content, account_id, is_default,
                 image_storage_key, image_mime, image_name, image_size_bytes, image_sha256,
-                image_url, updated_at)
-             values ($1, $2, $3, $4, $5::uuid, $6, $7, $8, $9, $10, $11, $12, now())
+                image_url, image_position, updated_at)
+             values ($1, $2, $3, $4, $5::uuid, $6, $7, $8, $9, $10, $11, $12, $13, now())
              returning id`,
             [
               context.tenantId,
@@ -1159,6 +1163,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
               upload?.size ?? null,
               upload?.sha256 ?? null,
               imageUrl || null,
+              imagePosition,
             ],
           );
           savedId = inserted.rows[0]?.id ?? "";

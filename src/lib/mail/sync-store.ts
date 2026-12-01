@@ -15,7 +15,7 @@ import { auditInTx } from "@/lib/audit";
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
 import { errorMessage, log } from "@/lib/logger";
-import { archiveInteraction, findCrmTarget } from "@/lib/mail/archive";
+import { archiveInteraction, countMatchedAccounts, findCrmTarget } from "@/lib/mail/archive";
 import { mailAttachmentKey, putMailAttachment } from "@/lib/mail/attachments";
 import { matchesMailBlocklist } from "@/lib/mail/blocklist";
 import { loadDistributionRule, resolveDistributionAssignee } from "@/lib/mail/distribution";
@@ -295,9 +295,8 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
       }
 
       // 收件箱按发件人匹配客户；已发送按收件人匹配客户
-      const target = isSent
-        ? await findCrmTarget(client, [...message.toAddrs, ...message.ccAddrs])
-        : await findCrmTarget(client, [message.fromAddr]);
+      const matchAddresses = isSent ? [...message.toAddrs, ...message.ccAddrs] : [message.fromAddr];
+      const target = await findCrmTarget(client, matchAddresses);
 
       // 分发优先级：命中已有客户时一律交给客户档案当前负责人；
       // 只有未命中客户时才进入分发模式（手动 / 指定人员 / 关键字 / 轮流）
@@ -334,6 +333,10 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
       }
 
       if (!target) {
+        continue;
+      }
+      // 同一地址命中多个在用客户时不猜归属，留待人工认领
+      if ((await countMatchedAccounts(client, matchAddresses)) > 1) {
         continue;
       }
       const wrote = await archiveInteraction(client, context, {

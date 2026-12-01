@@ -1,7 +1,8 @@
 -- 081 客户去重：查重探针、并发锁与免尾缀域名可见性
 --
 -- 口径（阶段 1）：
---   - 邮箱（企业域）跨档案重复 = 硬拦截；命中免尾缀清单的公共邮箱不参与查重
+--   - 完全相同的邮箱跨档案重复 = 硬拦截（公共域同样拦截）；
+--     免尾缀清单只豁免「同域不同地址」的模糊相似提醒（见 083）
 --   - 同一档案内两个联系人邮箱相同 = 硬拦截
 --   - 电话 / 手机 / WhatsApp 归一为纯数字后完全相等（含国码区号）= 硬拦截
 --   - 7–10 位纯短号且无 + 前缀 = 强提醒
@@ -57,8 +58,6 @@ as $fn$
 declare
   v_tenant uuid := app.current_tenant_id();
   v_email text := lower(btrim(coalesce(p_email, '')));
-  v_domain text;
-  v_free boolean := false;
   v_block jsonb := '[]'::jsonb;
   v_warn jsonb := '[]'::jsonb;
   v_owner text;
@@ -70,21 +69,11 @@ begin
     raise exception 'missing identity' using errcode = '42501';
   end if;
 
-  -- 免尾缀域名：命中的邮箱完全不参与查重（不拦截、不提醒）
-  if v_email <> '' and position('@' in v_email) > 1 then
-    v_domain := split_part(v_email, '@', 2);
-    select exists (
-             select 1
-               from trade_dedup_domains d
-              where d.tenant_id = v_tenant
-                and d.domain = v_domain
-                and d.enabled
-           )
-      into v_free;
-  end if;
-
-  -- 1. 邮箱跨档案：先查档案邮箱，再查联系人邮箱
-  if v_email <> '' and not v_free then
+  -- 1. 邮箱跨档案：先查档案邮箱，再查联系人邮箱。
+  -- 完全相同的邮箱地址一律跨档案查重，公共域也不例外：
+  -- 免尾缀清单只豁免「同域不同地址」的模糊相似提醒（见 083），
+  -- 不能放行同一地址重复建档，否则邮件归档无法判断归属。
+  if v_email <> '' then
     select app.crm_dedup_mask(u.name)
       into v_owner
       from crm_accounts a

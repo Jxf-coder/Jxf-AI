@@ -35,7 +35,9 @@ import {
   normalizeDedupDomain,
   validateDedupDomain,
 } from "@/lib/crm/dedup";
+import type { ReminderRuleConfig } from "@/lib/crm/reminder-rules";
 
+import { ReminderRulesClient } from "../reminders/rules/ReminderRulesClient";
 import {
   deleteDedupDomain,
   deleteDictionaryItem,
@@ -146,7 +148,7 @@ type DictDialog = { mode: "create" } | { mode: "edit"; item: DictionaryItem } | 
 type PolicyDialog = PolicyRow | null;
 type CapDialog = { userId: string; holderCap: string; reason: string; validUntil: string } | null;
 
-type SettingsTab = "dict" | "code" | "policy";
+type SettingsTab = "dict" | "code" | "policy" | "reminder";
 
 export function CrmSettingsClient({
   dictionaries,
@@ -156,10 +158,14 @@ export function CrmSettingsClient({
   dictTypes,
   codeRules,
   dedupDomains,
+  reminderRules,
+  reminderDepartmentName,
   canDict,
   canPool,
   canCap,
+  canReminderManage,
   isL1,
+  initialTab,
 }: {
   dictionaries: DictionaryItem[];
   policies: PolicyRow[];
@@ -168,10 +174,14 @@ export function CrmSettingsClient({
   dictTypes: string[];
   codeRules: CodeRuleRow[];
   dedupDomains: DedupDomainRow[];
+  reminderRules: ReminderRuleConfig[];
+  reminderDepartmentName: string;
   canDict: boolean;
   canPool: boolean;
   canCap: boolean;
+  canReminderManage: boolean;
   isL1: boolean;
+  initialTab?: SettingsTab;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -188,8 +198,11 @@ export function CrmSettingsClient({
         ]
       : []),
     ...(canPool || canCap ? [{ key: "policy" as const, label: "策略" }] : []),
+    ...(canReminderManage ? [{ key: "reminder" as const, label: "提醒规则" }] : []),
   ];
-  const [tab, setTab] = useState<SettingsTab>(tabs[0]?.key ?? "dict");
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    initialTab && tabs.some((item) => item.key === initialTab) ? initialTab : (tabs[0]?.key ?? "dict"),
+  );
 
   const [dictDialog, setDictDialog] = useState<DictDialog>(null);
   const [dictType, setDictType] = useState("");
@@ -508,7 +521,7 @@ export function CrmSettingsClient({
           <div>
             <h1 className={pageTitle}>CRM 设置</h1>
             <p className={pageSubtitle}>
-              自定义选项、编号规则与策略的唯一入口 · 自定义选项仅 L1 可改，策略由 L1 或本部门 L2 维护
+              自定义选项、编号规则、策略与提醒规则的唯一入口 · 自定义选项仅 L1 可改，策略与提醒规则由 L1 或本部门 L2 维护
             </p>
           </div>
         </div>
@@ -783,6 +796,17 @@ export function CrmSettingsClient({
               ))}
             </div>
           )}
+        </section>
+      ) : null}
+
+      {tab === "reminder" && canReminderManage ? (
+        <section className="mt-6">
+          <h2 className={sectionTitle}>提醒规则</h2>
+          <ReminderRulesClient
+            rules={reminderRules}
+            canManage={canReminderManage}
+            departmentName={reminderDepartmentName}
+          />
         </section>
       ) : null}
 

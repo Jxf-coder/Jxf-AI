@@ -229,7 +229,7 @@ function buildMailListFilter(context: UserContext, query: MailListQuery): MailFi
   }
   if (query.range) {
     params.push(RANGE_INTERVAL[query.range]);
-    where += ` and coalesce(m.sent_at, m.received_at, m.created_at) >= now() - $${params.length}::interval`;
+    where += ` and coalesce(m.received_at, m.sent_at, m.created_at) >= now() - $${params.length}::interval`;
   }
   return { where, params };
 }
@@ -367,7 +367,7 @@ export async function loadMailCenterData(
     `select m.id, m.account_id, a.email as account_email, m.folder, m.direction,
             coalesce(m.from_addr, '') as from_addr, m.to_addrs, m.subject,
             left(regexp_replace(left(coalesce(m.body_text, m.body_html, ''), 4000), '<[^>]+>', ' ', 'g'), 180) as snippet,
-            coalesce(m.sent_at, m.received_at, m.created_at) as date,
+            coalesce(m.received_at, m.sent_at, m.created_at) as date,
             m.is_read, m.has_attachments,
             coalesce((select sum(at.size_bytes) from mail_attachments at where at.message_id = m.id), 0)::bigint as size_bytes,
             ca.name as crm_account_name, ca.code as crm_account_code,
@@ -381,7 +381,7 @@ export async function loadMailCenterData(
        left join crm_accounts ca on ca.id = m.crm_account_id
        left join crm_contacts cc on cc.id = m.crm_contact_id
       where ${listWhere}
-      order by coalesce(m.sent_at, m.received_at, m.created_at) desc
+      order by coalesce(m.received_at, m.sent_at, m.created_at) desc
       limit $${limitIndex} offset $${offsetIndex}`,
     listParams,
   );

@@ -16,6 +16,8 @@ import { deleteMailSignature, saveMailSignature } from "./mail-actions";
 
 const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
+const SIGNATURE_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const SIGNATURE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 
 /** 发件邮箱选项：只用于签名绑定 */
 export interface MailSignatureAccountOption {
@@ -45,6 +47,8 @@ export function MailSignatureCard({
   const [imageUrl, setImageUrl] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imagePosition, setImagePosition] = useState<"above" | "below">("below");
+  const [dragImage, setDragImage] = useState(false);
   const [removeImage, setRemoveImage] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<MailSignatureItem | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -89,10 +93,28 @@ export function MailSignatureCard({
     setContent("");
     setImageUrl("");
     setImageFile(null);
+    setImagePosition("below");
     setRemoveImage(false);
     if (fileRef.current) {
       fileRef.current.value = "";
     }
+  }
+
+  /** 拖拽 / 粘贴 / 选择文件共用的图片校验与落库前预览 */
+  function acceptImageFile(file: File | null | undefined): void {
+    if (!file) {
+      return;
+    }
+    if (!SIGNATURE_IMAGE_MIME.has(file.type)) {
+      toast("签名图片只支持 PNG、JPG、GIF、WEBP", "error");
+      return;
+    }
+    if (file.size > SIGNATURE_IMAGE_MAX_BYTES) {
+      toast("签名图片不能超过 2MB", "error");
+      return;
+    }
+    setImageFile(file);
+    setRemoveImage(false);
   }
 
   function openEdit(item: MailSignatureItem) {
@@ -103,6 +125,7 @@ export function MailSignatureCard({
     setContent(item.text);
     setImageUrl(item.hostedImageUrl ?? "");
     setImageFile(null);
+    setImagePosition(item.imagePosition === "above" ? "above" : "below");
     setRemoveImage(false);
     if (fileRef.current) {
       fileRef.current.value = "";
@@ -120,6 +143,7 @@ export function MailSignatureCard({
     formData.set("isDefault", isDefault ? "1" : "0");
     formData.set("removeImage", removeImage ? "1" : "0");
     formData.set("imageUrl", imageUrl.trim());
+    formData.set("imagePosition", imagePosition);
     if (imageFile) {
       formData.set("image", imageFile);
     }
@@ -320,8 +344,36 @@ export function MailSignatureCard({
             />
           </label>
 
-          <div>
-            <span className={fieldLabel}>签名图片</span>
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label="签名图片：可拖拽或粘贴图片"
+            onDragOver={(event) => {
+              if (Array.from(event.dataTransfer.types).includes("Files")) {
+                event.preventDefault();
+                setDragImage(true);
+              }
+            }}
+            onDragLeave={() => setDragImage(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragImage(false);
+              acceptImageFile(event.dataTransfer.files?.[0]);
+            }}
+            onPaste={(event) => {
+              const pasted = Array.from(event.clipboardData.files ?? []).find((item) =>
+                item.type.startsWith("image/"),
+              );
+              if (pasted) {
+                event.preventDefault();
+                acceptImageFile(pasted);
+              }
+            }}
+            className={`rounded-xl outline-none transition-colors ${
+              dragImage ? "bg-apple-blue-soft/40 ring-1 ring-apple-blue/40" : ""
+            }`}
+          >
+            <span className={fieldLabel}>签名图片（支持拖拽 / 粘贴）</span>
             <label className="mt-1 block">
               <input
                 className={input}
@@ -387,7 +439,7 @@ export function MailSignatureCard({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <ImagePlus className="h-3.5 w-3.5" />
-                  上传签名图片（PNG / JPG / GIF / WEBP，≤ 2MB）
+                  拖拽 / 粘贴 / 选择签名图片（PNG / JPG / GIF / WEBP，≤ 2MB）
                 </span>
                 <span className="shrink-0 text-[11px] text-zinc-400">选择文件</span>
               </button>
@@ -398,15 +450,27 @@ export function MailSignatureCard({
               accept="image/png,image/jpeg,image/gif,image/webp"
               className="hidden"
               onChange={(event) => {
-                const picked = event.target.files?.[0];
-                if (picked) {
-                  setImageFile(picked);
-                  setRemoveImage(false);
-                }
+                acceptImageFile(event.target.files?.[0]);
                 event.target.value = "";
               }}
             />
           </div>
+
+          {previewUrl || imageUrl.trim() ? (
+            <label>
+              <span className={fieldLabel}>图片位置</span>
+              <Select
+                field
+                className="w-full"
+                value={imagePosition}
+                onValueChange={(value) => setImagePosition(value === "above" ? "above" : "below")}
+                options={[
+                  { value: "below", label: "图片在签名文字下方（默认）" },
+                  { value: "above", label: "图片在签名文字上方" },
+                ]}
+              />
+            </label>
+          ) : null}
         </div>
 
         <div className="mt-3 flex justify-end gap-2">

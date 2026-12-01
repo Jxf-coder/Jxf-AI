@@ -41,10 +41,12 @@ export async function loadMailComposeLibrary(
     image_name: string | null;
     image_storage_key: string | null;
     image_url: string | null;
+    image_position: string | null;
     updated_at: Date;
   }>(
     `select s.id, s.name, s.content, s.account_id, a.email as account_email,
-            s.is_default, s.image_name, s.image_storage_key, s.image_url, s.updated_at
+            s.is_default, s.image_name, s.image_storage_key, s.image_url,
+            s.image_position, s.updated_at
        from mail_signatures s
        left join mail_accounts a on a.id = s.account_id
       where s.tenant_id = $1 and s.user_id = $2
@@ -88,6 +90,7 @@ export async function loadMailComposeLibrary(
             ? `/api/mail/signature/image/${row.id}?v=${row.updated_at.getTime()}`
             : null),
         hostedImageUrl,
+        imagePosition: row.image_position === "above" ? "above" : "below",
         imageName: row.image_name ?? "",
         updatedAt: row.updated_at.toISOString(),
       };

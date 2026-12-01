@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -15,9 +14,6 @@ import {
   fieldLabel,
   headerRow,
   input,
-  pageSubtitle,
-  pageTitle,
-  pageWrap,
 } from "@/components/knowledge/tokens";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
@@ -109,11 +105,10 @@ export function ReminderRulesClient({
   const resetRule = rules.find((rule) => rule.key === resetKey);
 
   return (
-    <section className={pageWrap}>
+    <section>
       <div className={headerRow}>
         <div>
-          <h1 className={pageTitle}>提醒规则</h1>
-          <p className={pageSubtitle}>
+          <p className="text-[12px] leading-relaxed text-zinc-500">
             规则按当前部门（{departmentName}）生效。停用后不再生成新提醒，已生成未处理的提醒会由后台自动收口。
           </p>
         </div>
@@ -124,9 +119,6 @@ export function ReminderRulesClient({
           <span className={badge("blue")}>
             已自定义 <span className="ml-1 tabular-nums">{rules.filter((rule) => rule.configured).length}</span>
           </span>
-          <Link href="/crm/reminders" className={btnGhost}>
-            返回提醒中心
-          </Link>
         </div>
       </div>
 

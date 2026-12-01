@@ -38,6 +38,7 @@ import {
 } from "@/lib/crm/social-links";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { rearchiveContactMail } from "@/lib/mail/archive";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -264,6 +265,9 @@ export async function createAccount(input: {
       if (warnings.length > 0 && !input.confirmWarnings) {
         throw new DedupWarningError(warnings);
       }
+
+      // 私海持有上限：自建客户按次校验，超限直接拒绝（公海领用另有上限校验）
+      await client.query("select app.crm_assert_holder_cap($1, 1)", [context.userId]);
 
       const codeResult = await client.query<{ code: string }>(
         "select app.next_trade_code($1, 'customer') as code",
@@ -572,6 +576,12 @@ export async function updateAccount(input: {
           "update crm_contacts set email = $2, updated_at = now() where id = $1",
           [syncedPrimaryEmail.id, syncedPrimaryEmail.to],
         );
+        // 主联系人邮箱随档案变更：同样回写已归档记录并补归档历史邮件
+        await rearchiveContactMail(client, context, {
+          accountId,
+          contactId: syncedPrimaryEmail.id,
+          email: syncedPrimaryEmail.to,
+        });
       }
 
       const auditChanges = diff.map((change) => ({
@@ -779,8 +789,9 @@ export async function updateContact(input: {
         is_primary: boolean;
         department_id: string;
         owner_user_id: string | null;
+        email: string | null;
       }>(
-        `select c.is_primary, c.department_id, a.owner_user_id
+        `select c.is_primary, c.department_id, a.owner_user_id, c.email
            from crm_contacts c
            join crm_accounts a on a.id = c.account_id and a.archived_at is null
           where c.id = $1 and c.account_id = $2`,
@@ -856,6 +867,16 @@ export async function updateContact(input: {
           nextPrimary,
         ],
       );
+
+      // 联系人邮箱变更：已归档记录补挂该联系人，并按新邮箱立即补归档历史邮件
+      const nextContactEmail = normalizeDedupEmail(contactEmail);
+      if (nextContactEmail && nextContactEmail !== normalizeDedupEmail(currentRow.email)) {
+        await rearchiveContactMail(client, context, {
+          accountId,
+          contactId,
+          email: nextContactEmail,
+        });
+      }
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
@@ -1410,6 +1431,16 @@ export async function assignAccount(input: {
       });
 
       const departmentId = await loadAccountDepartment(client, accountId);
+
+      // 接收方私海上限：按次校验，超限直接拒绝；已是本人持有则不算新增
+      const currentOwner = await client.query<{ owner_user_id: string | null }>(
+        "select owner_user_id from crm_accounts where id = $1 and tenant_id = $2",
+        [accountId, context.tenantId],
+      );
+      if (currentOwner.rows[0]?.owner_user_id !== toUserId) {
+        await client.query("select app.crm_assert_holder_cap($1, 1)", [toUserId]);
+      }
+
       const result = await client.query<{ exceeded: boolean }>(
         "select app.crm_pool_assign($1, $2, $3) as exceeded",
         [accountId, toUserId, reason],
@@ -2308,6 +2339,12 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
       }
 
       const pending = analysis.valid;
+
+      // 私海持有上限：整批预检，超出则整批拒绝，避免半截写入
+      await client.query("select app.crm_assert_holder_cap($1, $2)", [
+        context.userId,
+        pending.length,
+      ]);
 
       // 批量取号：单条语句连续调用取号函数，函数内部 upsert 保证原子递增且不重复
       const takeCodes = async (count: number): Promise<string[]> => {

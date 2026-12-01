@@ -26,6 +26,7 @@ import { errorMessage, log } from "@/lib/logger";
 import { notifyMailSyncFailed } from "@/lib/notifications/events";
 import { decryptSecret } from "@/lib/settings/crypto";
 
+import { archivePendingMessages } from "./archive";
 import {
   MAX_SYNC_FAILURES,
   recordSyncFailure,
@@ -282,6 +283,51 @@ export async function runClaimedAccount(
   } finally {
     clearInterval(timer);
   }
+}
+
+export interface ArchiveBackfillSummary {
+  /** 本轮扫描的邮箱数 */
+  accounts: number;
+  /** 补写入的联系记录数 */
+  archived: number;
+}
+
+/**
+ * 存量补归档：只读写数据库，不连接 IMAP。
+ *
+ * 用于保证「只要客户已建档，历史邮件也会自动归档」：按邮箱逐个以所有者上下文
+ * 重扫 `crm_account_id is null` 的收件/已发送邮件，命中联系人/客户邮箱即补写联系记录。
+ * 每个邮箱单轮限量，失败只记日志，不影响其它邮箱与收信主流程。
+ */
+export async function backfillMailArchives(owner: Client): Promise<ArchiveBackfillSummary> {
+  const { rows } = await owner.query<ClaimedMailAccount>(
+    `select id, owner_user_id, department_id, email
+       from mail_accounts
+      where status = 'active' and owner_user_id is not null
+      order by last_sync_at asc nulls first
+      limit 20`,
+  );
+  let accounts = 0;
+  let archived = 0;
+  for (const account of rows) {
+    try {
+      const resolved = await loadAccountForSync(account.id, account);
+      if (!resolved) {
+        continue;
+      }
+      const count = await withUserContext(resolved.context, (client) =>
+        archivePendingMessages(client, resolved.context, { accountId: account.id, limit: 10 }),
+      );
+      accounts += 1;
+      archived += count;
+    } catch (error) {
+      log("warn", "mail_archive_backfill_failed", {
+        account_id: account.id,
+        error: errorMessage(error),
+      });
+    }
+  }
+  return { accounts, archived };
 }
 
 async function syncOneAccount(

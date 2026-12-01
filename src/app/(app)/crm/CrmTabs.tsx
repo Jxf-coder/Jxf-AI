@@ -86,14 +86,6 @@ const ITEMS: NavGroup[] = [
     ],
   },
   {
-    label: "提醒",
-    href: "/crm/reminders",
-    items: [
-      { href: "/crm/reminders", label: "提醒中心" },
-      { href: "/crm/reminders/rules", label: "提醒规则" },
-    ],
-  },
-  {
     label: "统计",
     href: "/crm/stats/customers",
     items: [
@@ -120,8 +112,6 @@ export function CrmTabs({ canMergeArchive = false }: { canMergeArchive?: boolean
   const canQuote = can("trade:quote_read");
   const canContract = can("trade:contract_read");
   const canSample = can("trade:sample_read");
-  const canReminder = can("crm:reminder_read");
-  const canReminderManage = can("crm:reminder_manage");
   const canStats = can("crm:read") || canContract;
   const items = ITEMS.flatMap((item) => {
     if (item.label === "客户" && !canCrm) {
@@ -142,9 +132,6 @@ export function CrmTabs({ canMergeArchive = false }: { canMergeArchive?: boolean
     if (item.label === "样品" && !canSample) {
       return [];
     }
-    if (item.label === "提醒" && !canReminder) {
-      return [];
-    }
     if (item.label === "统计" && !canStats) {
       return [];
     }
@@ -158,16 +145,13 @@ export function CrmTabs({ canMergeArchive = false }: { canMergeArchive?: boolean
         },
       ];
     }
-    if (!item.items || (item.label !== "邮件" && item.label !== "提醒")) {
+    if (!item.items || item.label !== "邮件") {
       return [item];
     }
     return [
       {
         ...item,
         items: item.items.filter((child) => {
-          if (item.label === "提醒") {
-            return child.href !== "/crm/reminders/rules" || canReminderManage;
-          }
           if (!canCampaign && (child.href === "/crm/mail/bulk" || child.href === "/crm/mail/bulk/tasks")) {
             return false;
           }

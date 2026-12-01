@@ -1303,6 +1303,70 @@ async function main() {
   );
   check("非 L1 不能改编号规则", nonL1Rule === "denied", `result=${nonL1Rule}`);
 
+  // 14. 私海持有上限：建档 / 导入 / 分配共用的按次校验
+  const heldA = await runAs(actors.a, (client) =>
+    client.query("select app.crm_held_count($1) as held", [actors.a.userId]),
+  );
+  const heldCountA = Number(heldA.rows[0]?.held ?? 0);
+  const setHolderCap = (cap) =>
+    withClient(OWNER_URL, (owner) =>
+      owner.query(
+        `insert into crm_holder_caps (tenant_id, user_id, holder_cap, reason, updated_by, valid_from, valid_until)
+         values ($1, $2, $3, '上限校验', $2, now(), null)
+         on conflict (tenant_id, user_id)
+         do update set holder_cap = excluded.holder_cap, valid_from = now(), valid_until = null`,
+        [TENANT, actors.a.userId, cap],
+      ),
+    );
+
+  await setHolderCap(heldCountA + 1);
+  const capPass = await runAs(actors.a, (client) =>
+    client.query("select app.crm_assert_holder_cap($1, 1)", [actors.a.userId]),
+  ).then(
+    () => "passed",
+    () => "blocked",
+  );
+  check("私海上限：未超限时按次校验通过", capPass === "passed", `result=${capPass}`);
+
+  await setHolderCap(heldCountA);
+  const capBlocked = await expectError(
+    () =>
+      runAs(actors.a, (client) =>
+        client.query("select app.crm_assert_holder_cap($1, 1)", [actors.a.userId]),
+      ),
+    "23514",
+  );
+  check("私海上限：达到上限后新增被拒", capBlocked.ok, capBlocked.error ? `code=${capBlocked.error.code}` : "未报错");
+
+  const capBatchBlocked = await expectError(
+    () =>
+      runAs(actors.a, (client) =>
+        client.query("select app.crm_assert_holder_cap($1, 5)", [actors.a.userId]),
+      ),
+    "23514",
+  );
+  check(
+    "私海上限：批量新增超出剩余额度整批拒绝",
+    capBatchBlocked.ok,
+    capBatchBlocked.error ? `code=${capBatchBlocked.error.code}` : "未报错",
+  );
+
+  await setHolderCap(0);
+  const capUnlimited = await runAs(actors.a, (client) =>
+    client.query("select app.crm_assert_holder_cap($1, 999)", [actors.a.userId]),
+  ).then(
+    () => "passed",
+    () => "blocked",
+  );
+  check("私海上限：上限为 0 视为不限", capUnlimited === "passed", `result=${capUnlimited}`);
+
+  await withClient(OWNER_URL, (owner) =>
+    owner.query("delete from crm_holder_caps where tenant_id = $1 and user_id = $2", [
+      TENANT,
+      actors.a.userId,
+    ]),
+  );
+
   if (process.env.KEEP_CRM_FIXTURES !== "1") {
     await withClient(OWNER_URL, cleanup);
   }

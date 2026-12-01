@@ -34,7 +34,6 @@ declare
   v_tenant uuid := app.current_tenant_id();
   v_level text := app.current_access_level();
   v_account record;
-  v_cap integer;
   v_id uuid;
 begin
   if v_user is null or v_tenant is null then
@@ -61,10 +60,8 @@ begin
     raise exception 'only public accounts can be requested' using errcode = '23514';
   end if;
 
-  v_cap := app.crm_effective_holder_cap(v_user);
-  if v_cap is not null and v_cap > 0 and app.crm_held_count(v_user) >= v_cap then
-    raise exception 'holder cap reached' using errcode = '23514';
-  end if;
+  -- 与建档 / 导入 / 分配共用同一按次校验（含并发锁与 0=不限口径）
+  perform app.crm_assert_holder_cap(v_user, 1);
 
   if exists (
     select 1
@@ -110,7 +107,6 @@ declare
   v_req record;
   v_req_level text;
   v_account record;
-  v_cap integer;
   v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   if v_user is null or v_tenant is null then
@@ -183,10 +179,8 @@ begin
     raise exception 'requester no longer in department' using errcode = '42501';
   end if;
 
-  v_cap := app.crm_effective_holder_cap(v_req.requester_user_id);
-  if v_cap is not null and v_cap > 0 and app.crm_held_count(v_req.requester_user_id) >= v_cap then
-    raise exception 'holder cap reached' using errcode = '23514';
-  end if;
+  -- 审批通过时才真正改归属，这里同样按次校验申请人私海上限
+  perform app.crm_assert_holder_cap(v_req.requester_user_id, 1);
 
   update crm_accounts
      set owner_user_id = v_req.requester_user_id,

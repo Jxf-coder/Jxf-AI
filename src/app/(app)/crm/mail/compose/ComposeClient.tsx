@@ -58,7 +58,7 @@ export interface ComposeInitial {
   forwardMessageId: string;
   dsnRequested: boolean;
   mdnRequested: boolean;
-  signatureHtml: string;
+  signaturePreviewHtml: string;
   /** 需要发信服务内嵌签名图时回传的签名 ID */
   signatureId: string;
   /** 当前选中的签名记录 ID（下拉回显） */
@@ -78,20 +78,18 @@ interface Recipient {
   name: string;
 }
 
-/** 按 storageKey / 文件名去重，避免同一报价 PDF 被重复挂载 */
+/** 按 storageKey 去重，避免同一已落盘附件被重复挂载（同名不同文件应各自保留） */
 function dedupeAttachments(list: ComposeAttachment[]): ComposeAttachment[] {
   const seenKeys = new Set<string>();
-  const seenNames = new Set<string>();
   const result: ComposeAttachment[] = [];
   for (const item of list) {
     if (!item?.storageKey || !item.name) {
       continue;
     }
-    if (seenKeys.has(item.storageKey) || seenNames.has(item.name)) {
+    if (seenKeys.has(item.storageKey)) {
       continue;
     }
     seenKeys.add(item.storageKey);
-    seenNames.add(item.name);
     result.push(item);
   }
   return result.slice(0, MAX_ATTACHMENTS);
@@ -138,6 +136,7 @@ export function ComposeClient({
   const editorRef = useRef<UnifiedEmailEditorHandle | null>(null);
 
   const [accountId, setAccountId] = useState(initial.accountId);
+  const [draftId, setDraftId] = useState(initial.draftId);
   const [recipients, setRecipients] = useState<Recipient[]>(() =>
     initial.to.map((email) => ({ email, name: initial.toNames[email] ?? "" })),
   );
@@ -148,13 +147,17 @@ export function ComposeClient({
   const [bcc, setBcc] = useState(initial.bcc);
   const [subject, setSubject] = useState(initial.subject);
   const [bodyHtml, setBodyHtml] = useState(initial.bodyHtml);
-  const [signatureHtml, setSignatureHtml] = useState(initial.signatureHtml);
+  const [signaturePreviewHtml, setSignaturePreviewHtml] = useState(initial.signaturePreviewHtml);
   const [signatureEmbedId, setSignatureEmbedId] = useState(initial.signatureId);
   const [signatureSelectedId, setSignatureSelectedId] = useState(initial.signatureSelectedId);
   const [files, setFiles] = useState<File[]>([]);
-  const [quoteAttachments, setQuoteAttachments] = useState<ComposeAttachment[]>(() =>
+  const [savedAttachments, setSavedAttachments] = useState<ComposeAttachment[]>(() =>
     dedupeAttachments(initialAttachments),
   );
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  /** 请求中：按钮统一禁用并显示进度，避免重复提交与“看起来没反应” */
+  const busy = pending || submitting;
   const [dragActive, setDragActive] = useState(false);
   const [dsnRequested, setDsnRequested] = useState(initial.dsnRequested);
   const [mdnRequested, setMdnRequested] = useState(initial.mdnRequested);
@@ -267,8 +270,8 @@ export function ComposeClient({
       return;
     }
     setFiles((current) => {
-      // 默认附件（报价单 PDF）也占用附件名额
-      const limit = Math.max(0, MAX_ATTACHMENTS - quoteAttachments.length);
+      // 已保存的草稿/报价附件也占用附件名额
+      const limit = Math.max(0, MAX_ATTACHMENTS - savedAttachments.length);
       const next = [...current, ...accepted];
       if (next.length > limit) {
         toast(`最多 ${MAX_ATTACHMENTS} 个附件，已保留前 ${limit} 个`, "error");
@@ -298,18 +301,18 @@ export function ComposeClient({
   function selectSignature(id: string): void {
     setSignatureSelectedId(id);
     if (!id) {
-      setSignatureHtml("");
+      setSignaturePreviewHtml("");
       setSignatureEmbedId("");
       return;
     }
     const picked = library.signatures.find((item) => item.id === id);
     if (!picked) {
-      setSignatureHtml("");
+      setSignaturePreviewHtml("");
       setSignatureEmbedId("");
       return;
     }
     const built = buildSignatureBlock(picked);
-    setSignatureHtml(built.html);
+    setSignaturePreviewHtml(built.previewHtml);
     setSignatureEmbedId(built.embedId);
   }
 
@@ -329,10 +332,10 @@ export function ComposeClient({
     formData.set("cc", cc);
     formData.set("bcc", bcc);
     formData.set("subject", subject);
-    // 正文与签名分区编辑：发信时拼成完整 HTML；草稿只存正文，避免再次打开时签名重复
+    // 正文与签名分区编辑：发信时拼成完整 HTML（含签名图片位置），草稿只存正文
     const rawHtml = editorRef.current?.getHtml() ?? "";
     const html = replaceVariables(
-      includeSignature ? joinBodyAndSignature(rawHtml, signatureHtml) : rawHtml,
+      includeSignature ? joinBodyAndSignature(rawHtml, signaturePreviewHtml) : rawHtml,
       true,
     );
     const text = replaceVariables(editorRef.current?.getText() ?? "");
@@ -350,8 +353,8 @@ export function ComposeClient({
         formData.set("scheduledAt", when.toISOString());
       }
     }
-    if (initial.draftId) {
-      formData.set("draftId", initial.draftId);
+    if (draftId) {
+      formData.set("draftId", draftId);
     }
     if (initial.threadKey) {
       formData.set("threadKey", initial.threadKey);
@@ -365,11 +368,11 @@ export function ComposeClient({
     // 报价来源：回传 quoteId 与已落盘的默认附件引用，服务端会复核审批状态
     if (quoteId) {
       formData.set("quoteId", quoteId);
-      if (quoteAttachments.length > 0) {
+      if (savedAttachments.length > 0) {
         formData.set(
           "quoteAttachments",
           JSON.stringify(
-            quoteAttachments.map((item) => ({
+            savedAttachments.map((item) => ({
               name: item.name,
               mime: item.mime,
               sizeBytes: item.sizeBytes,
@@ -378,11 +381,27 @@ export function ComposeClient({
           ),
         );
       }
+    } else if (draftId) {
+      // 草稿附件：始终回传保留列表（可能为空），服务端只接受该草稿目录下的存储 key
+      formData.set(
+        "draftAttachments",
+        JSON.stringify(
+          savedAttachments.map((item) => ({
+            name: item.name,
+            mime: item.mime,
+            sizeBytes: item.sizeBytes,
+            storageKey: item.storageKey,
+          })),
+        ),
+      );
     }
     return formData;
   }
 
   function submit(saveDraft: boolean): void {
+    if (submittingRef.current) {
+      return;
+    }
     if (!accountId) {
       toast("请选择发件邮箱", "error");
       return;
@@ -403,7 +422,7 @@ export function ComposeClient({
     }
     const totalBytes =
       files.reduce((sum, file) => sum + file.size, 0) +
-      quoteAttachments.reduce((sum, item) => sum + (Number(item.sizeBytes) || 0), 0);
+      savedAttachments.reduce((sum, item) => sum + (Number(item.sizeBytes) || 0), 0);
     if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       toast("附件总大小超过 40MB 限制，请减少或压缩附件", "error");
       return;
@@ -425,28 +444,62 @@ export function ComposeClient({
       }
     }
 
+    submittingRef.current = true;
+    setSubmitting(true);
+    const hadDraft = Boolean(draftId);
     startTransition(async () => {
-      const result = saveDraft
-        ? await saveMailDraft(buildFormData({ includeSignature: false }))
-        : await sendMail(buildFormData());
-      toast(result.message, result.ok ? "success" : "error");
-      if (!result.ok) {
-        return;
-      }
-      setFiles([]);
-      // 草稿与定时发信都留在当前页，方便继续查看或调整
-      if (saveDraft || scheduleEnabled) {
-        router.refresh();
-        return;
-      }
-      // 由其他页面 window.open 打开的标签页可直接关闭；否则回到邮件中心
-      window.setTimeout(() => {
-        if (window.opener) {
-          window.close();
-        } else {
-          router.push("/crm/mail");
+      try {
+        if (saveDraft) {
+          const result = await saveMailDraft(buildFormData({ includeSignature: false }));
+          toast(result.message, result.ok ? "success" : "error");
+          if (!result.ok) {
+            return;
+          }
+          // 新建草稿时服务端返回 ID 与附件清单：直接回显，避免再次保存时重复建草稿
+          if (result.draftId) {
+            setDraftId(result.draftId);
+          }
+          setSavedAttachments(result.attachments);
+          setFiles([]);
+          if (!hadDraft && result.draftId) {
+            // 新草稿首次保存后把 ID 写进地址栏，刷新/再次打开都能回到同一份草稿
+            router.replace(`/crm/mail/compose?draftId=${result.draftId}`);
+          } else {
+            router.refresh();
+          }
+          return;
         }
-      }, 600);
+        const result = await sendMail(buildFormData());
+        toast(result.message, result.ok ? "success" : "error");
+        if (!result.ok) {
+          return;
+        }
+        setFiles([]);
+        // 定时发信留在当前页，方便继续查看或调整
+        if (scheduleEnabled) {
+          router.refresh();
+          return;
+        }
+        // 由其他页面 window.open 打开的标签页可直接关闭；否则回到邮件中心
+        window.setTimeout(() => {
+          if (window.opener) {
+            window.close();
+          } else {
+            router.push("/crm/mail");
+          }
+        }, 600);
+      } catch (error) {
+        // 网络中断 / 服务端异常时给出明确反馈，避免按钮一直停在“发送中”且没有任何提示
+        toast(
+          error instanceof Error && error.message
+            ? `发送失败：${error.message}`
+            : "发送失败，请检查网络后重试",
+          "error",
+        );
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     });
   }
 
@@ -454,23 +507,23 @@ export function ComposeClient({
     <section className={pageWrap}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className={pageTitle}>{initial.draftId ? "编辑草稿" : "写邮件"}</h1>
+          <h1 className={pageTitle}>{draftId ? "编辑草稿" : "写邮件"}</h1>
           <p className={pageSubtitle}>
             发件邮箱默认为当前登录账号；收件人支持多选，抄送可手动输入或粘贴。发送成功后自动归档到匹配的客户档案。
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className={btnGhost} disabled={pending} onClick={() => submit(true)}>
-            {pending ? "处理中…" : initial.draftId ? "更新草稿" : "保存草稿"}
+          <button type="button" className={btnGhost} disabled={busy} onClick={() => submit(true)}>
+            {busy ? "处理中…" : draftId ? "更新草稿" : "保存草稿"}
           </button>
           <button
             type="button"
             className={btnBlue}
-            disabled={pending || !hasAccount}
+            disabled={busy || !hasAccount}
             onClick={() => submit(false)}
           >
-            {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {pending ? "发送中…" : "发送"}
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            {busy ? "发送中…" : "发送"}
           </button>
         </div>
       </div>
@@ -621,7 +674,7 @@ export function ComposeClient({
               }))}
               signatureId={signatureSelectedId}
               onSelectSignature={selectSignature}
-              signatureHtml={signatureHtml}
+              signatureHtml={signaturePreviewHtml}
             />
           </div>
 
@@ -683,14 +736,14 @@ export function ComposeClient({
                 ))}
               </ul>
             ) : null}
-            {quoteAttachments.length > 0 ? (
+            {savedAttachments.length > 0 ? (
               <ul className="mt-2 divide-y divide-black/[0.04] rounded-xl border border-black/[0.05]">
-                {quoteAttachments.map((item) => (
+                {savedAttachments.map((item) => (
                   <li key={item.storageKey} className="flex items-center gap-2 px-3 py-2">
                     <FileText className="h-3.5 w-3.5 shrink-0 text-apple-blue" />
                     <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700">{item.name}</span>
                     <span className="shrink-0 rounded-full bg-apple-blue-soft px-1.5 py-0.5 text-[10px] text-apple-blue">
-                      报价单 PDF
+                      {quoteId ? "报价单 PDF" : "已保存附件"}
                     </span>
                     <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
                       {formatMailSize(item.sizeBytes)}
@@ -699,7 +752,7 @@ export function ComposeClient({
                       type="button"
                       className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-rose-50 hover:text-rose-600"
                       onClick={() =>
-                        setQuoteAttachments((current) =>
+                        setSavedAttachments((current) =>
                           current.filter((entry) => entry.storageKey !== item.storageKey),
                         )
                       }

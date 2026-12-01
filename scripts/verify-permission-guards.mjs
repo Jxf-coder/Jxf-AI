@@ -152,6 +152,10 @@ const WHITELIST = new Map([
     "签名图片只读：查询条件带 user_id=当前用户，别人的签名一律 404",
   ],
   [
+    "src/app/api/mail/compose/image/route.ts::POST",
+    "写信正文图片上传：会话鉴权后只落盘到本人 compose-images 目录并返回站内相对地址，不读写业务表；类型限 PNG/JPG/GIF/WEBP 且不超过 5MB",
+  ],
+  [
     "src/app/(app)/crm/products/actions.ts::loadProductPricing",
     "只读敏感价格：app.product_pricing 在库内按 trade:price_read / trade:floor_price_read 与部门可见性返回，无权限返回 null",
   ],

@@ -2,6 +2,12 @@ import { headers } from "next/headers";
 
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
+import {
+  normalizeSeverity,
+  REMINDER_RULES,
+  thresholdFromMinutes,
+  type ReminderRuleConfig,
+} from "@/lib/crm/reminder-rules";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 
@@ -79,8 +85,20 @@ interface MemberQueryRow {
   department_name: string;
 }
 
-export default async function CrmSettingsPage() {
+interface ReminderRuleQueryRow {
+  rule_key: string;
+  enabled: boolean;
+  severity: string;
+  threshold_minutes: number;
+}
+
+export default async function CrmSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await requireSession();
+  const tab = (await searchParams).tab;
   const requestId = (await headers()).get("x-request-id") ?? undefined;
   const context = await resolveUserContext(session.userId, requestId);
 
@@ -97,7 +115,8 @@ export default async function CrmSettingsPage() {
     const canDict = permissions.grants.has("crm:dict_manage");
     const canPool = permissions.grants.has("crm:pool_policy");
     const canCap = permissions.grants.has("crm:holder_cap");
-    if (!canDict && !canPool && !canCap) {
+    const canReminderManage = permissions.grants.has("crm:reminder_manage");
+    if (!canDict && !canPool && !canCap && !canReminderManage) {
       return null;
     }
 
@@ -204,11 +223,21 @@ export default async function CrmSettingsPage() {
           [context.tenantId],
         )
       : { rows: [] as DedupDomainQueryRow[] };
+    const reminderRows =
+      canReminderManage && context.activeDepartmentId
+        ? await client.query<ReminderRuleQueryRow>(
+            `select rule_key, enabled, severity, threshold_minutes
+               from reminder_rules
+              where tenant_id = $1 and department_id = $2`,
+            [context.tenantId, context.activeDepartmentId],
+          )
+        : { rows: [] as ReminderRuleQueryRow[] };
 
     return {
       canDict,
       canPool,
       canCap,
+      canReminderManage,
       isL1: context.accessLevel === "L1",
       dictionaries: dictionaries.rows,
       dictionaryUsage: dictionaryUsage.rows,
@@ -218,6 +247,7 @@ export default async function CrmSettingsPage() {
       members: members.rows,
       codeRules: codeRules.rows,
       dedupDomains: dedupDomains.rows,
+      reminderRows: reminderRows.rows,
     };
   });
 
@@ -289,6 +319,21 @@ export default async function CrmSettingsPage() {
     enabled: row.enabled,
   }));
 
+  const reminderOverrides = new Map(data.reminderRows.map((row) => [row.rule_key, row]));
+  const reminderRules: ReminderRuleConfig[] = REMINDER_RULES.map((rule) => {
+    const override = reminderOverrides.get(rule.key);
+    return {
+      ...rule,
+      enabled: override ? override.enabled : true,
+      configured: Boolean(override),
+      severity: override ? normalizeSeverity(override.severity) : rule.severity,
+      threshold: override ? thresholdFromMinutes(rule, override.threshold_minutes) : rule.threshold,
+    };
+  });
+
+  const initialTab =
+    tab === "dict" || tab === "code" || tab === "policy" || tab === "reminder" ? tab : undefined;
+
   return (
     <CrmSettingsClient
       dictionaries={dictionaries}
@@ -298,10 +343,14 @@ export default async function CrmSettingsPage() {
       dictTypes={dictTypes}
       codeRules={codeRules}
       dedupDomains={dedupDomains}
+      reminderRules={reminderRules}
+      reminderDepartmentName={context.activeDepartmentName ?? "当前部门"}
       canDict={data.canDict}
       canPool={data.canPool}
       canCap={data.canCap}
+      canReminderManage={data.canReminderManage}
       isL1={data.isL1}
+      initialTab={initialTab}
     />
   );
 }
