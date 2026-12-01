@@ -25,6 +25,8 @@
  *   npm run ops:runner -- --no-mail-auto-reply # 关闭自动回复
  *   npm run ops:runner -- --no-mail-campaign # 关闭邮件群发任务推进
  *   npm run ops:runner -- --no-mail-outbox # 关闭写邮件定时发信推进
+ *   npm run ops:runner -- --no-mail        # 关闭全部邮件/收信循环（Docker 部署交给 mail-worker 容器）
+ *   npm run ops:runner -- --no-ops-tasks   # 不领取运维任务（容器内没有 docker CLI 时使用）
  *
  * 依赖：宿主机已 `npm install`（runner 通过 tsx 直接加载 src/lib 下的 TS 模块）。
  *
@@ -561,13 +563,16 @@ async function main() {
   await ensureAuditPartitions(client);
 
   // 上一个 runner 异常退出时，running 任务不会自己结束，启动时统一收口
-  const swept = await client.query(
-    `update ops_tasks
-        set status = 'failed', error = 'runner 重启前中断，请重新发起', finished_at = now()
-      where status = 'running'`,
-  );
-  if (swept.rowCount > 0) {
-    log("已收口中断任务", { count: swept.rowCount });
+  // mail-worker 容器不领运维任务，也不应把宿主机正在跑的任务误判为失败
+  if (args["no-ops-tasks"] !== true) {
+    const swept = await client.query(
+      `update ops_tasks
+          set status = 'failed', error = 'runner 重启前中断，请重新发起', finished_at = now()
+        where status = 'running'`,
+    );
+    if (swept.rowCount > 0) {
+      log("已收口中断任务", { count: swept.rowCount });
+    }
   }
 
   // 历史补拉任务同样收口：进程重启后把 running 放回队列
@@ -656,21 +661,24 @@ async function main() {
   });
 
   // P2：IDLE 实时收信默认关闭，MAIL_IDLE_ENABLED=1 时与定时收信共用同一条 owner 连接
+  // --no-mail 时整体关闭，避免与容器内的 mail-worker 重复连同一个邮箱
+  const mailDisabled = args["no-mail"] === true;
   let mailIdle = null;
-  if (process.env.MAIL_IDLE_ENABLED === "1") {
+  if (!mailDisabled && process.env.MAIL_IDLE_ENABLED === "1") {
     mailIdle = createMailIdleManager(client);
     await mailIdle.start();
   }
 
+  const opsTasksEnabled = args["no-ops-tasks"] !== true;
   const healthEnabled = args["no-health"] !== true;
   const pipelineEnabled = args["no-pipelines"] !== true;
-  const mailSyncEnabled = args["no-mail-sync"] !== true;
-  const mailBackfillEnabled = args["no-mail-backfill"] !== true;
-  const mailReminderEnabled = args["no-mail-reminder"] !== true;
-  const crmReminderEnabled = args["no-crm-reminder"] !== true;
-  const mailAutoReplyEnabled = args["no-mail-auto-reply"] !== true;
-  const mailCampaignEnabled = args["no-mail-campaign"] !== true;
-  const mailOutboxEnabled = args["no-mail-outbox"] !== true;
+  const mailSyncEnabled = !mailDisabled && args["no-mail-sync"] !== true;
+  const mailBackfillEnabled = !mailDisabled && args["no-mail-backfill"] !== true;
+  const mailReminderEnabled = !mailDisabled && args["no-mail-reminder"] !== true;
+  const crmReminderEnabled = !mailDisabled && args["no-crm-reminder"] !== true;
+  const mailAutoReplyEnabled = !mailDisabled && args["no-mail-auto-reply"] !== true;
+  const mailCampaignEnabled = !mailDisabled && args["no-mail-campaign"] !== true;
+  const mailOutboxEnabled = !mailDisabled && args["no-mail-outbox"] !== true;
   let lastHealthAt = args.once === true ? Date.now() : 0;
   let lastPipelineAt = args.once === true ? Date.now() : 0;
   let lastMailSyncAt = args.once === true ? Date.now() : 0;
@@ -692,6 +700,7 @@ async function main() {
   log("已启动", {
     once: args.once === true,
     poll_ms: POLL_MS,
+    ops_tasks_enabled: opsTasksEnabled,
     health_enabled: healthEnabled,
     health_interval_ms: HEALTH_INTERVAL_MS,
     pipelines_enabled: pipelineEnabled,
@@ -784,10 +793,12 @@ async function main() {
       }
 
       let task = null;
-      try {
-        task = await claimTask(client);
-      } catch (error) {
-        log("领取任务失败", { error: error instanceof Error ? error.message : String(error) });
+      if (opsTasksEnabled) {
+        try {
+          task = await claimTask(client);
+        } catch (error) {
+          log("领取任务失败", { error: error instanceof Error ? error.message : String(error) });
+        }
       }
 
       if (!task) {

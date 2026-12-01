@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
 import {
   actions,
   badge,
@@ -66,11 +66,6 @@ interface SettingsClientProps {
   experienceChannels: DepartmentChannelMatrix[];
   version: string;
   appEnv: string;
-}
-
-interface Message {
-  tone: "info" | "error";
-  text: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -150,7 +145,6 @@ export function SettingsClient({
   const router = useRouter();
   const [brand, setBrand] = useState<BrandingSettings>(settings.branding);
   const [brandBusy, setBrandBusy] = useState(false);
-  const [brandMessage, setBrandMessage] = useState<Message | null>(null);
 
   const [aiMode, setAiMode] = useState<"inherit" | "on" | "off">(
     settings.ai.enabled === null ? "inherit" : settings.ai.enabled ? "on" : "off",
@@ -164,11 +158,9 @@ export function SettingsClient({
   const [keyHint, setKeyHint] = useState(settings.ai.keyHint);
   const [aiBusy, setAiBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
-  const [aiMessage, setAiMessage] = useState<Message | null>(null);
 
   const [retention, setRetention] = useState(settings.audit.retentionDays?.toString() ?? "");
   const [retentionBusy, setRetentionBusy] = useState(false);
-  const [retentionMessage, setRetentionMessage] = useState<Message | null>(null);
 
   const [mailEnabled, setMailEnabled] = useState(settings.notifications.enabled);
   const [smtpHost, setSmtpHost] = useState(settings.notifications.smtpHost ?? "");
@@ -181,18 +173,14 @@ export function SettingsClient({
   const [mailRecipients, setMailRecipients] = useState(settings.notifications.to ?? "");
   const [mailBusy, setMailBusy] = useState(false);
   const [mailTestBusy, setMailTestBusy] = useState(false);
-  const [mailMessage, setMailMessage] = useState<Message | null>(null);
 
   const [opsKind, setOpsKind] = useState<OpsTaskKind | null>(null);
-  const [opsMessage, setOpsMessage] = useState<Message | null>(null);
 
   const [policy, setPolicy] = useState<ExperiencePolicy>(experiencePolicy);
   const [policyBusy, setPolicyBusy] = useState(false);
-  const [policyMessage, setPolicyMessage] = useState<Message | null>(null);
 
   const [matrix, setMatrix] = useState<DepartmentChannelMatrix[]>(experienceChannels);
   const [channelsBusy, setChannelsBusy] = useState(false);
-  const [channelsMessage, setChannelsMessage] = useState<Message | null>(null);
 
   const hasActiveOps = opsTasks.some(
     (task) => task.status === "queued" || task.status === "running",
@@ -208,10 +196,9 @@ export function SettingsClient({
 
   async function submitBranding() {
     setBrandBusy(true);
-    setBrandMessage(null);
     try {
       const result = await saveBrandingAction(brand);
-      setBrandMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setBrandBusy(false);
     }
@@ -219,7 +206,6 @@ export function SettingsClient({
 
   async function submitAi() {
     setAiBusy(true);
-    setAiMessage(null);
     try {
       const result = await saveAiSettingsAction({
         enabled: aiMode,
@@ -228,7 +214,7 @@ export function SettingsClient({
         modelFlash,
         apiKey: clearKey ? CLEAR_API_KEY : apiKey,
       });
-      setAiMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setApiKey("");
         setClearKey(false);
@@ -242,10 +228,9 @@ export function SettingsClient({
 
   async function runAiTest() {
     setTestBusy(true);
-    setAiMessage(null);
     try {
       const result = await testAiConnectionAction();
-      setAiMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setTestBusy(false);
     }
@@ -253,11 +238,10 @@ export function SettingsClient({
 
   async function submitRetention() {
     setRetentionBusy(true);
-    setRetentionMessage(null);
     try {
       const parsed = retention.trim() ? Number.parseInt(retention.trim(), 10) : null;
       const result = await saveAuditRetentionAction(parsed !== null && Number.isFinite(parsed) ? parsed : null);
-      setRetentionMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setRetentionBusy(false);
     }
@@ -265,7 +249,6 @@ export function SettingsClient({
 
   async function submitMail() {
     setMailBusy(true);
-    setMailMessage(null);
     try {
       const parsedPort = smtpPort.trim() ? Number.parseInt(smtpPort.trim(), 10) : null;
       const result = await saveNotificationAction({
@@ -276,7 +259,7 @@ export function SettingsClient({
         smtpPass: clearSmtpPass ? CLEAR_API_KEY : smtpPass,
         to: mailRecipients,
       });
-      setMailMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setSmtpPass("");
         setClearSmtpPass(false);
@@ -290,10 +273,9 @@ export function SettingsClient({
 
   async function runMailTest() {
     setMailTestBusy(true);
-    setMailMessage(null);
     try {
       const result = await testNotificationAction();
-      setMailMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setMailTestBusy(false);
     }
@@ -301,10 +283,9 @@ export function SettingsClient({
 
   async function submitPolicy() {
     setPolicyBusy(true);
-    setPolicyMessage(null);
     try {
       const result = await saveExperiencePolicyAction(policy);
-      setPolicyMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -315,7 +296,6 @@ export function SettingsClient({
 
   async function submitChannels() {
     setChannelsBusy(true);
-    setChannelsMessage(null);
     try {
       const inputs = matrix.flatMap((department) =>
         EXPERIENCE_CHANNELS.map((channel) => ({
@@ -325,7 +305,7 @@ export function SettingsClient({
         })),
       );
       const result = await saveExperienceChannelsAction(inputs);
-      setChannelsMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -352,10 +332,9 @@ export function SettingsClient({
 
   async function requestOpsTask(kind: OpsTaskKind, cold = false) {
     setOpsKind(kind);
-    setOpsMessage(null);
     try {
       const result = await createOpsTaskAction(kind, cold);
-      setOpsMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         router.refresh();
       }
@@ -488,13 +467,11 @@ export function SettingsClient({
             disabled={brandBusy}
             onClick={() => {
               setBrand(settings.branding);
-              setBrandMessage(null);
             }}
           >
             还原为当前已保存值
           </button>
         </div>
-        {brandMessage ? <Alert variant="inline" tone={brandMessage.tone}>{brandMessage.text}</Alert> : null}
       </SectionCard>
 
       <SectionCard
@@ -600,7 +577,6 @@ export function SettingsClient({
           </button>
           {keyConfigured ? <span className={meta}>库内 Key：{keyHint ?? "已配置"}</span> : null}
         </div>
-        {aiMessage ? <Alert variant="inline" tone={aiMessage.tone}>{aiMessage.text}</Alert> : null}
       </SectionCard>
 
       <SectionCard
@@ -693,7 +669,6 @@ export function SettingsClient({
           </button>
           {passConfigured ? <span className={meta}>口令：{passHint ?? "已配置"}</span> : null}
         </div>
-        {mailMessage ? <Alert variant="inline" tone={mailMessage.tone}>{mailMessage.text}</Alert> : null}
 
         <p className={`${meta} mt-3`}>
           环境变量兜底：<code className="font-mono">SMTP_HOST</code> /{" "}
@@ -739,9 +714,6 @@ export function SettingsClient({
             {retentionBusy ? "保存中…" : "保存留存"}
           </button>
         </div>
-        {retentionMessage ? (
-          <Alert variant="inline" tone={retentionMessage.tone}>{retentionMessage.text}</Alert>
-        ) : null}
 
         <p className={`${meta} mt-3`}>
           清理命令：<code className="font-mono">npm run audit:prune -- --yes</code>（在宿主机仓库根目录执行；
@@ -821,15 +793,11 @@ export function SettingsClient({
             disabled={policyBusy}
             onClick={() => {
               setPolicy(experiencePolicy);
-              setPolicyMessage(null);
             }}
           >
             还原为当前已保存值
           </button>
         </div>
-        {policyMessage ? (
-          <Alert variant="inline" tone={policyMessage.tone}>{policyMessage.text}</Alert>
-        ) : null}
 
         <p className={`${meta} mt-3`}>
           最短字数决定「值不值得入队」；截断上限只保留头 30% + 关键段 + 尾 30%；
@@ -898,15 +866,11 @@ export function SettingsClient({
             disabled={channelsBusy}
             onClick={() => {
               setMatrix(experienceChannels);
-              setChannelsMessage(null);
             }}
           >
             还原为当前已保存值
           </button>
         </div>
-        {channelsMessage ? (
-          <Alert variant="inline" tone={channelsMessage.tone}>{channelsMessage.text}</Alert>
-        ) : null}
       </SectionCard>
 
       <SectionCard
@@ -1029,7 +993,6 @@ export function SettingsClient({
             {opsKind === "restore_verify" ? "提交中…" : "最近备份恢复演练"}
           </button>
         </div>
-        {opsMessage ? <Alert variant="inline" tone={opsMessage.tone}>{opsMessage.text}</Alert> : null}
 
         {opsTasks.length === 0 ? (
           <div className="rounded-2xl bg-apple-canvas px-4 py-6 text-center text-[13px] text-zinc-500">

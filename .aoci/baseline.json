@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-01T14:17:29Z",
+  "updated_at": "2026-12-01T14:55:10Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "8e0961263325c90e4be6b9c9683ca0e46c457d5df51904b44ee5b0ee33096981",
-      "size": 431910,
-      "normalized_sha256": "8e0961263325c90e4be6b9c9683ca0e46c457d5df51904b44ee5b0ee33096981"
+      "sha256": "576a8842fce69a67c161117c321e2091a50d2f00e3a461858982aa5bcb14f827",
+      "size": 432793,
+      "normalized_sha256": "576a8842fce69a67c161117c321e2091a50d2f00e3a461858982aa5bcb14f827"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -1738,15 +1738,15 @@
     },
     "deploy/windows/install-ops-runner.ps1": {
       "role": "index",
-      "sha256": "c501cef407e67ec292aef8ad468f68962424f08797bc0b9a83c665b02ab564e2",
-      "size": 1913,
-      "normalized_sha256": "c501cef407e67ec292aef8ad468f68962424f08797bc0b9a83c665b02ab564e2"
+      "sha256": "a91c1bf3dbc774abf907944140bb84c2edb3f9f38c67f7d358d8e2f1b7791e17",
+      "size": 1968,
+      "normalized_sha256": "a91c1bf3dbc774abf907944140bb84c2edb3f9f38c67f7d358d8e2f1b7791e17"
     },
     "deploy/windows/run-ops-runner.ps1": {
       "role": "index",
-      "sha256": "f7627836e9b6813fd336d143c237b8d082135cdd84323e8f052f07f7dc5098af",
-      "size": 887,
-      "normalized_sha256": "f7627836e9b6813fd336d143c237b8d082135cdd84323e8f052f07f7dc5098af"
+      "sha256": "f87a79faf8de558ecc549d5240087954b312928a7de5f188466356612d658e67",
+      "size": 1416,
+      "normalized_sha256": "f87a79faf8de558ecc549d5240087954b312928a7de5f188466356612d658e67"
     },
     "docker/Caddyfile": {
       "role": "index",
@@ -1780,9 +1780,9 @@
     },
     "docker/docker-compose.yml": {
       "role": "index",
-      "sha256": "2dc3f276c4f4d9cf35c0591cc1ebdda4eb34ec155be2e6d5175dd074bf8cf07c",
-      "size": 21596,
-      "normalized_sha256": "2dc3f276c4f4d9cf35c0591cc1ebdda4eb34ec155be2e6d5175dd074bf8cf07c"
+      "sha256": "c771cba714bddeaec272de501b85375b253e76b469e2d63766bc1d2981f085a5",
+      "size": 23281,
+      "normalized_sha256": "c771cba714bddeaec272de501b85375b253e76b469e2d63766bc1d2981f085a5"
     },
     "docker/migrate/entrypoint.mjs": {
       "role": "index",
@@ -1900,9 +1900,9 @@
     },
     "scripts/ops-runner.mjs": {
       "role": "index",
-      "sha256": "420b6bae3e20268d804e257e2b0e82239bb5f1e578862bdf0b798a9a25a41b59",
-      "size": 30999,
-      "normalized_sha256": "420b6bae3e20268d804e257e2b0e82239bb5f1e578862bdf0b798a9a25a41b59"
+      "sha256": "62c0452023bf21aa6259446c08050b44fb4fcec518243c9926af7a0159690a40",
+      "size": 31810,
+      "normalized_sha256": "62c0452023bf21aa6259446c08050b44fb4fcec518243c9926af7a0159690a40"
     },
     "scripts/probe-embedding.mjs": {
       "role": "index",
@@ -3778,15 +3778,15 @@
     },
     "src/app/(app)/settings/NotifyChannels.tsx": {
       "role": "index",
-      "sha256": "ce74042d86d728b1f8b3884f1aac521a0f21358461aa52f23350400d693f1ed8",
-      "size": 13376,
-      "normalized_sha256": "ce74042d86d728b1f8b3884f1aac521a0f21358461aa52f23350400d693f1ed8"
+      "sha256": "1ca642da2d3217ab04074f7cc9398a4831b92f6cf081d99e2a69ce96bb5e712e",
+      "size": 12841,
+      "normalized_sha256": "1ca642da2d3217ab04074f7cc9398a4831b92f6cf081d99e2a69ce96bb5e712e"
     },
     "src/app/(app)/settings/SettingsClient.tsx": {
       "role": "index",
-      "sha256": "395089bbb3084c1d04cdc44b6dd4625b543fcb29579ce758920aa4bc871c015e",
-      "size": 40415,
-      "normalized_sha256": "395089bbb3084c1d04cdc44b6dd4625b543fcb29579ce758920aa4bc871c015e"
+      "sha256": "1f8c29ae84da44225d5959ed8bd587788a022a42f27a07c757ed0c72813c702c",
+      "size": 38432,
+      "normalized_sha256": "1f8c29ae84da44225d5959ed8bd587788a022a42f27a07c757ed0c72813c702c"
     },
     "src/app/(app)/settings/actions.ts": {
       "role": "index",

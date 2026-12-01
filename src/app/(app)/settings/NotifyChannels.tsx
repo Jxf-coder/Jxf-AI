@@ -3,9 +3,9 @@
 import { useState } from "react";
 
 import { Field } from "@/components/knowledge/Field";
-import { Alert } from "@/components/ui/alert";
 import { SectionCard } from "@/components/knowledge/SectionCard";
 import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
 import {
   actions,
   badge,
@@ -24,11 +24,6 @@ import {
 } from "@/lib/settings/types";
 
 import { saveApprovalNoticeAction, saveChannelAction, testChannelAction } from "./actions";
-
-interface Message {
-  tone: "info" | "error";
-  text: string;
-}
 
 const CHANNEL_LABEL: Record<string, string> = {
   email: "邮件",
@@ -74,7 +69,6 @@ function ChannelEditor({
   const [events, setEvents] = useState<string[]>(view.events);
   const [busy, setBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
 
   function toggleEvent(key: string) {
     setEvents((previous) =>
@@ -84,7 +78,6 @@ function ChannelEditor({
 
   async function submit() {
     setBusy(true);
-    setMessage(null);
     try {
       const result = await saveChannelAction({
         channel,
@@ -93,7 +86,7 @@ function ChannelEditor({
         secret: secretSupported ? (clearSecret ? CLEAR_API_KEY : secret) : "",
         events,
       });
-      setMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setWebhook("");
         setClearWebhook(false);
@@ -112,10 +105,9 @@ function ChannelEditor({
 
   async function runTest() {
     setTestBusy(true);
-    setMessage(null);
     try {
       const result = await testChannelAction(channel);
-      setMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setTestBusy(false);
     }
@@ -219,7 +211,6 @@ function ChannelEditor({
           {testBusy ? "发送中…" : "测试发送"}
         </button>
       </div>
-      {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
     </div>
   );
 }
@@ -227,7 +218,6 @@ function ChannelEditor({
 function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }) {
   const [form, setForm] = useState(approval);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
 
   const items: {
     key: keyof ApprovalNoticeSettings;
@@ -246,10 +236,9 @@ function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }
 
   async function submit() {
     setBusy(true);
-    setMessage(null);
     try {
       const result = await saveApprovalNoticeAction(form);
-      setMessage({ tone: result.ok ? "info" : "error", text: result.message });
+      toast(result.message, result.ok ? "success" : "error");
     } finally {
       setBusy(false);
     }
@@ -282,11 +271,6 @@ function ApprovalNoticeEditor({ approval }: { approval: ApprovalNoticeSettings }
           {busy ? "保存中…" : "保存审批通知偏好"}
         </button>
       </div>
-      {message ? (
-        <Alert variant="inline" tone={message.tone}>
-          {message.text}
-        </Alert>
-      ) : null}
     </div>
   );
 }

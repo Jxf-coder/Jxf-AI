@@ -38,7 +38,9 @@ $settings = New-ScheduledTaskSettingsSet `
   -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1) `
   -ExecutionTimeLimit (New-TimeSpan -Days 3650) `
-  -MultipleInstances IgnoreNew
+  -MultipleInstances IgnoreNew `
+  -DontStopIfGoingOnBatteries `
+  -DontStopOnIdleEnd
 
 Register-ScheduledTask `
   -TaskName $taskName `

@@ -436,6 +436,43 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
+  # 邮件常驻：IDLE 实时收信 + 定时收信 + 补拉 + 提醒 + 自动回复 + 群发 + 定时发信
+  #   - 随 Docker 自启（restart: unless-stopped），不依赖宿主机计划任务或桌面会话；
+  #   - 带 --no-ops-tasks，不领取需要 docker CLI 的备份/恢复演练任务；
+  #   - 不用 Docker 部署时，直接 `npm run ops:runner` 即可恢复全量模式。
+  # ---------------------------------------------------------------------------
+  mail-worker:
+    # 复用 worker 镜像（已含 node_modules / tsx），源码与脚本按只读挂载，
+    # 保证与宿主工作区一致，无需为收信单独构建镜像
+    image: jxf-ai/worker:0.1.0
+    restart: unless-stopped
+    init: true
+    working_dir: /app
+    dns:
+      - ${JXF_CONTAINER_DNS:-192.168.110.1}
+    command: ["node", "--import", "tsx", "scripts/ops-runner.mjs", "--no-ops-tasks"]
+    environment:
+      <<: *app-env
+      # 收信循环与宿主机 runner 一致走 owner 连接，只在容器内部网络可达
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB 不能为空}
+      JXF_OWNER_USER: ${JXF_OWNER_USER:?JXF_OWNER_USER 不能为空}
+      JXF_OWNER_PASSWORD: ${JXF_OWNER_PASSWORD:?JXF_OWNER_PASSWORD 不能为空}
+      SEED_DB_HOST: postgres
+      SEED_DB_PORT: "5432"
+      MAIL_IDLE_ENABLED: ${MAIL_IDLE_ENABLED:-1}
+    volumes:
+      - ../src:/app/src:ro
+      - ../scripts:/app/scripts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
   # Caddy：反向代理 + TLS + JSON 访问日志
   # ---------------------------------------------------------------------------
   caddy:
