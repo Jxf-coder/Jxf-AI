@@ -17,6 +17,16 @@ import {
 } from "@/lib/mail/attachments";
 import { normalizeMailText, sanitizeMailHtml, sanitizeRichMailHtml } from "@/lib/mail/sanitize";
 import { recordSyncFailure, syncAccountMailboxes } from "@/lib/mail/sync-store";
+import { notifyMailChange, notifyMailChangeForMessages } from "@/lib/mail/events";
+import {
+  acquireAccountLease,
+  clearSyncRequested,
+  mailLeaseTtlSeconds,
+  markSyncBackoff,
+  markSyncRequested,
+  releaseAccountLease,
+  syncBackoffMinutes,
+} from "@/lib/mail/sync-lease";
 import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
 import type { MailBackfillTaskItem, MailMessageDetail } from "@/lib/mail/types";
 import { errorMessage, log } from "@/lib/logger";
@@ -63,8 +73,7 @@ const PUBLIC_MAIL_DOMAINS = new Set([
   "aliyun.com",
 ]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** 单次同步最多处理的邮箱数与每个邮箱的邮件数 */
-const SYNC_MAX_ACCOUNTS = 5;
+/** 单次同步每个邮箱处理的邮件数 */
 const SYNC_BATCH_SIZE = 30;
 
 function text(value: unknown): string {
@@ -742,6 +751,10 @@ export async function setMailRead(input: {
         [ids, Boolean(input.read)],
       );
       affected = rows[0]?.affected ?? 0;
+      if (affected > 0) {
+        // 让其它标签页/窗口同步未读状态（只带账号与类型）
+        await notifyMailChangeForMessages(client, context.tenantId, ids, "read");
+      }
     });
 
     refresh();
@@ -785,6 +798,7 @@ export async function moveMailMessages(input: {
       );
       affected = updated.rowCount ?? 0;
       if (affected > 0) {
+        await notifyMailChangeForMessages(client, context.tenantId, ids, "move");
         await auditInTx(client, context, {
           actorUserId: context.userId,
           departmentId: context.activeDepartmentId,
@@ -831,6 +845,16 @@ export async function deleteMailMessages(input: { ids: string[] }): Promise<Acti
         [ids, context.tenantId],
       );
 
+      // 删除后邮件已不存在，先记下所属邮箱用于广播变更事件
+      const deletedAccounts = await client.query<{ account_id: string }>(
+        `select distinct account_id
+           from mail_messages
+          where id = any ($1::uuid[])
+            and tenant_id = $2
+            and folder = 'trash'`,
+        [ids, context.tenantId],
+      );
+
       const removed = await client.query(
         `delete from mail_messages
           where id = any ($1::uuid[])
@@ -840,6 +864,14 @@ export async function deleteMailMessages(input: { ids: string[] }): Promise<Acti
       );
       deleted = removed.rowCount ?? 0;
       if (deleted > 0) {
+        for (const row of deletedAccounts.rows) {
+          await notifyMailChange(client, {
+            tenantId: context.tenantId,
+            accountId: row.account_id,
+            kind: "delete",
+            inserted: deleted,
+          });
+        }
         // 群发批次附件按批次共享 storage_key，删单封邮件不能删文件；
         // 批次文件由任务长期持有，重试与复核都要用。
         storageKeys = attachments.rows
@@ -1609,22 +1641,128 @@ interface SyncAccountRow {
   secret_enc: string | null;
 }
 
+export type MailSyncActionResult =
+  | { ok: true; message: string; inserted: number; hasMore: boolean }
+  | {
+      ok: false;
+      message: string;
+      /** busy：租约被占用；unavailable：参数/权限；failed：同步执行失败 */
+      code: "busy" | "unavailable" | "failed";
+      retryAfterSeconds?: number;
+    };
+
+export interface RequestMailSyncResult {
+  ok: boolean;
+  message: string;
+  /** 实际登记成功的邮箱数 */
+  requested: number;
+  /** 因节流未重复登记的邮箱数 */
+  throttled: number;
+  failed: number;
+}
+
 /**
- * IMAP 收信同步：每个邮箱分三段执行，网络与文件写入都在数据库事务之外。
- * 1. 事务内取账号与密文 → 2. 事务外连接 IMAP 拉取并解析 → 3. 事务内去重入库、保存附件元数据、
- * 自动匹配客户并回写同步游标。收件箱与已发送各用独立游标，单封失败不阻断其它邮件。
+ * 登记后台收信请求：页面打开与「全部邮箱」按钮使用。
+ *
+ * - 只写 `sync_requested_at` 并立即返回，不在请求内发起 IMAP；
+ * - 按账号 30 秒节流（MAIL_REQUEST_THROTTLE_SECONDS）；
+ * - `trigger=foreground` 受 MAIL_FOREGROUND_REQUEST 开关控制，可单独关闭页面打开触发。
  */
-export async function syncMailAccount(input?: { accountId?: string }): Promise<ActionResult> {
+export async function requestMailSync(input?: {
+  accountId?: string;
+  trigger?: "foreground" | "manual";
+}): Promise<RequestMailSyncResult> {
   try {
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
     const context = await resolveUserContext(session.userId, requestId);
+    const trigger = input?.trigger === "foreground" ? "foreground" : "manual";
+    if (trigger === "foreground" && process.env.MAIL_FOREGROUND_REQUEST === "0") {
+      return { ok: true, message: "", requested: 0, throttled: 0, failed: 0 };
+    }
+
     const requested = text(input?.accountId);
     if (requested && !UUID_PATTERN.test(requested)) {
       throw new Error("邮箱参数不正确");
     }
 
     const accounts = await withUserContext(context, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `select a.id
+           from mail_accounts a
+          where a.tenant_id = $1
+            and a.status = 'active'
+            and app.can_manage_mail_account(a.id)
+            and ($2::uuid is null or a.id = $2::uuid)
+          order by a.created_at`,
+        [context.tenantId, requested || null],
+      );
+      return rows;
+    });
+
+    if (accounts.length === 0) {
+      return {
+        ok: false,
+        message: requested
+          ? "该邮箱不存在、已停用或你无权同步"
+          : "没有可同步的邮箱，请先在邮件设置中启用并测试邮箱",
+        requested: 0,
+        throttled: 0,
+        failed: 0,
+      };
+    }
+
+    let marked = 0;
+    let throttled = 0;
+    let failed = 0;
+    for (const account of accounts) {
+      try {
+        if (await markSyncRequested(context, account.id)) {
+          marked += 1;
+        } else {
+          throttled += 1;
+        }
+      } catch (error) {
+        failed += 1;
+        log("warn", "mail_sync_request_failed", {
+          account_id: account.id,
+          error: errorMessage(error),
+        });
+      }
+    }
+
+    const message =
+      failed > 0
+        ? `已提交 ${marked + throttled} 个，${failed} 个失败`
+        : "已提交后台队列，列表将陆续更新";
+    return { ok: true, message, requested: marked, throttled, failed };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error), requested: 0, throttled: 0, failed: 0 };
+  }
+}
+
+/**
+ * 单账号 IMAP 收信：一次只同步 `accountId` 指定的邮箱。
+ *
+ * 1. 事务内取账号与密文并抢账号租约（与后台 tick 共用同一把锁）；
+ * 2. 事务外连接 IMAP 拉取并解析；
+ * 3. 事务内去重入库、保存附件、自动匹配客户并回写游标。
+ *
+ * 抢不到租约时立即返回 busy，不等待、不强制接管；完成后只返回结果，
+ * 列表由前端调用 GET /api/mail/messages 静默替换，不整页刷新。
+ */
+export async function syncMailAccount(input: { accountId: string }): Promise<MailSyncActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const requested = text(input?.accountId);
+    if (!requested || !UUID_PATTERN.test(requested)) {
+      return { ok: false, code: "unavailable", message: "请先选择要同步的邮箱" };
+    }
+
+    const token = randomUUID();
+    const target = await withUserContext(context, async (client) => {
       const { rows } = await client.query<SyncAccountRow>(
         `select a.id, a.department_id, a.email, a.imap_host, a.imap_port, a.username,
                 a.initial_window_days, a.sync_cursor, a.sent_sync_cursor,
@@ -1633,109 +1771,110 @@ export async function syncMailAccount(input?: { accountId?: string }): Promise<A
           where a.tenant_id = $1
             and a.status = 'active'
             and app.can_manage_mail_account(a.id)
-            and ($2::uuid is null or a.id = $2::uuid)
-          order by a.created_at
-          limit $3`,
-        [context.tenantId, requested || null, SYNC_MAX_ACCOUNTS],
+            and a.id = $2
+          limit 1`,
+        [context.tenantId, requested],
       );
-      return rows;
+      const account = rows[0];
+      if (!account) {
+        return { account: null, lease: null };
+      }
+      const lease = await acquireAccountLease(client, account.id, token);
+      return { account, lease };
     });
 
-    if (accounts.length === 0) {
-      throw new Error(
-        requested
-          ? "该邮箱不存在、已停用或你无权同步"
-          : "没有可同步的邮箱，请先在邮件设置中启用并测试邮箱",
-      );
+    if (!target.account) {
+      return { ok: false, code: "unavailable", message: "该邮箱不存在、已停用或你无权同步" };
+    }
+    if (!target.lease?.acquired) {
+      return {
+        ok: false,
+        code: "busy",
+        message: "后台同步中，稍后自动更新",
+        retryAfterSeconds: target.lease?.retryAfterSeconds ?? mailLeaseTtlSeconds(),
+      };
     }
 
-    let inboxInsertedTotal = 0;
-    let sentInsertedTotal = 0;
-    let archivedTotal = 0;
-    let attachmentTotal = 0;
-    let skippedTotal = 0;
-    let blockedTotal = 0;
-    let pendingAccounts = 0;
-    const failures: string[] = [];
-
-    for (const account of accounts) {
-      try {
-        if (!account.secret_enc) {
-          throw new Error("该邮箱没有可用凭据，请到邮件设置重新填写密码");
-        }
-        const secret = decryptSecret(account.secret_enc);
-        if (!secret) {
-          throw new Error("邮箱凭据无法解密，请到邮件设置重新填写密码");
-        }
-
-        // 收件箱与已发送共用同一套落库逻辑，各自维护 UID 游标
-        const stats = await syncAccountMailboxes({
-          context,
-          account,
-          secret,
-          limit: SYNC_BATCH_SIZE,
-        });
-        inboxInsertedTotal += stats.inboxInserted;
-        sentInsertedTotal += stats.sentInserted;
-        archivedTotal += stats.archived;
-        attachmentTotal += stats.attachments;
-        skippedTotal += stats.skipped;
-        blockedTotal += stats.blocked;
-        if (stats.hasMore) {
-          pendingAccounts += 1;
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : "未知错误";
-        failures.push(`${account.email}：${reason}`);
-        log("warn", "mail_sync_failed", {
-          account_id: account.id,
-          error: errorMessage(error),
-        });
-        try {
-          await recordSyncFailure(context, account.id, reason);
-        } catch {
-          // 失败原因回写失败不应影响其它邮箱
-        }
+    const account = target.account;
+    try {
+      if (!account.secret_enc) {
+        throw new Error("该邮箱没有可用凭据，请到邮件设置重新填写密码");
       }
-    }
+      const secret = decryptSecret(account.secret_enc);
+      if (!secret) {
+        throw new Error("邮箱凭据无法解密，请到邮件设置重新填写密码");
+      }
 
-    refresh();
+      const stats = await syncAccountMailboxes({
+        context,
+        account,
+        secret,
+        limit: SYNC_BATCH_SIZE,
+        leaseOwner: token,
+      });
+      // 同步期间登记的新请求视为已被本轮满足
+      await withUserContext(context, (client) => clearSyncRequested(client, account.id, token)).catch(
+        () => undefined,
+      );
 
-    const parts: string[] = [];
-    if (inboxInsertedTotal > 0) {
-      parts.push(`收件箱新增 ${inboxInsertedTotal} 封`);
-    }
-    if (sentInsertedTotal > 0) {
-      parts.push(`已发送新增 ${sentInsertedTotal} 封`);
-    }
-    if (parts.length === 0) {
-      parts.push("没有新的邮件");
-    }
-    if (archivedTotal > 0) {
-      parts.push(`${archivedTotal} 封已自动匹配客户`);
-    }
-    if (attachmentTotal > 0) {
-      parts.push(`${attachmentTotal} 个附件已保存`);
-    }
-    if (skippedTotal > 0) {
-      parts.push(`${skippedTotal} 封超出大小限制已跳过`);
-    }
-    if (blockedTotal > 0) {
-      parts.push(`${blockedTotal} 封来自黑名单，已直接放入垃圾箱`);
-    }
-    if (pendingAccounts > 0) {
-      parts.push("还有更多邮件，请再次同步");
-    }
-    const summary = parts.join("，");
+      const parts: string[] = [];
+      if (stats.inboxInserted > 0) {
+        parts.push(`收件箱新增 ${stats.inboxInserted} 封`);
+      }
+      if (stats.sentInserted > 0) {
+        parts.push(`已发送新增 ${stats.sentInserted} 封`);
+      }
+      if (parts.length === 0) {
+        parts.push("没有新邮件");
+      }
+      if (stats.archived > 0) {
+        parts.push(`${stats.archived} 封已自动匹配客户`);
+      }
+      if (stats.skipped > 0) {
+        parts.push(`${stats.skipped} 封超出大小限制已跳过`);
+      }
+      if (stats.blocked > 0) {
+        parts.push(`${stats.blocked} 封来自黑名单，已直接放入垃圾箱`);
+      }
+      if (stats.stalled) {
+        parts.push("有邮件读取失败，游标已暂停推进，下一轮会重试");
+        await recordSyncFailure(context, account.id, "有邮件读取或解析失败，游标已暂停推进").catch(
+          () => undefined,
+        );
+      } else if (stats.hasMore) {
+        parts.push("还有更多邮件，请再次同步");
+      }
 
-    if (failures.length > 0) {
-      return inboxInsertedTotal + sentInsertedTotal > 0
-        ? { ok: true, message: `${summary}；${failures.length} 个邮箱同步失败：${failures.join("；")}` }
-        : { ok: false, message: `同步失败：${failures.join("；")}` };
+      return {
+        ok: true,
+        message: parts.join("，"),
+        inserted: stats.inboxInserted + stats.sentInserted,
+        hasMore: stats.hasMore,
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "未知错误";
+      log("warn", "mail_sync_failed", {
+        account_id: account.id,
+        error: errorMessage(error),
+      });
+      let failures = 0;
+      try {
+        const failure = await recordSyncFailure(context, account.id, reason);
+        failures = failure?.failures ?? 0;
+      } catch {
+        // 失败原因回写失败不应掩盖原始错误
+      }
+      await withUserContext(context, (client) =>
+        markSyncBackoff(client, account.id, token, reason, syncBackoffMinutes(Math.max(1, failures))),
+      ).catch(() => undefined);
+      return { ok: false, code: "failed", message: `同步失败：${reason}` };
+    } finally {
+      await withUserContext(context, (client) =>
+        releaseAccountLease(client, account.id, token),
+      ).catch(() => undefined);
     }
-    return { ok: true, message: summary };
   } catch (error) {
-    return { ok: false, message: toPermissionMessage(error) };
+    return { ok: false, code: "failed", message: toPermissionMessage(error) };
   }
 }
 

@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 
+import type { ImapFlow } from "imapflow";
 import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
@@ -18,8 +19,10 @@ import { archiveInteraction, findCrmTarget } from "@/lib/mail/archive";
 import { mailAttachmentKey, putMailAttachment } from "@/lib/mail/attachments";
 import { matchesMailBlocklist } from "@/lib/mail/blocklist";
 import { loadDistributionRule, resolveDistributionAssignee } from "@/lib/mail/distribution";
+import { notifyMailChange } from "@/lib/mail/events";
 import {
   fetchInbound,
+  fetchInboundOnClient,
   formatSyncCursor,
   parseSyncCursor,
   type InboundAttachment,
@@ -50,6 +53,8 @@ export interface MailSyncStats {
   skipped: number;
   blocked: number;
   hasMore: boolean;
+  /** 有邮件读取或解析失败，游标停在该 UID 之前 */
+  stalled: boolean;
 }
 
 type SyncMailboxKind = "inbox" | "sent";
@@ -73,6 +78,49 @@ export interface PersistSyncedInput {
   advanceCursor?: boolean;
   /** 审计动作；传 null 时跳过审计（如补拉由任务表自行记录） */
   auditAction?: "mail.synced" | "mail.backfilled" | null;
+  /** 持有账号租约的 token：传入时游标只在仍持有租约时提交 */
+  leaseOwner?: string | null;
+}
+
+/**
+ * 推进游标：租约 token 存在时把提交条件绑定到 sync_lock_owner，
+ * 租约丢失（被接管）则不提交，避免两个执行者交替推进同一条游标。
+ */
+async function advanceSyncCursor(
+  client: PoolClient,
+  context: UserContext,
+  account: MailSyncAccount,
+  kind: SyncMailboxKind,
+  result: InboundFetchResult,
+  leaseOwner: string | null | undefined,
+  insertedCount: number,
+): Promise<void> {
+  const cursor = formatSyncCursor(result.uidValidity, result.nextCursorUid);
+  const params: unknown[] = [cursor, account.id, context.tenantId];
+  const conditions = ["id = $2", "tenant_id = $3"];
+  if (leaseOwner) {
+    params.push(leaseOwner);
+    conditions.push(`sync_lock_owner = $${params.length}::uuid`);
+  }
+  const where = conditions.join(" and ");
+  // 有新邮件入库时同步记录 last_new_at，供邮件页展示「最近有新信」
+  const newMail = kind !== "sent" && insertedCount > 0 ? ", last_new_at = now()" : "";
+  let statement: string;
+  if (kind === "sent") {
+    statement = `update mail_accounts
+      set sent_sync_cursor = $1, last_sync_at = now()
+    where ${where}`;
+  } else if (result.stalledUid !== null) {
+    // 有邮件解析失败时不重置失败计数，让连续失败能累计到退避阈值
+    statement = `update mail_accounts
+      set sync_cursor = $1, last_sync_at = now()${newMail}
+    where ${where}`;
+  } else {
+    statement = `update mail_accounts
+      set sync_cursor = $1, last_sync_at = now(), last_error = null, sync_fail_count = 0${newMail}
+    where ${where}`;
+  }
+  await client.query(statement, params);
 }
 
 /**
@@ -83,6 +131,7 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
   const { context, account, result, kind } = input;
   const advanceCursor = input.advanceCursor !== false;
   const auditAction = input.auditAction === undefined ? "mail.synced" : input.auditAction;
+  const leaseOwner = input.leaseOwner ?? null;
   const isSent = kind === "sent";
 
   // 回执邮件不入库：先回写对应已发送邮件的送达/已读状态，其余邮件再走正常落库
@@ -99,16 +148,7 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
   if (messages.length === 0) {
     if (advanceCursor) {
       await withUserContext(context, async (client) => {
-        await client.query(
-          isSent
-            ? `update mail_accounts
-                  set sent_sync_cursor = $1, last_sync_at = now()
-                where id = $2 and tenant_id = $3`
-            : `update mail_accounts
-                  set sync_cursor = $1, last_sync_at = now(), last_error = null, sync_fail_count = 0
-                where id = $2 and tenant_id = $3`,
-          [formatSyncCursor(result.nextCursorUid), account.id, context.tenantId],
-        );
+        await advanceSyncCursor(client, context, account, kind, result, leaseOwner, 0);
       });
     }
     return { inserted: 0, archived: 0, attachments: 0, blocked: 0 };
@@ -318,16 +358,7 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
     }
 
     if (advanceCursor) {
-      await client.query(
-        isSent
-          ? `update mail_accounts
-                set sent_sync_cursor = $1, last_sync_at = now()
-              where id = $2 and tenant_id = $3`
-          : `update mail_accounts
-                set sync_cursor = $1, last_sync_at = now(), last_error = null, sync_fail_count = 0
-              where id = $2 and tenant_id = $3`,
-        [formatSyncCursor(result.nextCursorUid), account.id, context.tenantId],
-      );
+      await advanceSyncCursor(client, context, account, kind, result, leaseOwner, inserted.length);
     }
 
     if (auditAction) {
@@ -337,6 +368,16 @@ export async function persistSyncedMessages(input: PersistSyncedInput): Promise<
         attachments: stored.length,
         blocked: inserted.filter((item) => item.blocked).length,
       }, auditAction);
+    }
+
+    // 附件与客户匹配已落库后再广播：提交时投递，回滚不投递
+    if (inserted.length > 0) {
+      await notifyMailChange(client, {
+        tenantId: context.tenantId,
+        accountId: account.id,
+        kind: "sync",
+        inserted: inserted.length,
+      });
     }
 
     return archivedCount;
@@ -460,6 +501,28 @@ async function auditSync(
 }
 
 /**
+ * 游标异常只记账号与 UID，不写主题、发件人或正文：
+ * - UIDVALIDITY 变化：旧游标失效，已按回拉窗口重置；
+ * - 单封失败：游标停在该 UID 之前，下一轮重试。
+ */
+function logCursorIssue(accountId: string, mailbox: SyncMailboxKind, result: InboundFetchResult): void {
+  if (result.uidValidityReset) {
+    log("warn", "mail_uidvalidity_reset", {
+      account_id: accountId,
+      mailbox,
+      uid_validity: result.uidValidity,
+    });
+  }
+  if (result.stalledUid !== null) {
+    log("warn", "mail_sync_stalled", {
+      account_id: accountId,
+      mailbox,
+      uid: result.stalledUid,
+    });
+  }
+}
+
+/**
  * 同步单个邮箱：先收件箱，再已发送（独立游标）。
  * 已发送失败只记日志，不影响已完成的收件箱同步。
  */
@@ -468,8 +531,13 @@ export async function syncAccountMailboxes(input: {
   account: MailSyncAccount;
   secret: string;
   limit: number;
+  /** 账号租约 token：传入时游标只在仍持有租约时提交 */
+  leaseOwner?: string | null;
+  /** IDLE 传入已打开 INBOX 的连接：收件箱复用该连接，不再新建 */
+  inboxClient?: ImapFlow | null;
 }): Promise<MailSyncStats> {
   const { context, account, secret, limit } = input;
+  const leaseOwner = input.leaseOwner ?? null;
   const host = await assertPublicMailHost(account.imap_host, account.imap_port);
   const windowDays = Math.max(1, Math.min(365, Number(account.initial_window_days) || 90));
   const common = {
@@ -489,17 +557,25 @@ export async function syncAccountMailboxes(input: {
     skipped: 0,
     blocked: 0,
     hasMore: false,
+    stalled: false,
   };
 
-  const inboxResult = await fetchInbound({
+  const inboxCursor = parseSyncCursor(account.sync_cursor);
+  const inboxInput = {
     ...common,
-    cursorUid: parseSyncCursor(account.sync_cursor),
-  });
+    cursorUid: inboxCursor.uid,
+    cursorUidValidity: inboxCursor.uidValidity,
+  };
+  const inboxResult = input.inboxClient
+    ? await fetchInboundOnClient(input.inboxClient, inboxInput, { mailboxOpened: true })
+    : await fetchInbound(inboxInput);
+  logCursorIssue(account.id, "inbox", inboxResult);
   const inboxStats = await persistSyncedMessages({
     context,
     account,
     result: inboxResult,
     kind: "inbox",
+    leaseOwner,
   });
   const summary: MailSyncSummary = {
     at: new Date().toISOString(),
@@ -516,25 +592,31 @@ export async function syncAccountMailboxes(input: {
   stats.skipped += inboxResult.skippedTooLarge;
   stats.blocked += inboxStats.blocked;
   stats.hasMore = stats.hasMore || inboxResult.hasMore;
+  stats.stalled = stats.stalled || inboxResult.stalledUid !== null;
 
   try {
+    const sentCursor = parseSyncCursor(account.sent_sync_cursor);
     const sentResult = await fetchInbound({
       ...common,
-      cursorUid: parseSyncCursor(account.sent_sync_cursor),
+      cursorUid: sentCursor.uid,
+      cursorUidValidity: sentCursor.uidValidity,
       mailbox: "sent",
     });
+    logCursorIssue(account.id, "sent", sentResult);
     if (!sentResult.mailboxMissing) {
       const sentStats = await persistSyncedMessages({
         context,
         account,
         result: sentResult,
         kind: "sent",
+        leaseOwner,
       });
       stats.sentInserted = sentStats.inserted;
       stats.archived += sentStats.archived;
       stats.attachments += sentStats.attachments;
       stats.skipped += sentResult.skippedTooLarge;
       stats.hasMore = stats.hasMore || sentResult.hasMore;
+      stats.stalled = stats.stalled || sentResult.stalledUid !== null;
     }
   } catch (error) {
     log("warn", "mail_sent_sync_failed", {

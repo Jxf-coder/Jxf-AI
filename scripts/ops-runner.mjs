@@ -51,6 +51,7 @@ import { runMailAutoReplyTick } from "../src/lib/mail/auto-reply.ts";
 import { runMailCampaignTick } from "../src/lib/mail/campaign.ts";
 import { runMailOutboxTick } from "../src/lib/mail/outbox.ts";
 import { syncMailAccountsBackground } from "../src/lib/mail/background-sync.ts";
+import { createMailIdleManager } from "../src/lib/mail/idle.ts";
 import { remindUnrepliedMail } from "../src/lib/mail/reminders.ts";
 import { advancePipelineRuns, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
 import {
@@ -315,6 +316,7 @@ async function runMailSync(client) {
         synced: summary.synced,
         skipped: summary.skipped,
         failed: summary.failed,
+        busy: summary.busy,
         inbox_inserted: summary.inboxInserted,
         sent_inserted: summary.sentInserted,
         duration_ms: Date.now() - startedAt,
@@ -633,6 +635,13 @@ async function main() {
     stopping = true;
   });
 
+  // P2：IDLE 实时收信默认关闭，MAIL_IDLE_ENABLED=1 时与定时收信共用同一条 owner 连接
+  let mailIdle = null;
+  if (process.env.MAIL_IDLE_ENABLED === "1") {
+    mailIdle = createMailIdleManager(client);
+    await mailIdle.start();
+  }
+
   const healthEnabled = args["no-health"] !== true;
   const pipelineEnabled = args["no-pipelines"] !== true;
   const mailSyncEnabled = args["no-mail-sync"] !== true;
@@ -667,6 +676,7 @@ async function main() {
     pipeline_tick_ms: PIPELINE_TICK_MS,
     mail_sync_enabled: mailSyncEnabled,
     mail_sync_tick_ms: MAIL_SYNC_TICK_MS,
+    mail_idle_enabled: process.env.MAIL_IDLE_ENABLED === "1",
     mail_backfill_enabled: mailBackfillEnabled,
     mail_backfill_tick_ms: MAIL_BACKFILL_TICK_MS,
     mail_reminder_enabled: mailReminderEnabled,
@@ -777,6 +787,11 @@ async function main() {
       }
     }
   } finally {
+    if (mailIdle) {
+      await mailIdle.stop().catch((error) => {
+        log("邮件 IDLE 停止失败", { error: error instanceof Error ? error.message : String(error) });
+      });
+    }
     await client.end().catch(() => {});
     log("已退出");
   }

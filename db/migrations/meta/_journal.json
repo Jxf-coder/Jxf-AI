@@ -778,6 +778,27 @@
       "when": 1797451200000,
       "tag": "0110_reminder_urge_events",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1797537600000,
+      "tag": "0111_mail_sync_runtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797624000000,
+      "tag": "0112_mail_pulse",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1797710400000,
+      "tag": "0113_mail_idle",
+      "breakpoints": true
     }
   ]
 }
