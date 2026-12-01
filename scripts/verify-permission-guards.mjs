@@ -132,6 +132,22 @@ const WHITELIST = new Map([
     "邮件附件只读下载：RLS 按所属邮箱判定可见性，越权与不存在统一 404",
   ],
   [
+    "src/app/api/mail/messages/route.ts::GET",
+    "邮件列表只读：withUserContext + mail_messages RLS 逐行判定，无邮件权限时返回 403，不写业务数据",
+  ],
+  [
+    "src/app/api/mail/pulse/route.ts::GET",
+    "邮件同步状态只读：仅返回当前用户可见邮箱的 last_sync_at 与租约占用，无明细、不写业务数据",
+  ],
+  [
+    "src/app/api/mail/events/route.ts::GET",
+    "邮件变更 SSE：会话校验后只按租户订阅 pg_notify，下行事件仅含变更类型，不含主题/正文/地址；MAIL_SSE_ENABLED=0 时 404",
+  ],
+  [
+    "src/app/(app)/crm/mail/actions.ts::requestMailSync",
+    "只登记后台收信请求：更新条件带 app.can_manage_mail_account()，无权邮箱在 SQL 层被过滤",
+  ],
+  [
     "src/app/api/mail/signature/image/[id]/route.ts::GET",
     "签名图片只读：查询条件带 user_id=当前用户，别人的签名一律 404",
   ],
