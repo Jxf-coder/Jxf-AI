@@ -16,6 +16,7 @@ import {
   validateContract,
   type SkillContract,
 } from "@/lib/skills/contract";
+import { assertSkillContract } from "@/lib/skills/guard";
 import type { ValidationIssue } from "@/lib/skills/schema";
 import {
   SkillInputError,
@@ -395,6 +396,8 @@ export async function importSkillPackage(
   if (!KEY_PATTERN.test(targetKey)) {
     throw new SkillInputError("目标 key 必须是小写字母/数字/连字符（2–64 位）");
   }
+  // 导入即生成 v1 published：工具声明同样要在目录里可解析（仅 L1 校验）
+  await assertSkillContract(context, pkg.contract);
 
   return withUserContext(context, async (client) => {
     await requireContextPermission(client, context, "skill:create", departmentResource(context));

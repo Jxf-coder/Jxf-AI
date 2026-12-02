@@ -6,7 +6,8 @@ import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
-import { getSkill, listSkillRuns } from "@/lib/skills";
+import { getSkillDetail, listSkillBindings, listSkillRuns } from "@/lib/skills";
+import { listSkillVersions } from "@/lib/skills/versions";
 import { getLearningSource, listLearningSources } from "@/lib/skills/learning-sources";
 import { getMetaConnection, listMetaDrafts } from "@/lib/skills/meta-ads";
 import { listDistribute } from "@/lib/skills/distribute";
@@ -21,25 +22,12 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 
+import { skillCategoryLabel } from "../categories";
 import { DistributePanel } from "./DistributePanel";
 import { MetaPanel } from "./MetaPanel";
-import { PromptPanel } from "./PromptPanel";
+import { SkillDetailClient } from "./SkillDetailClient";
 
 export const dynamic = "force-dynamic";
-
-const CATEGORY_LABEL: Record<string, string> = {
-  creation: "创作",
-  production: "共用制作能力",
-  expert: "专家",
-  video: "视频 / 播客",
-  knowledge: "知识库",
-  music: "音乐",
-  tool: "工具",
-  learning: "学习提炼",
-  teaching: "教学管理",
-  finance: "财务",
-  admin: "行政",
-};
 
 export default async function SkillDetailPage({
   params,
@@ -62,10 +50,11 @@ export default async function SkillDetailPage({
     );
   }
 
-  const skill = await getSkill(context, key);
-  if (!skill) {
+  const detail = await getSkillDetail(context, key);
+  if (!detail) {
     notFound();
   }
+  const skill = detail.skill;
 
   const permissions = await withUserContext(context, (client) =>
     resolveContextPermissions(client, context),
@@ -77,6 +66,7 @@ export default async function SkillDetailPage({
   };
   const canUse = authorize(permissions, "skill:use", resource).allowed;
   const canEdit = authorize(permissions, "skill:edit", resource).allowed;
+  const canPublish = authorize(permissions, "skill:publish", resource).allowed;
 
   if (!canUse) {
     return (
@@ -85,6 +75,15 @@ export default async function SkillDetailPage({
       </section>
     );
   }
+
+  const isPromptSkill = ![
+    "learning-knowledge",
+    "meta-ads-operator",
+    "video-distribute",
+  ].includes(skill.key);
+  const versions = isPromptSkill ? await listSkillVersions(context, skill.key, 30) : [];
+  const runs = isPromptSkill ? await listSkillRuns(context, skill.key, 20) : [];
+  const bindings = isPromptSkill && canEdit ? await listSkillBindings(context) : null;
 
   return (
     <section className={pageWrap}>
@@ -101,7 +100,7 @@ export default async function SkillDetailPage({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className={badge("muted")}>{CATEGORY_LABEL[skill.category] ?? skill.category}</span>
+            <span className={badge("muted")}>{skillCategoryLabel(skill.category)}</span>
             <span className={badge(skill.origin === "builtin" ? "blue" : "ok")}>
               {skill.origin === "builtin" ? "内置技能" : "自建技能"}
             </span>
@@ -128,7 +127,16 @@ export default async function SkillDetailPage({
           canManage={context.accessLevel === "L1"}
         />
       ) : (
-        <PromptPanel skill={skill} runs={await listSkillRuns(context, skill.key, 20)} />
+        <SkillDetailClient
+          skill={skill}
+          promptBody={detail.promptBody}
+          contract={detail.contract}
+          versions={versions}
+          runs={runs}
+          bindings={bindings}
+          canEdit={canEdit}
+          canPublish={canPublish}
+        />
       )}
     </section>
   );

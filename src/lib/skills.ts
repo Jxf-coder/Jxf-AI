@@ -12,6 +12,7 @@ import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
+import { normalizeContract, type SkillContract } from "@/lib/skills/contract";
 import { executeSkillRun } from "@/lib/skills/executor";
 import { MAX_PROMPT_INPUT } from "@/lib/skills/prompt";
 import {
@@ -131,11 +132,16 @@ export async function listSkills(context: UserContext): Promise<SkillView[]> {
   return withUserContext(context, async (client) => {
     await requireContextPermission(client, context, "skill:use", departmentResource(context));
     const { rows } = await client.query(
-      `select id, key, name, icon, category, summary, hint, status, origin, version, updated_at
-         from skills
-        where status <> 'retired'
-          and (tenant_id is null or tenant_id = $1)
-        order by category, name`,
+      `select s.id, s.key, s.name, s.icon, s.category, s.summary, s.hint,
+              s.status, s.origin, s.version, s.updated_at, s.config, v.snapshot
+         from skills s
+        left join skill_versions v
+          on v.skill_id = s.id
+         and v.version = s.version
+         and v.status = 'published'
+        where s.status <> 'retired'
+          and (s.tenant_id is null or s.tenant_id = $1)
+        order by s.category, s.name`,
       [context.tenantId],
     );
     return rows.map(toSkillView);
@@ -186,6 +192,54 @@ export async function getSkill(context: UserContext, key: string): Promise<Skill
       [normalized, context.tenantId],
     );
     return rows[0] ? toSkillView(rows[0]) : null;
+  });
+}
+
+export interface SkillDetailView {
+  skill: SkillView;
+  /** 当前已发布版本快照里的提示词；无快照时回退到 skills 行 */
+  promptBody: string;
+  /** 当前已发布版本快照里的契约；无快照时回退到 skills.config */
+  contract: SkillContract;
+}
+
+/** 详情页读取：技能卡片字段 + 已发布提示词 + 已发布契约 */
+export async function getSkillDetail(
+  context: UserContext,
+  key: string,
+): Promise<SkillDetailView | null> {
+  const normalized = key.trim().toLowerCase();
+  return withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "skill:use", departmentResource(context));
+    const { rows } = await client.query<
+      Record<string, unknown> & { prompt_body: string; config: unknown; snapshot: unknown }
+    >(
+      `select s.id, s.key, s.name, s.icon, s.category, s.summary, s.hint, s.status, s.origin,
+              s.version, s.updated_at, s.prompt_body, s.config, v.snapshot
+         from skills s
+         left join skill_versions v
+           on v.skill_id = s.id
+          and v.version = s.version
+          and v.status = 'published'
+        where s.key = $1 and s.status <> 'retired'
+          and (s.tenant_id is null or s.tenant_id = $2)
+        limit 1`,
+      [normalized, context.tenantId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return null;
+    }
+    const snapshot =
+      row.snapshot !== null && typeof row.snapshot === "object" && !Array.isArray(row.snapshot)
+        ? (row.snapshot as Record<string, unknown>)
+        : null;
+    return {
+      skill: toSkillView(row),
+      promptBody:
+        typeof snapshot?.prompt_body === "string" ? snapshot.prompt_body : String(row.prompt_body ?? ""),
+      contract: normalizeContract(snapshot?.config ?? row.config),
+    };
   });
 }
 
@@ -367,13 +421,13 @@ export async function listSkillRuns(
 export async function runPromptSkill(
   context: UserContext,
   key: string,
-  input: Record<string, string>,
-): Promise<{ runId: string; output: string }> {
+  input: Record<string, unknown>,
+): Promise<{ runId: string; output: string; attempts: number }> {
   const result = await executeSkillRun(context, key, input);
   if (result.status !== "done") {
     throw new SkillInputError(result.message ?? "技能执行失败");
   }
-  return { runId: result.runId, output: result.text };
+  return { runId: result.runId, output: result.text, attempts: result.attempts ?? 1 };
 }
 
 export async function listSkillBindings(context: UserContext): Promise<SkillBindingView> {

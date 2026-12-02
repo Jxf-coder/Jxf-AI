@@ -31,6 +31,8 @@ export interface SkillExecutionResult {
   status: "done" | "failed";
   text: string;
   errorCode?: SkillErrorCode;
+  /** 实际模型调用次数（含重试）；未进入模型调用时为空 */
+  attempts?: number;
   /** 失败时给调用方展示的中文说明 */
   message?: string;
 }
@@ -234,7 +236,7 @@ export async function executeSkillRun(
       durationMs: Date.now() - startedAt,
       captureExperience: false,
     });
-    return { runId, status: "failed", text: "", errorCode: "input_invalid", message };
+    return { runId, status: "failed", text: "", errorCode: "input_invalid", message, attempts: 1 };
   }
 
   // 2) 提示词长度
@@ -251,7 +253,7 @@ export async function executeSkillRun(
       durationMs: Date.now() - startedAt,
       captureExperience: false,
     });
-    return { runId, status: "failed", text: "", errorCode: "input_invalid", message };
+    return { runId, status: "failed", text: "", errorCode: "input_invalid", message, attempts: 1 };
   }
 
   // 3) 模型调用：只在 timeout / 服务端失败时重试；output_invalid 不自动重试
@@ -307,7 +309,7 @@ export async function executeSkillRun(
       durationMs: Date.now() - startedAt,
       captureExperience: true,
     });
-    return { runId, status: "failed", text: "", errorCode: lastErrorCode, message };
+    return { runId, status: "failed", text: "", errorCode: lastErrorCode, message, attempts };
   }
 
   const raw = capText(text);
@@ -339,7 +341,7 @@ export async function executeSkillRun(
           output: { text: raw, summary, raw },
           captureExperience: true,
         });
-        return { runId, status: "failed", text, errorCode: "output_invalid", message };
+        return { runId, status: "failed", text, errorCode: "output_invalid", message, attempts };
       }
       output = { text: raw, summary, parsed };
     } else {
@@ -360,7 +362,7 @@ export async function executeSkillRun(
           output: { text: raw, summary, raw },
           captureExperience: true,
         });
-        return { runId, status: "failed", text, errorCode: "output_invalid", message };
+        return { runId, status: "failed", text, errorCode: "output_invalid", message, attempts };
       }
     }
   }
@@ -386,5 +388,5 @@ export async function executeSkillRun(
     });
   });
 
-  return { runId, status: "done", text };
+  return { runId, status: "done", text, attempts };
 }

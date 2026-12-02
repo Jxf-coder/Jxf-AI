@@ -12,7 +12,6 @@ import {
   deleteSkill,
   runPromptSkill,
   setSkillStatus,
-  updateSkill,
   type SkillStatus,
 } from "@/lib/skills";
 import {
@@ -24,6 +23,14 @@ import {
   syncMetaAds,
   type MetaSettings,
 } from "@/lib/skills/meta-ads";
+import { exportSkillPackage, importSkillPackage } from "@/lib/skills/package";
+import {
+  getSkillVersion,
+  publishSkill,
+  rollbackSkill,
+  saveSkillDraft,
+  type SaveSkillDraftInput,
+} from "@/lib/skills/versions";
 import {
   createDistributeAccount,
   createDistributeGroup,
@@ -37,6 +44,10 @@ export interface SkillActionResult {
   ok: boolean;
   message: string;
   output?: string;
+  /** 试跑耗时（毫秒），用于详情页展示 */
+  durationMs?: number;
+  /** 实际模型调用次数（含重试） */
+  attempts?: number;
   data?: Record<string, unknown>;
 }
 
@@ -79,23 +90,101 @@ export async function createSkillAction(input: {
   }
 }
 
-export async function updateSkillAction(
+export async function saveSkillDraftAction(
   key: string,
-  input: {
-    name?: string;
-    icon?: string;
-    category?: string;
-    summary?: string;
-    hint?: string;
-    promptBody?: string;
-  },
+  input: SaveSkillDraftInput,
 ): Promise<SkillActionResult> {
   try {
-    await updateSkill(await contextOf(), key, input);
+    const skill = await saveSkillDraft(await contextOf(), key, input);
     refresh(key);
-    return { ok: true, message: "技能已更新" };
+    return {
+      ok: true,
+      message: "草稿已保存，发布后才会生效",
+      data: { updatedAt: skill.updatedAt, version: skill.version },
+    };
   } catch (error) {
-    return failure("update_skill", error);
+    return failure("save_skill_draft", error);
+  }
+}
+
+export async function publishSkillAction(
+  key: string,
+  note?: string,
+): Promise<SkillActionResult> {
+  try {
+    const skill = await publishSkill(await contextOf(), key, note);
+    refresh(key);
+    return { ok: true, message: `已发布 v${skill.version}`, data: { version: skill.version } };
+  } catch (error) {
+    return failure("publish_skill", error);
+  }
+}
+
+export async function rollbackSkillAction(
+  key: string,
+  targetVersion: number,
+): Promise<SkillActionResult> {
+  try {
+    const skill = await rollbackSkill(await contextOf(), key, targetVersion);
+    refresh(key);
+    return {
+      ok: true,
+      message: `已回滚并发布 v${skill.version}`,
+      data: { version: skill.version },
+    };
+  } catch (error) {
+    return failure("rollback_skill", error);
+  }
+}
+
+export async function getSkillVersionAction(
+  key: string,
+  version: number,
+): Promise<SkillActionResult> {
+  try {
+    const detail = await getSkillVersion(await contextOf(), key, version);
+    if (!detail) {
+      throw new SkillInputError("版本不存在");
+    }
+    return { ok: true, message: "", data: { version: detail } };
+  } catch (error) {
+    return failure("get_skill_version", error);
+  }
+}
+
+export async function exportSkillPackageAction(key: string): Promise<SkillActionResult> {
+  try {
+    const pkg = await exportSkillPackage(await contextOf(), key);
+    return {
+      ok: true,
+      message: "技能包已生成",
+      data: { package: pkg, filename: `${pkg.key}.v${pkg.version}.skill.json` },
+    };
+  } catch (error) {
+    return failure("export_skill_package", error);
+  }
+}
+
+export async function importSkillPackageAction(
+  rawText: string,
+  options: { key?: string } = {},
+): Promise<SkillActionResult> {
+  try {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      throw new SkillInputError("技能包不是合法 JSON");
+    }
+    const result = await importSkillPackage(await contextOf(), parsed, options);
+    refresh();
+    return {
+      ok: true,
+      message: `技能「${result.skill.name}」已导入（${result.skill.key}）`,
+      data: { key: result.skill.key },
+    };
+  } catch (error) {
+    return failure("import_skill_package", error);
   }
 }
 
@@ -114,14 +203,21 @@ export async function setSkillStatusAction(
 
 export async function runSkillAction(
   key: string,
-  input: Record<string, string>,
+  input: Record<string, unknown>,
 ): Promise<SkillActionResult> {
+  const startedAt = Date.now();
   try {
     const result = await runPromptSkill(await contextOf(), key, input);
     refresh(key);
-    return { ok: true, message: "已生成结果并保存到执行记录", output: result.output };
+    return {
+      ok: true,
+      message: "已生成结果并保存到执行记录",
+      output: result.output,
+      durationMs: Date.now() - startedAt,
+      attempts: result.attempts,
+    };
   } catch (error) {
-    return failure("run_skill", error);
+    return { ...failure("run_skill", error), durationMs: Date.now() - startedAt };
   }
 }
 

@@ -31,46 +31,43 @@ import {
   createSkillAction,
   deleteSkillAction,
   setSkillStatusAction,
-  updateSkillAction,
 } from "./actions";
+import { ImportPackageDialog } from "./ImportPackageDialog";
+import { SKILL_CATEGORY_OPTIONS, skillCategoryLabel } from "./categories";
 
 interface SkillsClientProps {
   skills: SkillView[];
   canEdit: boolean;
+  canCreate: boolean;
   recentRuns: SkillRunView[];
 }
-
-const CATEGORY_LABEL: Record<string, string> = {
-  creation: "创作",
-  production: "共用制作能力",
-  expert: "专家",
-  video: "视频 / 播客",
-  knowledge: "知识库",
-  music: "音乐",
-  tool: "工具",
-  learning: "学习提炼",
-  teaching: "教学管理",
-  finance: "财务",
-  admin: "行政",
-};
-
-const CATEGORY_OPTIONS = Object.entries(CATEGORY_LABEL);
 
 interface Message {
   tone: "info" | "error";
   text: string;
 }
 
-export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps) {
+function contractLabel(skill: SkillView): string {
+  if (skill.contract.issues > 0) {
+    return `契约异常 ${skill.contract.issues}`;
+  }
+  if (skill.contract.hasInput || skill.contract.hasOutput) {
+    return skill.contract.requiredTools > 0
+      ? `契约完整 · ${skill.contract.requiredTools} 个工具`
+      : "契约完整";
+  }
+  return "契约未声明";
+}
+
+export function SkillsClient({ skills, canEdit, canCreate, recentRuns }: SkillsClientProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [message, setMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const [creating, setCreating] = useState(false);
-  const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState({ name: "", summary: "", hint: "", promptBody: "" });
   const [draft, setDraft] = useState({
     key: "",
     name: "",
@@ -83,7 +80,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
 
   const categories = useMemo(() => {
     const used = new Set(skills.map((skill) => skill.category));
-    return CATEGORY_OPTIONS.filter(([value]) => used.has(value));
+    return SKILL_CATEGORY_OPTIONS.filter(({ value }) => used.has(value));
   }, [skills]);
 
   const filtered = useMemo(() => {
@@ -108,27 +105,6 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
       if (result.ok) {
         setDraft({ key: "", name: "", icon: "🧩", category: "tool", summary: "", hint: "", promptBody: "" });
         setCreating(false);
-        router.refresh();
-      }
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function submitEdit() {
-    if (!editingKey) return;
-    setBusy(`edit:${editingKey}`);
-    setMessage(null);
-    try {
-      const result = await updateSkillAction(editingKey, {
-        name: editDraft.name,
-        summary: editDraft.summary,
-        hint: editDraft.hint,
-        promptBody: editDraft.promptBody.trim() ? editDraft.promptBody : undefined,
-      });
-      setMessage({ tone: result.ok ? "info" : "error", text: result.message });
-      if (result.ok) {
-        setEditingKey(null);
         router.refresh();
       }
     } finally {
@@ -169,11 +145,18 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
             常用与已配置 · 卡片直接打开对应能力；技能绑定在「AI 员工」编辑页维护。
           </p>
         </div>
-        {canEdit ? (
-          <button type="button" className={btnBlue} onClick={() => setCreating((value) => !value)}>
-            {creating ? "收起" : "注册技能"}
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canCreate ? (
+            <button type="button" className={btnGhost} onClick={() => setImporting(true)}>
+              导入技能包
+            </button>
+          ) : null}
+          {canEdit ? (
+            <button type="button" className={btnBlue} onClick={() => setCreating((value) => !value)}>
+              {creating ? "收起" : "注册技能"}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-5 space-y-4">
@@ -212,7 +195,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
                   value={draft.category}
                   aria-label="技能分类"
                   onValueChange={(value) => setDraft({ ...draft, category: value })}
-                  options={CATEGORY_OPTIONS.map(([value, label]) => ({ value, label }))}
+                  options={SKILL_CATEGORY_OPTIONS}
                 />
               </Field>
             </div>
@@ -272,7 +255,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
           >
             全部
           </button>
-          {categories.map(([value, label]) => (
+          {categories.map(({ value, label }) => (
             <button
               key={value}
               type="button"
@@ -295,7 +278,7 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
               >
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <span className="text-2xl leading-none">{skill.icon}</span>
-                  <span className={badge("muted")}>{CATEGORY_LABEL[skill.category] ?? skill.category}</span>
+                  <span className={badge("muted")}>{skillCategoryLabel(skill.category)}</span>
                 </div>
                 <h3 className="text-base font-semibold tracking-tight text-zinc-900">{skill.name}</h3>
                 <p className="mt-2 line-clamp-3 text-[13px] leading-relaxed text-zinc-500">
@@ -304,25 +287,13 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
                 {skill.hint ? <p className={`mt-3 ${meta}`}>{skill.hint}</p> : null}
 
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
-                  <span className={meta}>{skill.origin === "builtin" ? "内置技能" : "自建技能"}</span>
+                  <span className={skill.contract.issues > 0 ? "text-[11px] text-rose-600" : meta}>
+                    {skill.origin === "builtin" ? "内置技能" : "自建技能"} · v{skill.version} ·{" "}
+                    {contractLabel(skill)}
+                  </span>
                   <div className="flex items-center gap-1">
                     {canEdit && skill.origin === "tenant" ? (
                       <>
-                        <button
-                          type="button"
-                          className={linkBtn}
-                          onClick={() => {
-                            setEditingKey(editingKey === skill.key ? null : skill.key);
-                            setEditDraft({
-                              name: skill.name,
-                              summary: skill.summary,
-                              hint: skill.hint,
-                              promptBody: "",
-                            });
-                          }}
-                        >
-                          {editingKey === skill.key ? "收起" : "编辑"}
-                        </button>
                         <button
                           type="button"
                           className={linkBtn}
@@ -349,45 +320,6 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
                     </Link>
                   </div>
                 </div>
-
-                {editingKey === skill.key ? (
-                  <div className="mt-3 grid gap-2 border-t border-hairline pt-3">
-                    <input
-                      className={input}
-                      value={editDraft.name}
-                      onChange={(event) => setEditDraft({ ...editDraft, name: event.target.value })}
-                      placeholder="名称"
-                    />
-                    <input
-                      className={input}
-                      value={editDraft.summary}
-                      onChange={(event) => setEditDraft({ ...editDraft, summary: event.target.value })}
-                      placeholder="卡片说明"
-                    />
-                    <input
-                      className={input}
-                      value={editDraft.hint}
-                      onChange={(event) => setEditDraft({ ...editDraft, hint: event.target.value })}
-                      placeholder="使用提示"
-                    />
-                    <textarea
-                      className={`${input} min-h-[90px]`}
-                      value={editDraft.promptBody}
-                      onChange={(event) => setEditDraft({ ...editDraft, promptBody: event.target.value })}
-                      placeholder="留空则保留原提示词"
-                    />
-                    <div className={actions}>
-                      <button
-                        type="button"
-                        className={btnBlue}
-                        disabled={busy === `edit:${skill.key}`}
-                        onClick={submitEdit}
-                      >
-                        保存修改
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
               </div>
             ))}
           </div>
@@ -435,6 +367,8 @@ export function SkillsClient({ skills, canEdit, recentRuns }: SkillsClientProps)
           )}
         </SectionCard>
       </div>
+
+      <ImportPackageDialog open={importing} onClose={() => setImporting(false)} />
     </>
   );
 }

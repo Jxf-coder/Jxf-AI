@@ -35,6 +35,7 @@ export default async function SkillsPage() {
   };
   const canUse = authorize(permissions, "skill:use", resource).allowed;
   const canEdit = authorize(permissions, "skill:edit", resource).allowed;
+  const canCreate = authorize(permissions, "skill:create", resource).allowed;
 
   if (!canUse) {
     return (
@@ -51,7 +52,12 @@ export default async function SkillsPage() {
 
   return (
     <section className={pageWrap}>
-      <SkillsClient skills={skills} canEdit={canEdit} recentRuns={recentRuns} />
+      <SkillsClient
+        skills={skills}
+        canEdit={canEdit}
+        canCreate={canCreate}
+        recentRuns={recentRuns}
+      />
     </section>
   );
 }

@@ -141,6 +141,7 @@ async function main() {
 
   const suffix = Date.now().toString(36);
   const testKey = `test-skill-${suffix}`;
+  let guardKey = null;
   let employeeId = null;
   let employeeOriginal = [];
   let departmentId = null;
@@ -311,6 +312,51 @@ async function main() {
     await owner.query("delete from skill_packages where id = $1", [imported.packageId]);
     await deleteSkill(context, importedKey);
 
+    // 契约与工具声明的保存 / 发布校验
+    guardKey = `guard-${suffix}`;
+    await createSkill(context, { key: guardKey, name: "契约校验技能" });
+    await saveSkillDraft(context, guardKey, { name: "契约校验技能 v2" });
+    const guardRow = await owner.query("select id from skills where key = $1", [guardKey]);
+    const guardId = guardRow.rows[0].id;
+
+    await owner.query(
+      `update skill_versions
+          set snapshot = jsonb_set(snapshot, '{config}', '{"io":{"input":{"type":"object","$ref":"x"}}}'::jsonb)
+        where skill_id = $1 and status = 'draft'`,
+      [guardId],
+    );
+    let publishBlocked = false;
+    try {
+      await publishSkill(context, guardKey);
+    } catch (error) {
+      publishBlocked = error instanceof SkillInputError;
+    }
+    check("非法契约发布被拒绝", publishBlocked);
+
+    await owner.query(
+      `update skill_versions
+          set snapshot = jsonb_set(snapshot, '{config}', '{"tools":{"required":["mcp:00000000-0000-4000-8000-000000000000:missing"]}}'::jsonb)
+        where skill_id = $1 and status = 'published'`,
+      [guardId],
+    );
+    let toolBlocked = false;
+    try {
+      await saveSkillDraft(context, guardKey, { name: "工具校验" });
+    } catch (error) {
+      toolBlocked = error instanceof SkillInputError && error.message.includes("工具声明");
+    }
+    check("不可解析工具阻止保存", toolBlocked);
+
+    const listed = await listSkills(context);
+    const guardView = listed.find((item) => item.key === guardKey);
+    check(
+      "列表返回契约概览",
+      guardView?.contract.issues === 0 && guardView?.contract.hasInput === false,
+      JSON.stringify(guardView?.contract),
+    );
+    await deleteSkill(context, guardKey);
+    guardKey = null;
+
     if (l3Context) {
       let denied = false;
       try {
@@ -464,6 +510,7 @@ async function main() {
     await owner.query("delete from skill_runtime_tokens where tenant_id = $1 and skill_key = 'video-distribute'", [TENANT]).catch(() => undefined);
     await owner.query("delete from skill_runs where skill_key = $1", [testKey]).catch(() => undefined);
     await owner.query("delete from skills where key = $1", [testKey]).catch(() => undefined);
+    if (guardKey) await owner.query("delete from skills where key = $1", [guardKey]).catch(() => undefined);
     await owner.end();
   }
 

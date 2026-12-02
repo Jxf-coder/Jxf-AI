@@ -11,6 +11,8 @@ import type { PoolClient } from "pg";
 
 import { auditInTx } from "@/lib/audit";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
+import { normalizeContract } from "@/lib/skills/contract";
+import { assertSkillContract } from "@/lib/skills/guard";
 import { MAX_PROMPT_INPUT } from "@/lib/skills/prompt";
 import {
   SkillInputError,
@@ -119,6 +121,18 @@ export async function saveSkillDraft(
       throw new SkillInputError("技能已被他人更新，请刷新后重试");
     }
 
+    // 保存不修改契约，但必须保证线上契约仍可执行；工具解析只对 L1 生效
+    const published = await client.query<{ snapshot: unknown }>(
+      `select snapshot from skill_versions
+        where skill_id = $1 and status = 'published'
+        limit 1`,
+      [row.id],
+    );
+    const publishedSnapshot = isPlainObject(published.rows[0]?.snapshot)
+      ? published.rows[0].snapshot
+      : null;
+    await assertSkillContract(context, normalizeContract(publishedSnapshot?.config ?? row.config));
+
     const updated = await client.query<SkillRow>(
       `update skills
           set name = coalesce($3, name),
@@ -182,8 +196,8 @@ async function publishWithClient(
   normalized: string,
   note?: string,
 ): Promise<SkillView> {
-  const skill = await client.query<{ id: string; version: number }>(
-    `select id, version from skills
+  const skill = await client.query<{ id: string; version: number; config: unknown }>(
+    `select id, version, config from skills
       where key = $1 and tenant_id = $2
       for update`,
     [normalized, context.tenantId],
@@ -208,6 +222,10 @@ async function publishWithClient(
   if (currentDraft.version !== row.version + 1) {
     throw new SkillInputError("草稿版本与已发布版本不一致，请重新保存");
   }
+
+  // 发布前校验草稿快照的契约：坏契约不能进入线上执行
+  const draftSnapshot = isPlainObject(currentDraft.snapshot) ? currentDraft.snapshot : {};
+  await assertSkillContract(context, normalizeContract(draftSnapshot.config ?? row.config));
 
   await client.query(
     `update skill_versions set status = 'archived'
@@ -305,6 +323,7 @@ export async function rollbackSkill(
       throw new SkillInputError("目标版本不存在或不可回滚");
     }
     const snapshot = isPlainObject(source.snapshot) ? source.snapshot : {};
+    await assertSkillContract(context, normalizeContract(snapshot.config ?? row.config));
     const nextVersion = row.version + 1;
 
     await client.query(`delete from skill_versions where skill_id = $1 and status = 'draft'`, [
@@ -404,5 +423,57 @@ export async function listSkillVersions(
       createdAt: row.created_at.toISOString(),
       createdByName: row.created_by_name,
     }));
+  });
+}
+
+export interface SkillVersionDetailView extends SkillVersionView {
+  snapshot: Record<string, unknown>;
+}
+
+/** 读取单个版本快照；用于版本历史里的「查看快照」 */
+export async function getSkillVersion(
+  context: UserContext,
+  key: string,
+  version: number,
+): Promise<SkillVersionDetailView | null> {
+  const normalized = key.trim().toLowerCase();
+  if (!Number.isInteger(version) || version < 1) {
+    return null;
+  }
+
+  return withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "skill:use", departmentResource(context));
+    const { rows } = await client.query<{
+      id: string;
+      version: number;
+      status: "draft" | "published" | "archived";
+      note: string | null;
+      snapshot: unknown;
+      created_at: Date;
+      created_by_name: string | null;
+    }>(
+      `select v.id, v.version, v.status, v.note, v.snapshot, v.created_at,
+              u.name as created_by_name
+         from skill_versions v
+         join skills s on s.id = v.skill_id
+         left join users u on u.id = v.created_by
+        where s.key = $1 and v.version = $2
+          and (s.tenant_id is null or s.tenant_id = $3)
+        limit 1`,
+      [normalized, version, context.tenantId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return null;
+    }
+    return {
+      id: row.id,
+      version: row.version,
+      status: row.status,
+      note: row.note,
+      createdAt: row.created_at.toISOString(),
+      createdByName: row.created_by_name,
+      snapshot: isPlainObject(row.snapshot) ? row.snapshot : {},
+    };
   });
 }
