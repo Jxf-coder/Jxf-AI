@@ -56,11 +56,13 @@ import { syncMailAccountsBackground, backfillMailArchives } from "../src/lib/mai
 import { createMailIdleManager } from "../src/lib/mail/idle.ts";
 import { remindUnrepliedMail } from "../src/lib/mail/reminders.ts";
 import { advancePipelineRuns, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
+import { sweepAutomationTasks } from "../src/lib/automation.ts";
 import {
   dispatchPipelineEvents,
   publishPipelineEventSafe,
 } from "../src/lib/pipeline-events.ts";
 import {
+  notifyAutomationFailure,
   notifyHealthAlert,
   notifyOpsTaskFailure,
   notifyPipelineFailure,
@@ -267,6 +269,14 @@ async function runPipelineTick(client) {
 
     const scheduled = await sweepScheduledPipelines(client, hooks);
     const advanced = await advancePipelineRuns(client, hooks);
+    const automations = await sweepAutomationTasks(client, hooks);
+
+    for (const item of automations) {
+      if (item.error) {
+        log("定时任务派发失败", { task: item.name, error: item.error });
+        await notifyAutomationFailure({ taskName: item.name, error: item.error });
+      }
+    }
 
     for (const item of scheduled) {
       if (item.error) {
@@ -296,12 +306,14 @@ async function runPipelineTick(client) {
     }
 
     const moved = advanced.filter((item) => item.action !== "waiting").length;
-    if (scheduled.length > 0 || moved > 0 || events.length > 0) {
+    const automationRuns = automations.filter((item) => item.workItemId).length;
+    if (scheduled.length > 0 || moved > 0 || events.length > 0 || automations.length > 0) {
       log("产线推进完成", {
         events: events.length,
         scheduled: scheduled.length,
         advanced: moved,
         waiting: advanced.length - moved,
+        automations: automationRuns,
         duration_ms: Date.now() - startedAt,
       });
     }

@@ -11,6 +11,7 @@ import { errorMessage, log } from "@/lib/logger";
 
 import { resolveChannelTargets, type ChannelTargets } from "./config";
 import {
+  buildAutomationFailure,
   buildCrmReminder,
   buildHealthAlert,
   buildMailSyncFailure,
@@ -26,6 +27,7 @@ import {
   type NotificationContent,
   type OpsFailureLike,
   type PipelineFailureLike,
+  type AutomationFailureLike,
 } from "./content";
 import { sendFeishuMessage } from "./feishu";
 import type { ChannelSendResult, FetchLike } from "./http";
@@ -159,6 +161,10 @@ export async function notifyOpsTaskFailure(task: OpsFailureLike): Promise<void> 
 
 export async function notifyPipelineFailure(input: PipelineFailureLike): Promise<void> {
   await dispatchNotification(buildPipelineFailure(input));
+}
+
+export async function notifyAutomationFailure(input: AutomationFailureLike): Promise<void> {
+  await dispatchNotification(buildAutomationFailure(input));
 }
 
 export async function notifyMailUnreplied(input: MailUnrepliedLike): Promise<void> {

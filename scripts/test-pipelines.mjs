@@ -11,6 +11,7 @@ import { Client } from "pg";
 import {
   archivePipeline as archivePipelineDefinition,
   createPipeline,
+  getPipelineRunDetail,
   listPipelineRuns,
   listPipelines,
   publishPipeline,
@@ -21,6 +22,13 @@ import {
   decidePipelineGate,
   listPendingPipelineGates,
 } from "../src/lib/pipeline-gates.ts";
+import {
+  createAutomationTask,
+  listAutomationTasks,
+  setAutomationTaskEnabled,
+  sweepAutomationTasks,
+  updateAutomationTask,
+} from "../src/lib/automation.ts";
 import { capturePipelineRunExperience } from "../src/lib/knowledge/experience/collectors.ts";
 import { archivePipelineRunDeliverables } from "../src/lib/knowledge/pipeline-archive.ts";
 import { reviewWorkItem } from "../src/lib/work-items.ts";
@@ -150,6 +158,7 @@ async function main() {
   const workItemIds = [];
   const runIds = [];
   const eventIds = [];
+  const automationTaskIds = [];
   /** 经验队列清理：source_id 指向测试产线运行 / 工作项 */
   const experienceSourceIds = [];
   /** 产线归档卡清理 */
@@ -333,6 +342,15 @@ async function main() {
     for (const id of result.workItemIds) {
       await freezeRun(owner, id);
     }
+
+    const runDetail = await getPipelineRunDetail(l1, result.runId);
+    check(
+      "运行详情返回参数快照与逐步状态",
+      runDetail?.params.topic === "本季度销售数据" &&
+        runDetail.steps.length === pipeline.steps.length &&
+        Boolean(runDetail.steps[0]?.workItemStatus),
+      JSON.stringify({ params: runDetail?.params, steps: runDetail?.steps.length }),
+    );
 
     // 卡点唯一索引：同一步骤只允许一个 pending
     await owner.query(
@@ -1074,7 +1092,91 @@ async function main() {
     );
 
     // ------------------------------------------------------------------
-    // 8. 审计与权限边界
+    // 8. 定时任务
+    // ------------------------------------------------------------------
+    const taskName = `定时任务 ${stamp}`;
+    const automationTask = await createAutomationTask(l1, {
+      name: taskName,
+      employeeId,
+      prompt: "汇总今日询盘并输出三条跟进建议",
+      scheduleIntervalMinutes: 60,
+    });
+    automationTaskIds.push(automationTask.id);
+    check(
+      "L1 可创建定时任务",
+      automationTask.enabled && automationTask.scheduleIntervalMinutes === 60,
+      JSON.stringify(automationTask),
+    );
+
+    const taskList = await listAutomationTasks(l1);
+    check(
+      "定时任务出现在列表",
+      taskList.some((item) => item.id === automationTask.id && item.employeeName.length > 0),
+    );
+
+    let taskIntervalRejected = false;
+    try {
+      await createAutomationTask(l1, {
+        name: "越界任务",
+        employeeId,
+        prompt: "x",
+        scheduleIntervalMinutes: 1,
+      });
+    } catch {
+      taskIntervalRejected = true;
+    }
+    check("定时任务间隔越界被拒绝", taskIntervalRejected);
+
+    await updateAutomationTask(l1, automationTask.id, {
+      name: `${taskName}改`,
+      employeeId,
+      prompt: "更新后的提示词",
+      scheduleIntervalMinutes: 90,
+    });
+    const updatedTasks = await listAutomationTasks(l1);
+    check(
+      "定时任务可编辑",
+      updatedTasks.some(
+        (item) => item.id === automationTask.id && item.scheduleIntervalMinutes === 90,
+      ),
+    );
+
+    const firstSweep = await sweepAutomationTasks(owner, hooks, 20, {
+      taskIds: [automationTask.id],
+    });
+    const taskRun = firstSweep.find((item) => item.taskId === automationTask.id);
+    check("到点任务生成工作项", Boolean(taskRun?.workItemId), JSON.stringify(firstSweep));
+    if (taskRun?.workItemId) {
+      workItemIds.push(taskRun.workItemId);
+    }
+
+    const taskRow = await owner.query(
+      "select last_run_at from automation_tasks where id = $1",
+      [automationTask.id],
+    );
+    check("触发后推进时间窗", taskRow.rows[0]?.last_run_at !== null);
+
+    await setAutomationTaskEnabled(l1, automationTask.id, false);
+    await owner.query("update automation_tasks set last_run_at = null where id = $1", [
+      automationTask.id,
+    ]);
+    const disabledSweep = await sweepAutomationTasks(owner, hooks, 20, {
+      taskIds: [automationTask.id],
+    });
+    check("停用任务不再触发", disabledSweep.length === 0, JSON.stringify(disabledSweep));
+
+    const taskAudits = await owner.query(
+      "select action from audit_events where target_id = $1",
+      [automationTask.id],
+    );
+    check(
+      "定时任务派发写审计",
+      taskAudits.rows.some((row) => row.action === "automation_task.run"),
+      JSON.stringify(taskAudits.rows.map((row) => row.action)),
+    );
+
+    // ------------------------------------------------------------------
+    // 9. 审计与权限边界
     // ------------------------------------------------------------------
     const audits = await owner.query(
       "select action from audit_events where target_id = any($1::uuid[])",
@@ -1134,6 +1236,14 @@ async function main() {
     if (eventIds.length > 0) {
       await owner
         .query("delete from pipeline_events where id = any($1::uuid[])", [eventIds.filter(Boolean)])
+        .catch(() => undefined);
+    }
+    if (automationTaskIds.length > 0) {
+      await owner
+        .query("delete from audit_events where target_id = any($1::uuid[])", [automationTaskIds])
+        .catch(() => undefined);
+      await owner
+        .query("delete from automation_tasks where id = any($1::uuid[])", [automationTaskIds])
         .catch(() => undefined);
     }
     if (pipelineIds.length > 0) {

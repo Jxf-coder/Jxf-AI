@@ -15,14 +15,23 @@ import {
 import { disableWebhook, rotateWebhookToken } from "@/lib/pipelines-webhook";
 import { decidePipelineGate } from "@/lib/pipeline-gates";
 import {
+  createAutomationTask,
+  deleteAutomationTask,
+  setAutomationTaskEnabled,
+  updateAutomationTask,
+  type AutomationTaskInput,
+} from "@/lib/automation";
+import {
   PipelineInputError,
   archivePipeline,
   createPipeline,
+  getPipelineRunDetail,
   publishPipeline,
   runPipeline,
   setPipelineArchiveFolder,
   setPipelineEnabled,
   type CreatePipelineInput,
+  type PipelineRunDetailView,
 } from "@/lib/pipelines";
 
 export interface PipelineActionResult {
@@ -114,6 +123,75 @@ export async function decidePipelineGateAction(
     };
   } catch (error) {
     return failure("decide_pipeline_gate", error);
+  }
+}
+
+export interface PipelineRunDetailResult extends PipelineActionResult {
+  detail?: PipelineRunDetailView | null;
+}
+
+/** 运行详情：参数快照、逐步状态、卡点、重试与产物 */
+export async function getPipelineRunDetailAction(
+  runId: string,
+): Promise<PipelineRunDetailResult> {
+  try {
+    const detail = await getPipelineRunDetail(await contextOf(), runId);
+    if (!detail) {
+      return { ok: false, message: "运行记录不存在或无权查看" };
+    }
+    return { ok: true, message: "", detail };
+  } catch (error) {
+    return failure("get_pipeline_run_detail", error);
+  }
+}
+
+export async function createAutomationTaskAction(
+  input: AutomationTaskInput,
+): Promise<PipelineActionResult> {
+  try {
+    await createAutomationTask(await contextOf(), input);
+    revalidatePath("/pipelines");
+    return { ok: true, message: "定时任务已创建；到点后由 runner 派发" };
+  } catch (error) {
+    return failure("create_automation_task", error);
+  }
+}
+
+export async function updateAutomationTaskAction(
+  taskId: string,
+  input: AutomationTaskInput,
+): Promise<PipelineActionResult> {
+  try {
+    await updateAutomationTask(await contextOf(), taskId, input);
+    revalidatePath("/pipelines");
+    return { ok: true, message: "定时任务已更新" };
+  } catch (error) {
+    return failure("update_automation_task", error);
+  }
+}
+
+export async function toggleAutomationTaskAction(
+  taskId: string,
+  enabled: boolean,
+): Promise<PipelineActionResult> {
+  try {
+    await setAutomationTaskEnabled(await contextOf(), taskId, enabled);
+    revalidatePath("/pipelines");
+    return { ok: true, message: enabled ? "定时任务已启用" : "定时任务已停用" };
+  } catch (error) {
+    return failure("toggle_automation_task", error);
+  }
+}
+
+export async function deleteAutomationTaskAction(
+  taskId: string,
+): Promise<PipelineActionResult> {
+  try {
+    await deleteAutomationTask(await contextOf(), taskId);
+    revalidatePath("/pipelines");
+    return { ok: true, message: "定时任务已删除，历史工作项保留" };
+  } catch (error) {
+    return failure("delete_automation_task", error);
   }
 }
 

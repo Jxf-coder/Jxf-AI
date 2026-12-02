@@ -74,6 +74,11 @@ export interface PipelineFailureLike {
   runId?: string | null;
 }
 
+export interface AutomationFailureLike {
+  taskName: string;
+  error: string | null;
+}
+
 export interface MailUnrepliedItem {
   subject: string;
   fromAddr: string;
@@ -212,6 +217,31 @@ export function buildPipelineFailure(input: PipelineFailureLike): NotificationCo
       ...fields.map((field) => `${field.label}：${field.value}`),
       "",
       "后续步骤已停止；已派出的任务与交付物保留。可在「自动化」页查看运行记录。",
+      "",
+      "此消息由系统自动发送，请勿直接回复。",
+    ]),
+  };
+}
+
+export function buildAutomationFailure(input: AutomationFailureLike): NotificationContent {
+  const summary = `定时任务执行失败：「${input.taskName}」。`;
+  const fields: NotificationField[] = [
+    { label: "任务名称", value: input.taskName },
+    { label: "错误信息", value: input.error ?? "—" },
+  ];
+  return {
+    event: "pipeline",
+    title: `定时任务失败：${input.taskName}`,
+    severity: "error",
+    summary,
+    fields,
+    path: "/pipelines",
+    text: joinText([
+      summary,
+      "",
+      ...fields.map((field) => `${field.label}：${field.value}`),
+      "",
+      "本轮不会重试；任务会在下一个间隔继续触发。可在「自动化」页检查任务与提示词。",
       "",
       "此消息由系统自动发送，请勿直接回复。",
     ]),

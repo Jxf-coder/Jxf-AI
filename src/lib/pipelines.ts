@@ -778,6 +778,212 @@ export async function runPipeline(
   };
 }
 
+export interface PipelineRunStepDetail {
+  index: number;
+  title: string;
+  aiEmployeeName: string;
+  optional: boolean;
+  gate: PipelineStepGate;
+  onFailure: PipelineStepFailure;
+  maxAttempts: number;
+  /** 已派出的工作项；null = 尚未派发 */
+  workItemId: string | null;
+  /** 工作项状态；null = 尚未派发 */
+  workItemStatus: string | null;
+  /** 已完成的退避重试次数 */
+  attempts: number;
+  /** 该步骤最近一条卡点状态；null = 无卡点 */
+  gateStatus: string | null;
+  gateNote: string | null;
+  /** 交付文本（截断展示） */
+  deliverable: string | null;
+  skipped: boolean;
+}
+
+export interface PipelineRunDetailView {
+  id: string;
+  pipelineId: string;
+  pipelineName: string;
+  status: PipelineRunStatus;
+  triggerKind: PipelineTriggerKind;
+  triggerRef: string | null;
+  isPreview: boolean;
+  params: Record<string, unknown>;
+  failedStep: string | null;
+  skippedSteps: string[];
+  blockedStepIndex: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+  steps: PipelineRunStepDetail[];
+}
+
+interface RunDetailRow {
+  id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  steps: PipelineStep[] | null;
+  work_item_ids: string[] | null;
+  params: unknown;
+  trigger_kind: string;
+  trigger_ref: string | null;
+  is_preview: boolean;
+  failed_step: string | null;
+  skipped_steps: string[] | null;
+  blocked_step_index: number | null;
+  next_step_index: number;
+  step_attempts: unknown;
+  created_at: Date;
+  finished_at: Date | null;
+}
+
+interface RunItemRow {
+  id: string;
+  status: string;
+  text: string | null;
+}
+
+interface RunGateRow {
+  step_index: number;
+  status: string;
+  note: string | null;
+}
+
+/** 运行详情：参数快照、逐步状态、卡点、重试与产物；可见范围由 pipeline_runs RLS 裁剪 */
+export async function getPipelineRunDetail(
+  context: UserContext,
+  runId: string,
+): Promise<PipelineRunDetailView | null> {
+  return withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "pipeline:use", departmentResource(context));
+    const { rows } = await client.query<RunDetailRow>(
+      `select r.id, r.pipeline_id, p.name as pipeline_name, p.steps,
+              r.work_item_ids, r.params, r.trigger_kind, r.trigger_ref, r.is_preview,
+              r.failed_step, r.skipped_steps, r.blocked_step_index, r.next_step_index,
+              r.step_attempts, r.created_at, r.finished_at
+         from pipeline_runs r
+         join pipelines p on p.id = r.pipeline_id
+        where r.id = $1 and r.tenant_id = $2`,
+      [runId, context.tenantId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return null;
+    }
+
+    const steps = Array.isArray(row.steps) ? row.steps : [];
+    const workItemIds = row.work_item_ids ?? [];
+    const itemResult =
+      workItemIds.length > 0
+        ? await client.query<RunItemRow>(
+            `select id, status, deliverable->>'text' as text from work_items where id = any($1::uuid[])`,
+            [workItemIds],
+          )
+        : { rows: [] as RunItemRow[] };
+    const itemsById = new Map(itemResult.rows.map((item) => [item.id, item]));
+
+    const gateResult = await client.query<RunGateRow>(
+      `select step_index, status, note
+         from pipeline_run_gates
+        where pipeline_run_id = $1
+        order by requested_at desc`,
+      [runId],
+    );
+    // 每个步骤只取最近一条卡点
+    const gateByStep = new Map<number, RunGateRow>();
+    for (const gate of gateResult.rows) {
+      if (!gateByStep.has(gate.step_index)) {
+        gateByStep.set(gate.step_index, gate);
+      }
+    }
+
+    const attempts =
+      row.step_attempts !== null &&
+      typeof row.step_attempts === "object" &&
+      !Array.isArray(row.step_attempts)
+        ? (row.step_attempts as Record<string, unknown>)
+        : {};
+    const skippedSteps = row.skipped_steps ?? [];
+
+    let active = 0;
+    let review = 0;
+    let done = 0;
+    let failed = 0;
+    for (const item of itemsById.values()) {
+      if (item.status === "queued" || item.status === "running") {
+        active += 1;
+      } else if (item.status === "waiting_review") {
+        review += 1;
+      } else if (item.status === "done") {
+        done += 1;
+      } else if (["failed", "cancelled", "returned"].includes(item.status)) {
+        failed += 1;
+      }
+    }
+    const pendingGate = gateResult.rows.some((gate) => gate.status === "pending");
+    const status = runStatus({
+      id: row.id,
+      pipeline_id: row.pipeline_id,
+      pipeline_name: row.pipeline_name,
+      work_item_ids: workItemIds,
+      failed_step: row.failed_step,
+      skipped_steps: skippedSteps,
+      trigger_kind: row.trigger_kind,
+      trigger_ref: row.trigger_ref,
+      is_preview: row.is_preview,
+      created_at: row.created_at,
+      finished_at: row.finished_at,
+      next_step_index: row.next_step_index,
+      step_count: steps.length,
+      blocked_step_index: row.blocked_step_index,
+      pending_gate_count: pendingGate ? 1 : 0,
+      pending_gate_step: null,
+      active_count: active,
+      review_count: review,
+      done_count: done,
+      failed_count: failed,
+    });
+
+    return {
+      id: row.id,
+      pipelineId: row.pipeline_id,
+      pipelineName: row.pipeline_name,
+      status,
+      triggerKind: toTriggerKind(row.trigger_kind),
+      triggerRef: row.trigger_ref,
+      isPreview: Boolean(row.is_preview),
+      params: normalizeRunParams(row.params),
+      failedStep: row.failed_step,
+      skippedSteps,
+      blockedStepIndex: row.blocked_step_index,
+      createdAt: row.created_at.toISOString(),
+      finishedAt: row.finished_at ? row.finished_at.toISOString() : null,
+      steps: steps.map((step, index) => {
+        const itemId = workItemIds[index] ?? null;
+        const item = itemId ? itemsById.get(itemId) : undefined;
+        const gate = gateByStep.get(index);
+        const attempt = attempts[String(index)];
+        return {
+          index,
+          title: step.title,
+          aiEmployeeName: step.aiEmployeeName,
+          optional: step.optional === true,
+          gate: step.gate === "manual" ? "manual" : "none",
+          onFailure:
+            step.onFailure === "continue" || step.onFailure === "retry" ? step.onFailure : "stop",
+          maxAttempts: step.maxAttempts ?? 1,
+          workItemId: itemId,
+          workItemStatus: item?.status ?? null,
+          attempts: typeof attempt === "number" ? attempt : 0,
+          gateStatus: gate?.status ?? null,
+          gateNote: gate?.note ?? null,
+          deliverable: item?.text ? item.text.slice(0, 2000) : null,
+          skipped: skippedSteps.includes(step.title),
+        };
+      }),
+    };
+  });
+}
+
 export async function listPipelineRuns(
   context: UserContext,
   limit = 10,

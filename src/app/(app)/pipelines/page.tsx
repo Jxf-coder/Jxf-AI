@@ -9,6 +9,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { Alert } from "@/components/ui/alert";
 import { listAiEmployees } from "@/lib/ai-employees";
+import { listAutomationTasks } from "@/lib/automation";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { PIPELINE_EVENT_LABELS, PIPELINE_EVENT_TYPES } from "@/lib/pipeline-events";
@@ -65,11 +66,11 @@ export default async function PipelinesPage() {
     );
   }
 
-  const [pipelines, runs, employees] = await Promise.all([
-    listPipelines(context),
-    listPipelineRuns(context),
-    listAiEmployees(context),
-  ]);
+  // 取数保持顺序 await，不在同一上下文连接内并发
+  const pipelines = await listPipelines(context);
+  const runs = await listPipelineRuns(context);
+  const employees = await listAiEmployees(context);
+  const automationTasks = await listAutomationTasks(context);
 
   return (
     <section className={pageWrap}>
@@ -82,6 +83,7 @@ export default async function PipelinesPage() {
             .filter((employee) => employee.status === "active")
             .map((employee) => ({ id: employee.id, name: employee.name }))}
           canManage={canManage}
+          automationTasks={automationTasks}
           eventOptions={PIPELINE_EVENT_TYPES.map((value) => ({
             value,
             label: PIPELINE_EVENT_LABELS[value],

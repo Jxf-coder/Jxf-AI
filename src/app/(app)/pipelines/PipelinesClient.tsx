@@ -21,9 +21,12 @@ import {
 } from "@/components/knowledge/tokens";
 import { Select } from "@/components/ui/select";
 import { TABLE_PRESET_CLASS } from "@/components/ui/table";
+import type { AutomationTaskView } from "@/lib/automation";
 import type { PipelineRunStatus, PipelineRunView, PipelineView } from "@/lib/pipelines";
 import { ARCHIVE_FOLDERS, folderLabel } from "@/lib/knowledge/folders";
 
+import { AutomationTasksPanel } from "./AutomationTasksPanel";
+import { PipelineRunDetailDialog } from "./PipelineRunDetailDialog";
 import {
   archivePipelineAction,
   createPipelineAction,
@@ -52,6 +55,7 @@ interface PipelinesClientProps {
   runs: PipelineRunView[];
   employees: EmployeeOption[];
   canManage: boolean;
+  automationTasks: AutomationTaskView[];
   eventOptions: EventOption[];
 }
 
@@ -114,9 +118,12 @@ export function PipelinesClient({
   runs,
   employees,
   canManage,
+  automationTasks,
   eventOptions,
 }: PipelinesClientProps) {
   const router = useRouter();
+  const [tab, setTab] = useState<"pipelines" | "automation">("pipelines");
+  const [detailRunId, setDetailRunId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -334,6 +341,30 @@ export function PipelinesClient({
     <>
       {message ? <Alert variant="inline" tone={message.tone}>{message.text}</Alert> : null}
 
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className={`${tab === "pipelines" ? btnBlue : btnGhost} !px-3 !py-1 text-[12px]`}
+          onClick={() => setTab("pipelines")}
+        >
+          流程应用
+        </button>
+        <button
+          type="button"
+          className={`${tab === "automation" ? btnBlue : btnGhost} !px-3 !py-1 text-[12px]`}
+          onClick={() => setTab("automation")}
+        >
+          定时任务{automationTasks.length > 0 ? `（${automationTasks.length}）` : ""}
+        </button>
+      </div>
+
+      {tab === "automation" ? (
+        <AutomationTasksPanel
+          tasks={automationTasks}
+          employees={employees}
+          canManage={canManage}
+        />
+      ) : (
       <SectionCard
         title="产线定义"
         desc="一步一个任务：选员工、写清目标与交付要求。运行只派第一步，上一步完成后由 runner 自动推进下一步；可用 {{previous}} 引用上一步交付。"
@@ -736,6 +767,7 @@ export function PipelinesClient({
           </ul>
         )}
       </SectionCard>
+      )}
 
       <SectionCard
         title="运行记录"
@@ -755,6 +787,7 @@ export function PipelinesClient({
                   <th>进度</th>
                   <th>失败 / 跳过</th>
                   <th>发起时间</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -786,6 +819,15 @@ export function PipelinesClient({
                       {run.skippedSteps.length > 0 ? ` · 跳过：${run.skippedSteps.join("、")}` : ""}
                     </td>
                     <td className="mono">{formatTime(run.createdAt)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className={`${linkBtn} text-[11px]`}
+                        onClick={() => setDetailRunId(run.id)}
+                      >
+                        详情
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -800,6 +842,11 @@ export function PipelinesClient({
           查看任务与验收交付物。
         </p>
       </SectionCard>
+
+      <PipelineRunDetailDialog
+        runId={detailRunId}
+        onClose={() => setDetailRunId(null)}
+      />
 
       <PipelineRunDialog
         key={runTarget?.pipeline.id ?? "none"}
