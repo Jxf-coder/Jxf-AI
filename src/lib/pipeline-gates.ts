@@ -10,6 +10,8 @@
 
 import { auditInTx } from "@/lib/audit";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
+import { createPipelineReflection } from "@/lib/employee-reflections";
+import { errorMessage, log } from "@/lib/logger";
 import { requireContextPermission } from "@/lib/permissions/server";
 import type { PermissionResource } from "@/types/permission";
 
@@ -101,6 +103,9 @@ interface GateDecisionRow {
   id: string;
   status: string;
   pipeline_run_id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  steps: unknown;
   step_index: number;
   step_title: string;
   department_id: string;
@@ -124,9 +129,11 @@ export async function decidePipelineGate(
     await requireContextPermission(client, context, "pipeline:use", departmentResource(context));
     const { rows } = await client.query<GateDecisionRow>(
       `select g.id, g.status, g.pipeline_run_id, g.step_index, g.step_title,
-              g.department_id, r.finished_at
+              g.department_id, r.finished_at,
+              p.id as pipeline_id, p.name as pipeline_name, p.steps
          from pipeline_run_gates g
          join pipeline_runs r on r.id = g.pipeline_run_id
+         join pipelines p on p.id = r.pipeline_id
         where g.id = $1 and g.tenant_id = $2`,
       [gateId, context.tenantId],
     );
@@ -160,5 +167,36 @@ export async function decidePipelineGate(
         note: trimmed || null,
       },
     });
+
+    // 驳回后为执行该步骤的员工生成反思草稿；失败不影响裁决本身
+    if (decision === "reject") {
+      const steps = Array.isArray(gate.steps) ? gate.steps : [];
+      const step = steps[gate.step_index] as { aiEmployeeId?: unknown } | undefined;
+      const employeeId = typeof step?.aiEmployeeId === "string" ? step.aiEmployeeId : null;
+      if (employeeId) {
+        await client.query("savepoint gate_reflection");
+        try {
+          await createPipelineReflection(client, {
+            tenantId: context.tenantId,
+            departmentId: gate.department_id,
+            employeeId,
+            runId: gate.pipeline_run_id,
+            pipelineId: gate.pipeline_id,
+            pipelineName: gate.pipeline_name,
+            stepIndex: gate.step_index,
+            stepTitle: gate.step_title,
+            reason: "卡点驳回",
+            createdBy: context.userId,
+          });
+          await client.query("release savepoint gate_reflection");
+        } catch (caught) {
+          await client.query("rollback to savepoint gate_reflection");
+          log("warn", "gate_reflection_failed", {
+            gate_id: gateId,
+            error: errorMessage(caught),
+          });
+        }
+      }
+    }
   });
 }

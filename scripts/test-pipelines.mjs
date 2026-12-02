@@ -29,6 +29,7 @@ import {
   sweepAutomationTasks,
   updateAutomationTask,
 } from "../src/lib/automation.ts";
+import { listEmployeeAssets } from "../src/lib/employee-assets.ts";
 import { capturePipelineRunExperience } from "../src/lib/knowledge/experience/collectors.ts";
 import { archivePipelineRunDeliverables } from "../src/lib/knowledge/pipeline-archive.ts";
 import { reviewWorkItem } from "../src/lib/work-items.ts";
@@ -561,6 +562,18 @@ async function main() {
     await finishWorkItem(owner, strictRun.workItemIds[0], "failed");
     const stopped = await advancePipelineRuns(owner, hooks, { runIds: [strictRun.runId] });
     check("非可选步骤失败即停止", stopped[0]?.action === "failed");
+    const failureReflections = await listEmployeeAssets(l1, employeeId);
+    check(
+      "失败运行自动生成员工反思草稿",
+      failureReflections.some(
+        (asset) =>
+          asset.kind === "reflection" &&
+          asset.status === "draft" &&
+          asset.sourceType === "pipeline_run" &&
+          asset.sourceId === strictRun.runId,
+      ),
+      JSON.stringify(failureReflections.map((asset) => asset.title)),
+    );
     const strictRow = await owner.query(
       "select failed_step, finished_at, next_step_index from pipeline_runs where id = $1",
       [strictRun.runId],
@@ -1001,6 +1014,18 @@ async function main() {
       (rejectedRunRow.rows[0]?.work_item_ids ?? []).length === 1,
       String((rejectedRunRow.rows[0]?.work_item_ids ?? []).length),
     );
+    const gateReflections = await listEmployeeAssets(l1, employeeId);
+    check(
+      "驳回卡点自动生成员工反思草稿",
+      gateReflections.some(
+        (asset) =>
+          asset.kind === "reflection" &&
+          asset.sourceType === "pipeline_run" &&
+          asset.sourceId === gatedRun.runId &&
+          asset.title.includes("卡点驳回"),
+      ),
+      JSON.stringify(gateReflections.map((asset) => asset.title)),
+    );
 
     // 失败退避重试：单步产线，最多 2 次，退避 1 小时
     const retryTitle = `重试步骤 ${stamp}`;
@@ -1275,6 +1300,16 @@ async function main() {
       await owner.query("delete from pipelines where id = any($1::uuid[])", [pipelineIds]).catch(() => undefined);
     }
     if (employeeId) {
+      // 反思草稿随员工级联删除，先清掉其审计留痕
+      const assetRows = await owner
+        .query("select id from employee_assets where employee_id = $1", [employeeId])
+        .catch(() => ({ rows: [] }));
+      const assetIds = assetRows.rows.map((row) => row.id);
+      if (assetIds.length > 0) {
+        await owner
+          .query("delete from audit_events where target_id = any($1::uuid[])", [assetIds])
+          .catch(() => undefined);
+      }
       await owner.query("delete from ai_employee_grants where ai_employee_id = $1", [employeeId]).catch(() => undefined);
       await owner.query("delete from ai_employees where id = $1", [employeeId]).catch(() => undefined);
     }

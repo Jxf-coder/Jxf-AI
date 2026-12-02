@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -244,6 +245,14 @@ export function EmployeeEvolutionPanel({
                   ) : null}
                   {asset.status !== "archived" ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {asset.sourceType === "knowledge_card" && asset.sourceId ? (
+                        <Link
+                          className={`${linkBtn} text-[11px]`}
+                          href={`/knowledge?tab=cards&card=${asset.sourceId}`}
+                        >
+                          查看知识卡原文
+                        </Link>
+                      ) : null}
                       {canPromote && (asset.status === "draft" || asset.status === "pending") ? (
                         <button
                           type="button"

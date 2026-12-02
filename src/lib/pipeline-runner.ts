@@ -12,8 +12,9 @@
 
 import type { Client } from "pg";
 
-import { errorMessage } from "@/lib/logger";
+import { errorMessage, log } from "@/lib/logger";
 import type { UserContext } from "@/lib/db/user-context";
+import { createPipelineReflection } from "@/lib/employee-reflections";
 import { capturePipelineRunExperienceSafe } from "@/lib/knowledge/experience/collectors";
 import { archivePipelineRunDeliverablesSafe } from "@/lib/knowledge/pipeline-archive";
 import { assignWork } from "@/lib/work-items";
@@ -76,17 +77,79 @@ export function applyPrevious(brief: string, previousText: string | null): strin
   return brief.split(PREVIOUS_TOKEN).join(clipped).slice(0, 4000);
 }
 
-async function markFinished(owner: Client, runId: string, failedStep: string | null): Promise<void> {
+interface FinishTarget {
+  id: string;
+  tenant_id: string;
+  department_id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  actor_id: string | null;
+}
+
+interface FailedStepRow {
+  employee_id: string | null;
+  step_index: number;
+}
+
+/** 失败步骤 → 反思草稿：只落结构化模板，不复制交付物；失败不影响收口 */
+async function recordFailureReflection(
+  owner: Client,
+  row: FinishTarget,
+  failedStep: string,
+): Promise<void> {
+  try {
+    const { rows } = await owner.query<FailedStepRow>(
+      `select s.value->>'aiEmployeeId' as employee_id, (s.ord - 1)::int as step_index
+         from pipelines p
+         cross join lateral jsonb_array_elements(coalesce(p.steps, '[]'::jsonb))
+           with ordinality as s(value, ord)
+        where p.id = $1 and s.value->>'title' = $2
+        limit 1`,
+      [row.pipeline_id, failedStep],
+    );
+    const employeeId = rows[0]?.employee_id ?? null;
+    if (!employeeId) {
+      return;
+    }
+    await createPipelineReflection(owner, {
+      tenantId: row.tenant_id,
+      departmentId: row.department_id,
+      employeeId,
+      runId: row.id,
+      pipelineId: row.pipeline_id,
+      pipelineName: row.pipeline_name,
+      stepIndex: rows[0]?.step_index ?? 0,
+      stepTitle: failedStep,
+      reason: "执行失败",
+      createdBy: row.actor_id,
+    });
+  } catch (caught) {
+    log("warn", "pipeline_reflection_failed", {
+      run_id: row.id,
+      step: failedStep,
+      error: errorMessage(caught),
+    });
+  }
+}
+
+async function markFinished(
+  owner: Client,
+  row: FinishTarget,
+  failedStep: string | null,
+): Promise<void> {
   await owner.query(
     `update pipeline_runs
         set failed_step = $2, finished_at = now()
       where id = $1`,
-    [runId, failedStep],
+    [row.id, failedStep],
   );
+  if (failedStep) {
+    await recordFailureReflection(owner, row, failedStep);
+  }
   // 终态入队经验（失败 / 部分失败才产 job）；采集失败不影响产线收口
-  await capturePipelineRunExperienceSafe(owner, runId);
+  await capturePipelineRunExperienceSafe(owner, row.id);
   // 产线声明了归档目录时，把交付物强制归档成待确认卡片
-  await archivePipelineRunDeliverablesSafe(owner, runId);
+  await archivePipelineRunDeliverablesSafe(owner, row.id);
 }
 
 async function loadWorkItem(owner: Client, workItemId: string): Promise<WorkItemState | null> {
@@ -288,7 +351,7 @@ export async function advancePipelineRuns(
     };
 
     if (steps.length === 0) {
-      await markFinished(owner, row.id, null);
+      await markFinished(owner, row, null);
       outcomes.push({ ...base, action: "completed", step: null, failedStep: null, error: null });
       continue;
     }
@@ -335,7 +398,7 @@ export async function advancePipelineRuns(
             continue;
           }
         }
-        await markFinished(owner, row.id, null);
+        await markFinished(owner, row, null);
         outcomes.push({ ...base, action: "completed", step: null, failedStep: null, error: null });
       } else {
         outcomes.push({
@@ -358,7 +421,7 @@ export async function advancePipelineRuns(
       currentStep = steps[nextIndex - 1];
       const lastWorkItemId = row.work_item_ids?.[nextIndex - 1];
       if (!lastWorkItemId) {
-        await markFinished(owner, row.id, currentStep.title);
+        await markFinished(owner, row, currentStep.title);
         outcomes.push({
           ...base,
           action: "failed",
@@ -371,7 +434,7 @@ export async function advancePipelineRuns(
 
       state = await loadWorkItem(owner, lastWorkItemId);
       if (!state) {
-        await markFinished(owner, row.id, currentStep.title);
+        await markFinished(owner, row, currentStep.title);
         outcomes.push({
           ...base,
           action: "failed",
@@ -405,7 +468,7 @@ export async function advancePipelineRuns(
           });
           continue;
         }
-        await markFinished(owner, row.id, currentStep.title);
+        await markFinished(owner, row, currentStep.title);
         outcomes.push({
           ...base,
           action: "failed",
@@ -428,7 +491,7 @@ export async function advancePipelineRuns(
     if (nextStep.gate === "manual") {
       const gateStatus = await loadGateStatus(owner, row.id, nextIndex);
       if (gateStatus === "rejected") {
-        await markFinished(owner, row.id, nextStep.title);
+        await markFinished(owner, row, nextStep.title);
         outcomes.push({
           ...base,
           action: "failed",
@@ -452,7 +515,7 @@ export async function advancePipelineRuns(
     }
 
     if (!row.actor_id) {
-      await markFinished(owner, row.id, nextStep.title);
+      await markFinished(owner, row, nextStep.title);
       outcomes.push({
         ...base,
         action: "failed",
@@ -481,7 +544,7 @@ export async function advancePipelineRuns(
       workItemId = assigned.workItemId;
     } catch (caught) {
       const message = errorMessage(caught);
-      await markFinished(owner, row.id, nextStep.title);
+      await markFinished(owner, row, nextStep.title);
       outcomes.push({
         ...base,
         action: "failed",
