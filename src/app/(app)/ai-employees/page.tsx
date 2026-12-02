@@ -12,8 +12,11 @@ import {
   loadAiEmployee,
 } from "@/lib/ai-employees";
 import { requireSession } from "@/lib/auth/session";
-import { resolveUserContext } from "@/lib/db/user-context";
+import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
+import { listEmployeeAssets } from "@/lib/employee-assets";
+import { listEmployeeReports } from "@/lib/employee-reports";
 import { listMcpToolOptions } from "@/lib/mcp/connectors";
+import { resolveContextPermissions } from "@/lib/permissions/server";
 import { listSkillOptions } from "@/lib/skills";
 import { canAssignWork, listWorkItems } from "@/lib/work-items";
 
@@ -42,6 +45,17 @@ export default async function AiEmployeesPage({
     canManage ? listSkillOptions(context).catch(() => []) : Promise.resolve([]),
   ]);
 
+  const employeeAssets = selectedId ? await listEmployeeAssets(context, selectedId) : [];
+  const employeeReports = selectedId ? await listEmployeeReports(context, selectedId) : [];
+  const canPromoteAsset = await withUserContext(context, async (client) => {
+    try {
+      const permissions = await resolveContextPermissions(client, context);
+      return context.accessLevel === "L1" || permissions.grants.has("knowledge:confirm");
+    } catch {
+      return context.accessLevel === "L1";
+    }
+  });
+
   return (
     <section className={pageWrap}>
       <header className={headerRow}>
@@ -60,6 +74,9 @@ export default async function AiEmployeesPage({
         detail={detail}
         candidates={candidates}
         workItems={workItems}
+        employeeAssets={employeeAssets}
+        employeeReports={employeeReports}
+        canPromoteAsset={canPromoteAsset}
         mcpTools={mcpTools}
         skillOptions={skillOptions}
         accessLevel={context.accessLevel}

@@ -23,10 +23,13 @@ import {
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Select } from "@/components/ui/select";
 import type { AiEmployeeDetail, AiEmployeeGrantCandidates, AiEmployeeStatus, AiEmployeeView } from "@/lib/ai-employees";
+import type { EmployeeAssetView } from "@/lib/employee-assets";
+import type { EmployeeReportView } from "@/lib/employee-reports";
 import type { McpToolOptionView } from "@/lib/mcp/connectors";
 import type { SkillOptionView } from "@/lib/skills";
 import type { WorkItemView, WorkPriority } from "@/lib/work-items";
 
+import { EmployeeEvolutionPanel } from "./EmployeeEvolutionPanel";
 import {
   assignWorkAction,
   createAiEmployeeAction,
@@ -215,6 +218,9 @@ interface AiEmployeesClientProps {
   detail: AiEmployeeDetail | null;
   candidates: AiEmployeeGrantCandidates | null;
   workItems: WorkItemView[];
+  employeeAssets: EmployeeAssetView[];
+  employeeReports: EmployeeReportView[];
+  canPromoteAsset: boolean;
   mcpTools: McpToolOptionView[];
   skillOptions: SkillOptionView[];
   accessLevel: string | null;
@@ -233,6 +239,9 @@ export function AiEmployeesClient({
   detail,
   candidates,
   workItems,
+  employeeAssets,
+  employeeReports,
+  canPromoteAsset,
   mcpTools,
   skillOptions,
   accessLevel,
@@ -1080,6 +1089,13 @@ export function AiEmployeesClient({
                 </p>
               </div>
             ) : null}
+
+            <EmployeeEvolutionPanel
+              employeeId={detail.id}
+              assets={employeeAssets}
+              reports={employeeReports}
+              canPromote={canPromoteAsset}
+            />
 
             <p className={`${meta} mt-4`}>
               AI 员工自身不携带数据权限，运行时继承派发者的部门上下文；交付物必须人工验收后才算完成。
