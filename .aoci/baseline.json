@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-02T14:33:29Z",
+  "updated_at": "2026-12-02T15:46:21Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "5c72327d932728fb678a9dfe5005c0bbc47eab1262fd929fb7ec2354204c51fc",
-      "size": 457558,
-      "normalized_sha256": "5c72327d932728fb678a9dfe5005c0bbc47eab1262fd929fb7ec2354204c51fc"
+      "sha256": "fe1b5784bc1754744c48e0aec54c5f50d8d743f67f9f174052c133f637dcefdd",
+      "size": 457596,
+      "normalized_sha256": "fe1b5784bc1754744c48e0aec54c5f50d8d743f67f9f174052c133f637dcefdd"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -5584,9 +5584,9 @@
     },
     "src/lib/pipeline-runner.ts": {
       "role": "index",
-      "sha256": "05f152f072fdc70973fd7444ae62dab96cf363fa8a157ec9e16573471d222a8c",
-      "size": 20495,
-      "normalized_sha256": "05f152f072fdc70973fd7444ae62dab96cf363fa8a157ec9e16573471d222a8c"
+      "sha256": "a6fbfd4a5b43404b4f4d54b4fdbb4660e55cad0f2951db355a55308a60b5440a",
+      "size": 21658,
+      "normalized_sha256": "a6fbfd4a5b43404b4f4d54b4fdbb4660e55cad0f2951db355a55308a60b5440a"
     },
     "src/lib/pipelines-params.ts": {
       "role": "index",
@@ -5929,6 +5929,12 @@
       "sha256": "7abb1c76d84baa0839ff391fab97750c73e3129410ba423354be579446cc3d2c",
       "size": 4355,
       "normalized_sha256": "7abb1c76d84baa0839ff391fab97750c73e3129410ba423354be579446cc3d2c"
+    },
+    "tests/e2e/pipeline-evolution.spec.ts": {
+      "role": "observe",
+      "sha256": "9b51f198844bfb247ba7bde3e0383489a078ca9b96d971e896c723afc6fcb6d9",
+      "size": 5411,
+      "normalized_sha256": "9b51f198844bfb247ba7bde3e0383489a078ca9b96d971e896c723afc6fcb6d9"
     },
     "tests/e2e/reminders.spec.ts": {
       "role": "observe",
