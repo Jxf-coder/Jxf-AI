@@ -827,6 +827,13 @@
       "when": 1798056000000,
       "tag": "0117_mcp_headers_from",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1798142400000,
+      "tag": "0118_skill_contracts",
+      "breakpoints": true
     }
   ]
 }

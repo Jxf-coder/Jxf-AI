@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-02T07:43:33Z",
+  "updated_at": "2026-12-02T11:47:07Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "063da780acae518d419e0ae63f216c12510cec84c1b8dec16b22b8fcca950c69",
-      "size": 438899,
-      "normalized_sha256": "063da780acae518d419e0ae63f216c12510cec84c1b8dec16b22b8fcca950c69"
+      "sha256": "af2abaf5927496f5efdad710c0d9c88b5a0d813c9f541f4859b770aa4d44a790",
+      "size": 444858,
+      "normalized_sha256": "af2abaf5927496f5efdad710c0d9c88b5a0d813c9f541f4859b770aa4d44a790"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -932,6 +932,12 @@
       "size": 810,
       "normalized_sha256": "bd11953ea5b68e768e9325e0eaa85b63d828bf8d7835b51585b56782ab4a54f2"
     },
+    "db/migrations/0118_skill_contracts.sql": {
+      "role": "index",
+      "sha256": "7e175251fcabcdac7414247896e7354553c226263ec2b0999b1396b08d6b20b4",
+      "size": 5539,
+      "normalized_sha256": "7e175251fcabcdac7414247896e7354553c226263ec2b0999b1396b08d6b20b4"
+    },
     "db/migrations/meta/0001_snapshot.json": {
       "role": "index",
       "sha256": "b43b8b347200a1fd70721cd4718b8cdbd08217428b186389ba78cec50d96a7df",
@@ -1030,9 +1036,9 @@
     },
     "db/migrations/meta/_journal.json": {
       "role": "index",
-      "sha256": "e09458138746b327f8bdaaa9e76a461be9719cb348d040d0aee6fea4af4f8fe4",
-      "size": 17361,
-      "normalized_sha256": "e09458138746b327f8bdaaa9e76a461be9719cb348d040d0aee6fea4af4f8fe4"
+      "sha256": "cdb4c5ec52395c7588d8a9de7b39b1bafefb7f0346084f6ca9c1b5a76ef61e7b",
+      "size": 17506,
+      "normalized_sha256": "cdb4c5ec52395c7588d8a9de7b39b1bafefb7f0346084f6ca9c1b5a76ef61e7b"
     },
     "db/ops/aoci-evidence-visibility.sql": {
       "role": "index",
@@ -1604,6 +1610,12 @@
       "size": 2655,
       "normalized_sha256": "482a519f129bf84fa9922e76ce3e95cb56cd030b865aca3f5e44585d6828fa2c"
     },
+    "db/policies/090_skill_contracts_rls.sql": {
+      "role": "index",
+      "sha256": "9d2cf613aa7c3b8e466c0783f73cf469497a0cf4e2ce7ff92dcc86951585ddd3",
+      "size": 1973,
+      "normalized_sha256": "9d2cf613aa7c3b8e466c0783f73cf469497a0cf4e2ce7ff92dcc86951585ddd3"
+    },
     "db/schema/ai-employees.ts": {
       "role": "index",
       "sha256": "c43c25b332ee6b385fd80689e7b9d86e7b5ecfb3174a1737609e8df5b9e7791c",
@@ -1834,9 +1846,9 @@
     },
     "package.json": {
       "role": "index",
-      "sha256": "d94a93cb391f366795a93006333f84f648a5de02a909a2dbb578cec1277783ff",
-      "size": 6074,
-      "normalized_sha256": "d94a93cb391f366795a93006333f84f648a5de02a909a2dbb578cec1277783ff"
+      "sha256": "0bc12a5906827008993233d97f238294339defdb3603158315f98727f6b2ad0a",
+      "size": 6234,
+      "normalized_sha256": "0bc12a5906827008993233d97f238294339defdb3603158315f98727f6b2ad0a"
     },
     "playwright.config.ts": {
       "role": "index",
@@ -2120,11 +2132,23 @@
       "size": 2905,
       "normalized_sha256": "bca7ae4e50ac16cc1b96ff41620da917fb75d1a6efea3378885f975986ba793d"
     },
+    "scripts/test-skill-contracts.mjs": {
+      "role": "index",
+      "sha256": "0ba2675c853b228361856ed2869a74abea05898100be7058e4f317fd7e92c7c9",
+      "size": 8024,
+      "normalized_sha256": "0ba2675c853b228361856ed2869a74abea05898100be7058e4f317fd7e92c7c9"
+    },
+    "scripts/test-skill-package.mjs": {
+      "role": "index",
+      "sha256": "8a7c8eba0efa191bd3e04d6d4a8eb10aa16ce2a0723c64af684baf259095a0f7",
+      "size": 5036,
+      "normalized_sha256": "8a7c8eba0efa191bd3e04d6d4a8eb10aa16ce2a0723c64af684baf259095a0f7"
+    },
     "scripts/test-skills.mjs": {
       "role": "index",
-      "sha256": "393ded7214b56ca424a0a69517e3322cda65f35ececa078b849878311ecf6036",
-      "size": 13098,
-      "normalized_sha256": "393ded7214b56ca424a0a69517e3322cda65f35ececa078b849878311ecf6036"
+      "sha256": "3364dd47e060dd09ffef736ff5e27fd4cfe2cb98abe2ceb6a69ee3be7d2f44b9",
+      "size": 18219,
+      "normalized_sha256": "3364dd47e060dd09ffef736ff5e27fd4cfe2cb98abe2ceb6a69ee3be7d2f44b9"
     },
     "scripts/test-team-permission-view.mjs": {
       "role": "index",
@@ -4576,9 +4600,9 @@
     },
     "src/lib/audit/actions.ts": {
       "role": "index",
-      "sha256": "37a57bef243e2f750db32f5807dc21de0f1aeaef9cc8d09d62ca470eb303af83",
-      "size": 15584,
-      "normalized_sha256": "37a57bef243e2f750db32f5807dc21de0f1aeaef9cc8d09d62ca470eb303af83"
+      "sha256": "f044ee8999afc4ebe9584e28aa4d03a8ef0d0bc7773a4eb23300bce00ad5354e",
+      "size": 15811,
+      "normalized_sha256": "f044ee8999afc4ebe9584e28aa4d03a8ef0d0bc7773a4eb23300bce00ad5354e"
     },
     "src/lib/audit/labels.ts": {
       "role": "index",
@@ -4615,6 +4639,12 @@
       "sha256": "20e9ff8b9a8f9727e247c0e21ad3ac7aea6b78e0f3b04427b0a1725140c0724e",
       "size": 9006,
       "normalized_sha256": "20e9ff8b9a8f9727e247c0e21ad3ac7aea6b78e0f3b04427b0a1725140c0724e"
+    },
+    "src/lib/contracts/skills.ts": {
+      "role": "index",
+      "sha256": "b09248130b2370b9291c630308b705b456c340c98c9664672d6300e7531995d0",
+      "size": 704,
+      "normalized_sha256": "b09248130b2370b9291c630308b705b456c340c98c9664672d6300e7531995d0"
     },
     "src/lib/contracts/tools.ts": {
       "role": "index",
@@ -5584,15 +5614,27 @@
     },
     "src/lib/skills.ts": {
       "role": "index",
-      "sha256": "9a22f76ca41253194b6fb8c88e4d805f5166829f614da256d7b880c357cf083e",
-      "size": 22635,
-      "normalized_sha256": "9a22f76ca41253194b6fb8c88e4d805f5166829f614da256d7b880c357cf083e"
+      "sha256": "bc11f0d502ac74426b5e95fe14daaa7ae69f5934000ea2b55956983a8ba771e0",
+      "size": 16561,
+      "normalized_sha256": "bc11f0d502ac74426b5e95fe14daaa7ae69f5934000ea2b55956983a8ba771e0"
+    },
+    "src/lib/skills/contract.ts": {
+      "role": "index",
+      "sha256": "58ba95e878d232110e50417b402242e174dbc6139cd62e19d3e9b94e968843b3",
+      "size": 4668,
+      "normalized_sha256": "58ba95e878d232110e50417b402242e174dbc6139cd62e19d3e9b94e968843b3"
     },
     "src/lib/skills/distribute.ts": {
       "role": "index",
       "sha256": "c8b6111340a6c1de066dc0d1ea535d566c72fa2af7241e3d89aee85a9a055f7e",
       "size": 15577,
       "normalized_sha256": "c8b6111340a6c1de066dc0d1ea535d566c72fa2af7241e3d89aee85a9a055f7e"
+    },
+    "src/lib/skills/executor.ts": {
+      "role": "index",
+      "sha256": "55b8b760e370fbf4405b33818a582b5e5b5b1ea1e89e3754708c9e155ed9478b",
+      "size": 12713,
+      "normalized_sha256": "55b8b760e370fbf4405b33818a582b5e5b5b1ea1e89e3754708c9e155ed9478b"
     },
     "src/lib/skills/learning-sources.ts": {
       "role": "index",
@@ -5605,6 +5647,36 @@
       "sha256": "0e50a5af1db8a1108a58ac371bca9a99db9016f4ad4d68a56130219f9c95d4b9",
       "size": 27674,
       "normalized_sha256": "0e50a5af1db8a1108a58ac371bca9a99db9016f4ad4d68a56130219f9c95d4b9"
+    },
+    "src/lib/skills/package.ts": {
+      "role": "index",
+      "sha256": "07ebb0558f2e250dbf155240f5f74dec5269c587041300c921280b7d644f509b",
+      "size": 15880,
+      "normalized_sha256": "07ebb0558f2e250dbf155240f5f74dec5269c587041300c921280b7d644f509b"
+    },
+    "src/lib/skills/prompt.ts": {
+      "role": "index",
+      "sha256": "844a51dc54dd1a5127a2351b486785f9b66c249dff08b65422387049b7b32ac6",
+      "size": 2343,
+      "normalized_sha256": "844a51dc54dd1a5127a2351b486785f9b66c249dff08b65422387049b7b32ac6"
+    },
+    "src/lib/skills/schema.ts": {
+      "role": "index",
+      "sha256": "f716bbf6b8b65f71a13c1bd93f7e70be071bf3918fdb9f75ada5daecd9a1c7fb",
+      "size": 14206,
+      "normalized_sha256": "f716bbf6b8b65f71a13c1bd93f7e70be071bf3918fdb9f75ada5daecd9a1c7fb"
+    },
+    "src/lib/skills/shared.ts": {
+      "role": "index",
+      "sha256": "288d139d7b725df206673040140ca702458694f6b563a4d551591b2f45dc9fc7",
+      "size": 1449,
+      "normalized_sha256": "288d139d7b725df206673040140ca702458694f6b563a4d551591b2f45dc9fc7"
+    },
+    "src/lib/skills/versions.ts": {
+      "role": "index",
+      "sha256": "0c1d31996bcada15b467bb285c943ed93ab5fe40f2b9a019f0a4e42f8d357e1f",
+      "size": 12875,
+      "normalized_sha256": "0c1d31996bcada15b467bb285c943ed93ab5fe40f2b9a019f0a4e42f8d357e1f"
     },
     "src/lib/storage/keys.ts": {
       "role": "index",

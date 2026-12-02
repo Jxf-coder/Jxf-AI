@@ -43,6 +43,8 @@
     "test:notifications": "node --env-file=.env --import tsx scripts/test-notifications.mjs",
     "test:metrics": "node --env-file=.env scripts/test-metrics.mjs",
     "test:skills": "node --env-file=.env --import tsx scripts/test-skills.mjs",
+    "test:skill-contracts": "node --import tsx scripts/test-skill-contracts.mjs",
+    "test:skill-package": "node --import tsx scripts/test-skill-package.mjs",
     "test:experience": "node --import tsx --test src/lib/knowledge/experience/experience.test.ts",
     "test:approval-reason": "node --import tsx --test src/lib/crm/approval-reason.test.ts",
     "test:e2e": "playwright test",

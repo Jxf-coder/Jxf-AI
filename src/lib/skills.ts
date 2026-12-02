@@ -10,30 +10,31 @@
 
 import type { PoolClient } from "pg";
 
-import { chatCompletion } from "@/lib/ai/openai";
 import { auditInTx } from "@/lib/audit";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
-import { captureSkillRunExperience } from "@/lib/knowledge/experience/collectors";
-import { errorMessage, log } from "@/lib/logger";
+import { executeSkillRun } from "@/lib/skills/executor";
+import { MAX_PROMPT_INPUT } from "@/lib/skills/prompt";
+import {
+  SkillInputError,
+  departmentResource,
+  toSkillView,
+  type SkillStatus,
+  type SkillView,
+} from "@/lib/skills/shared";
+import {
+  publishSkillAfterEdit,
+  saveSkillDraft,
+  type SaveSkillDraftInput,
+} from "@/lib/skills/versions";
 import { requireContextPermission } from "@/lib/permissions/server";
-import type { PermissionResource } from "@/types/permission";
 
-export type SkillStatus = "active" | "draft" | "retired";
-export type SkillOrigin = "builtin" | "tenant";
-
-export interface SkillView {
-  id: string;
-  key: string;
-  name: string;
-  icon: string;
-  category: string;
-  summary: string;
-  hint: string;
-  status: SkillStatus;
-  origin: SkillOrigin;
-  version: number;
-  updatedAt: string;
-}
+export { buildSkillPrompt, summarizeSkillOutput } from "@/lib/skills/prompt";
+export {
+  SkillInputError,
+  type SkillOrigin,
+  type SkillStatus,
+  type SkillView,
+} from "@/lib/skills/shared";
 
 export interface SkillRunView {
   id: string;
@@ -62,31 +63,7 @@ export interface SkillOptionView {
   summary: string;
 }
 
-export class SkillInputError extends Error {}
-
 const DEFAULT_CATEGORY = "tool";
-const MAX_PROMPT_INPUT = 12_000;
-
-function departmentResource(context: UserContext): PermissionResource {
-  const departmentId = context.activeDepartmentId;
-  return { kind: "department", id: departmentId ?? undefined, departmentId };
-}
-
-function toSkillView(row: Record<string, unknown>): SkillView {
-  return {
-    id: String(row.id),
-    key: String(row.key),
-    name: String(row.name),
-    icon: String(row.icon ?? "🧩"),
-    category: String(row.category ?? DEFAULT_CATEGORY),
-    summary: String(row.summary ?? ""),
-    hint: String(row.hint ?? ""),
-    status: String(row.status ?? "active") as SkillStatus,
-    origin: String(row.origin ?? "builtin") as SkillOrigin,
-    version: Number(row.version ?? 1),
-    updatedAt: (row.updated_at as Date | null)?.toISOString() ?? new Date().toISOString(),
-  };
-}
 
 function toRunView(row: Record<string, unknown>): SkillRunView {
   return {
@@ -255,6 +232,25 @@ export async function createSkill(context: UserContext, input: CreateSkillInput)
         context.userId,
       ],
     );
+    await client.query(
+      `insert into skill_versions (tenant_id, skill_id, version, status, snapshot, note, created_by)
+       values ($1, $2, $3, 'published', $4::jsonb, '创建', $5)`,
+      [
+        context.tenantId,
+        rows[0].id,
+        rows[0].version,
+        JSON.stringify({
+          name: rows[0].name,
+          icon: rows[0].icon,
+          category: rows[0].category,
+          summary: rows[0].summary,
+          hint: rows[0].hint,
+          prompt_body: (input.promptBody ?? "").slice(0, MAX_PROMPT_INPUT),
+          config: {},
+        }),
+        context.userId,
+      ],
+    );
     await auditInTx(client, context, {
       actorUserId: context.userId,
       action: "skill.created",
@@ -267,58 +263,17 @@ export async function createSkill(context: UserContext, input: CreateSkillInput)
   });
 }
 
+/**
+ * 兼容入口：编辑保存 = 写草稿 + 立即发布，保持现有页面「保存即生效」。
+ * 草稿/发布分离的 UI 接入后，改为直接调用 saveSkillDraft / publishSkill。
+ */
 export async function updateSkill(
   context: UserContext,
   key: string,
-  input: {
-    name?: string;
-    icon?: string;
-    category?: string;
-    summary?: string;
-    hint?: string;
-    promptBody?: string;
-  },
+  input: SaveSkillDraftInput,
 ): Promise<SkillView> {
-  const normalized = key.trim().toLowerCase();
-  return withUserContext(context, async (client) => {
-    await requireContextPermission(client, context, "skill:edit", departmentResource(context));
-    const { rows } = await client.query(
-      `update skills
-          set name = coalesce($3, name),
-              icon = coalesce($4, icon),
-              category = coalesce($5, category),
-              summary = coalesce($6, summary),
-              hint = coalesce($7, hint),
-              prompt_body = coalesce($8, prompt_body),
-              version = version + 1,
-              updated_at = now()
-        where key = $1 and tenant_id = $2
-        returning id, key, name, icon, category, summary, hint, status, origin, version, updated_at`,
-      [
-        normalized,
-        context.tenantId,
-        input.name?.trim() || null,
-        input.icon?.slice(0, 8) || null,
-        input.category || null,
-        input.summary?.slice(0, 500) ?? null,
-        input.hint?.slice(0, 500) ?? null,
-        input.promptBody?.slice(0, MAX_PROMPT_INPUT) ?? null,
-      ],
-    );
-    const row = rows[0];
-    if (!row) {
-      throw new SkillInputError("技能不存在，或内置技能不允许在界面修改");
-    }
-    await auditInTx(client, context, {
-      actorUserId: context.userId,
-      action: "skill.updated",
-      targetType: "skill",
-      targetId: String(row.id),
-      departmentId: context.activeDepartmentId,
-      payload: { key: normalized },
-    });
-    return toSkillView(row);
-  });
+  await saveSkillDraft(context, key, input);
+  return publishSkillAfterEdit(context, key, "编辑保存");
 }
 
 export async function setSkillStatus(
@@ -403,138 +358,22 @@ export async function listSkillRuns(
   });
 }
 
-/** 纯函数：把技能输入拼成用户消息，便于测试与复用 */
-export function buildSkillPrompt(skillKey: string, input: Record<string, string>): string {
-  if (skillKey === "customer-research") {
-    const company = (input.companyName ?? "").trim();
-    const notes = (input.notes ?? "").trim();
-    return [
-      `公司全称：${company || "（未填写）"}`,
-      notes ? `补充要求：${notes}` : "补充要求：无",
-      "请严格按七节结构输出；没有来源的格子留空，价格/信用/纠纷写「未核实」。",
-    ].join("\n");
-  }
-  if (skillKey === "ima-knowledge") {
-    return [
-      `建库用途：${(input.purpose ?? "").trim() || "（未填写）"}`,
-      `资料类型：${(input.materials ?? "").trim() || "（未填写）"}`,
-      `权限角色：${(input.roles ?? "").trim() || "（未填写）"}`,
-      `主要提问：${(input.question ?? "").trim() || "（未填写）"}`,
-      "请输出：建议进哪个库、目录两级怎么放、谁有什么权限、一条可直接用的提问、还没定的缺口。",
-    ].join("\n");
-  }
-  return Object.entries(input)
-    .map(([key, value]) => `${key}: ${value}`)
-    .join("\n");
-}
+/* buildSkillPrompt / summarizeSkillOutput 已移到 src/lib/skills/prompt.ts，并在文件顶部重导出 */
 
-/** 纯函数：把模型输出收成结构化结果（Markdown 全文 + 摘要） */
-export function summarizeSkillOutput(text: string): { text: string; summary: string } {
-  const trimmed = text.trim();
-  const firstLine = trimmed.split("\n").find((line) => line.trim().length > 0) ?? "";
-  return { text: trimmed, summary: firstLine.slice(0, 120) };
-}
-
+/**
+ * 兼容入口：保持既有调用方不变；真实执行在 src/lib/skills/executor.ts。
+ * 失败时抛出 SkillInputError，由页面 / action 统一提示。
+ */
 export async function runPromptSkill(
   context: UserContext,
   key: string,
   input: Record<string, string>,
 ): Promise<{ runId: string; output: string }> {
-  const normalized = key.trim().toLowerCase();
-  const payload = buildSkillPrompt(normalized, input);
-  if (payload.length > MAX_PROMPT_INPUT) {
-    throw new SkillInputError("输入过长，请精简后再试");
+  const result = await executeSkillRun(context, key, input);
+  if (result.status !== "done") {
+    throw new SkillInputError(result.message ?? "技能执行失败");
   }
-
-  const skill = await withUserContext(context, async (client) => {
-    await requireContextPermission(client, context, "skill:use", departmentResource(context));
-    const { rows } = await client.query<{ id: string; prompt_body: string; status: string }>(
-      `select id, prompt_body, status from skills
-        where key = $1 and status = 'active'
-          and (tenant_id is null or tenant_id = $2)
-        limit 1`,
-      [normalized, context.tenantId],
-    );
-    return rows[0] ?? null;
-  });
-  if (!skill) {
-    throw new SkillInputError("技能不存在或已停用");
-  }
-  if (!skill.prompt_body.trim()) {
-    throw new SkillInputError("该技能没有可执行的提示词");
-  }
-  if (!context.activeDepartmentId) {
-    throw new SkillInputError("当前账号没有有效部门上下文");
-  }
-
-  const runId = await withUserContext(context, async (client) => {
-    const { rows } = await client.query<{ id: string }>(
-      `insert into skill_runs
-        (tenant_id, department_id, skill_id, skill_key, kind, status, input, created_by)
-       values ($1, $2, $3, $4, 'prompt', 'running', $5::jsonb, $6)
-       returning id`,
-      [context.tenantId, context.activeDepartmentId, skill.id, normalized, JSON.stringify(input), context.userId],
-    );
-    return rows[0].id;
-  });
-
-  const text = await chatCompletion(
-    [
-      { role: "system", content: skill.prompt_body },
-      { role: "user", content: payload },
-    ],
-    { temperature: 0.2, maxTokens: 2400, tier: "deep" },
-  );
-
-  if (!text) {
-    await withUserContext(context, async (client) => {
-      await client.query(
-        `update skill_runs set status = 'failed', error = $2, finished_at = now() where id = $1`,
-        [runId, "AI 未启用或调用失败"],
-      );
-
-      // 失败默认沉淀到经验队列；采集失败不影响失败状态落库
-      await client.query("savepoint experience_capture");
-      try {
-        const captured = await captureSkillRunExperience(client, runId);
-        await client.query("release savepoint experience_capture");
-        if (captured?.jobId) {
-          log("info", "experience_job_enqueued", {
-            job_id: captured.jobId,
-            merged: captured.merged,
-            skill_run_id: runId,
-          });
-        }
-      } catch (error) {
-        await client.query("rollback to savepoint experience_capture");
-        log("warn", "experience_capture_failed", {
-          skill_run_id: runId,
-          error: errorMessage(error),
-        });
-      }
-    });
-    throw new SkillInputError("AI 未启用或调用失败，请先在设置面配置模型");
-  }
-
-  const summary = summarizeSkillOutput(text).summary;
-  await withUserContext(context, async (client) => {
-    await client.query(
-      `update skill_runs
-          set status = 'done', output = $2::jsonb, finished_at = now()
-        where id = $1`,
-      [runId, JSON.stringify({ text, summary })],
-    );
-    await auditInTx(client, context, {
-      actorUserId: context.userId,
-      action: "skill.run",
-      targetType: "skill",
-      targetId: skill.id,
-      departmentId: context.activeDepartmentId,
-      payload: { key: normalized, runId, summary },
-    });
-  });
-
-  return { runId, output: text };
+  return { runId: result.runId, output: result.text };
 }
 
 export async function listSkillBindings(context: UserContext): Promise<SkillBindingView> {

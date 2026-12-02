@@ -21,6 +21,9 @@ import {
   SkillInputError,
 } from "../src/lib/skills.ts";
 import { buildPlatformCopies, createDistributeAccount, createDistributeGroup, createDistributeJob, runnerClaim, runnerReport, rotateRunnerToken } from "../src/lib/skills/distribute.ts";
+import { executeSkillRun } from "../src/lib/skills/executor.ts";
+import { exportSkillPackage, importSkillPackage } from "../src/lib/skills/package.ts";
+import { listSkillVersions, publishSkill, rollbackSkill, saveSkillDraft } from "../src/lib/skills/versions.ts";
 import { runMetaRules } from "../src/lib/skills/meta-ads.ts";
 import { listLearningSources } from "../src/lib/skills/learning-sources.ts";
 
@@ -174,14 +177,139 @@ async function main() {
       promptBody: "你是测试助手",
     });
     check("L1 可注册自建技能", created.key === testKey && created.origin === "tenant");
+
+    await owner.query(
+      `update skill_versions set snapshot = jsonb_set(snapshot, '{config}', $2::jsonb, true)
+        where skill_id = (select id from skills where key = $1) and status = 'published'`,
+      [
+        testKey,
+        JSON.stringify({
+          io: {
+            input: {
+              type: "object",
+              properties: { companyName: { type: "string", minLength: 1 } },
+              required: ["companyName"],
+              additionalProperties: false,
+            },
+          },
+          execution: { maxInputChars: 100 },
+        }),
+      ],
+    );
+    const invalidRun = await executeSkillRun(context, testKey, {});
+    check(
+      "执行器拒绝契约缺必填",
+      invalidRun.status === "failed" && invalidRun.errorCode === "input_invalid",
+      JSON.stringify(invalidRun),
+    );
+    const runRow = await owner.query(
+      "select status, error_code, attempts from skill_runs where id = $1",
+      [invalidRun.runId],
+    );
+    check(
+      "输入校验失败按契约落库",
+      runRow.rows[0]?.status === "failed"
+        && runRow.rows[0]?.error_code === "input_invalid"
+        && runRow.rows[0]?.attempts === 1,
+      JSON.stringify(runRow.rows[0]),
+    );
+    const longRun = await executeSkillRun(context, testKey, { companyName: "x".repeat(200) });
+    check(
+      "输入超长在模型调用前拒绝",
+      longRun.status === "failed" && longRun.errorCode === "input_invalid" && (longRun.message ?? "").includes("过长"),
+      JSON.stringify(longRun),
+    );
+
     const updated = await updateSkill(context, testKey, { name: "测试技能 v2", summary: "已更新" });
     check("自建技能可更新且版本递增", updated.name === "测试技能 v2" && updated.version === 2);
+
+    const versionsAfterUpdate = await listSkillVersions(context, testKey, 10);
+    check(
+      "编辑后生成新发布版本",
+      versionsAfterUpdate[0]?.version === 2 && versionsAfterUpdate[0]?.status === "published",
+      JSON.stringify(versionsAfterUpdate.slice(0, 2)),
+    );
+    check(
+      "旧版本转为归档",
+      versionsAfterUpdate.some((item) => item.version === 1 && item.status === "archived"),
+    );
+
+    const draft = await saveSkillDraft(context, testKey, { name: "测试技能 v3" });
+    check("保存草稿不推进已发布版本", draft.version === 2 && draft.name === "测试技能 v3");
+    const draftRows = await owner.query(
+      `select v.version, v.status from skill_versions v
+         join skills s on s.id = v.skill_id
+        where s.key = $1 order by v.version`,
+      [testKey],
+    );
+    check(
+      "草稿版本为已发布版本 + 1",
+      draftRows.rows.some((row) => row.version === 3 && row.status === "draft"),
+      JSON.stringify(draftRows.rows),
+    );
+
+    let conflict = false;
+    try {
+      await saveSkillDraft(context, testKey, {
+        name: "并发修改",
+        expectedUpdatedAt: new Date(0).toISOString(),
+      });
+    } catch {
+      conflict = true;
+    }
+    check("并发保存被拒绝", conflict);
+
+    const published = await publishSkill(context, testKey, "发布 v3");
+    check("发布推进已发布版本", published.version === 3 && published.name === "测试技能 v3");
+
+    const rolled = await rollbackSkill(context, testKey, 1);
+    check("回滚复制为新版本并恢复快照", rolled.version === 4 && rolled.name === "测试技能");
+    const versionsAfterRollback = await listSkillVersions(context, testKey, 10);
+    check(
+      "回滚不修改历史版本",
+      versionsAfterRollback.some((item) => item.version === 2 && item.status === "archived")
+        && versionsAfterRollback.some((item) => item.version === 3 && item.status === "archived"),
+      JSON.stringify(versionsAfterRollback.map((item) => `${item.version}:${item.status}`)),
+    );
+
     await setSkillStatus(context, testKey, "retired");
     const afterRetire = await owner.query("select status from skills where key = $1", [testKey]);
     check("自建技能可停用", afterRetire.rows[0]?.status === "retired");
     await deleteSkill(context, testKey);
     const afterDelete = await owner.query("select 1 from skills where key = $1", [testKey]);
     check("自建技能可删除", afterDelete.rowCount === 0);
+
+    const exported = await exportSkillPackage(context, "customer-research");
+    check(
+      "导出内置技能生成合法包",
+      exported.key === "customer-research" && /^sha256:[0-9a-f]{64}$/.test(exported.checksum),
+      JSON.stringify({ key: exported.key, checksum: exported.checksum }),
+    );
+    let importConflict = false;
+    try {
+      await importSkillPackage(context, exported);
+    } catch {
+      importConflict = true;
+    }
+    check("内置同名 key 导入被拒绝", importConflict);
+
+    const importedKey = `import-${suffix}`;
+    const imported = await importSkillPackage(context, exported, { key: importedKey });
+    check(
+      "改名后可导入为租户技能",
+      imported.skill.key === importedKey && imported.skill.version === 1,
+      JSON.stringify(imported.skill),
+    );
+    const importedVersions = await listSkillVersions(context, importedKey, 5);
+    check(
+      "导入生成 v1 published 快照",
+      importedVersions.length === 1
+        && importedVersions[0].version === 1
+        && importedVersions[0].status === "published",
+      JSON.stringify(importedVersions),
+    );
+    await owner.query("delete from skill_packages where id = $1", [imported.packageId]);
+    await deleteSkill(context, importedKey);
 
     if (l3Context) {
       let denied = false;
