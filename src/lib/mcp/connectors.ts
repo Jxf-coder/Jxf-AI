@@ -16,6 +16,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { auditInTx } from "@/lib/audit";
 import type { UserContext } from "@/lib/db/user-context";
 import { withUserContext } from "@/lib/db/user-context";
+import { log } from "@/lib/logger";
+import { evaluateToolPolicy } from "@/lib/mcp/policy";
+import { truncateToolText } from "@/lib/mcp/result-budget";
 import { assertSafeHttpUrl } from "@/lib/mcp/ssrf";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -43,6 +46,12 @@ export interface McpServerView {
   rateLimitPerMin: number;
   dailyQuota: number;
   toolCount: number;
+  /** 已登记的环境变量名（值不在库内） */
+  envNames: string[];
+  /** 已登记的请求头名（值从环境变量读取） */
+  headerNames: string[];
+  /** 历史数据里仍存在非空 env 值；仅提示，不阻断 */
+  hasLegacyEnvValues: boolean;
   lastCheckedAt: string | null;
   lastError: string | null;
   healthStatus: McpHealthStatus;
@@ -55,8 +64,11 @@ export interface McpServerView {
 
 export interface McpToolSummary {
   name: string;
+  title?: string;
   description: string;
   inputSchema?: unknown;
+  /** MCP 协议 annotations：readOnlyHint / destructiveHint / idempotentHint / openWorldHint */
+  annotations?: Record<string, unknown>;
 }
 
 export interface McpServerCallView {
@@ -78,7 +90,10 @@ export interface CreateMcpServerInput {
   url?: string;
   command?: string;
   args?: string[];
+  /** 只接受环境变量名；键会落库，值一律丢弃 */
   env?: Record<string, string>;
+  /** Header 名 -> 环境变量名；只落映射，不落真实值 */
+  headersFrom?: Record<string, string>;
   timeoutMs?: number;
   rateLimitPerMin?: number;
   dailyQuota?: number;
@@ -101,6 +116,7 @@ interface ServerRow {
   command: string | null;
   args: string[] | null;
   env: Record<string, string> | null;
+  headers_from: Record<string, string> | null;
   enabled: boolean;
   allowed_tools: string[];
   timeout_ms: number;
@@ -130,6 +146,8 @@ export interface ConnectorCallConfig {
   command: string | null;
   args: string[];
   env: Record<string, string>;
+  /** 已从环境变量解析出的请求头；stdio 连接器为空 */
+  headers: Record<string, string>;
   timeoutMs: number;
 }
 
@@ -143,6 +161,8 @@ function toHealthStatus(raw: string): McpHealthStatus {
 
 function toView(row: ServerRow): McpServerView {
   const transport = toTransport(row.transport);
+  const env = row.env ?? {};
+  const headersFrom = row.headers_from ?? {};
   return {
     id: row.id,
     nodeKey: row.node_key,
@@ -157,6 +177,11 @@ function toView(row: ServerRow): McpServerView {
     rateLimitPerMin: row.rate_limit_per_min,
     dailyQuota: row.daily_quota,
     toolCount: Array.isArray(row.tools_cache) ? row.tools_cache.length : 0,
+    envNames: Object.keys(env).slice(0, 20),
+    headerNames: Object.keys(headersFrom).slice(0, 20),
+    hasLegacyEnvValues: Object.values(env).some(
+      (value) => typeof value === "string" && value.trim().length > 0,
+    ),
     lastCheckedAt: toIso(row.last_checked_at),
     lastError: row.last_error,
     healthStatus: toHealthStatus(row.health_status),
@@ -168,7 +193,7 @@ function toView(row: ServerRow): McpServerView {
   };
 }
 
-const SERVER_COLUMNS = `id, node_key, name, direction, roles, transport, url, command, args, env, enabled, allowed_tools,
+const SERVER_COLUMNS = `id, node_key, name, direction, roles, transport, url, command, args, env, headers_from, enabled, allowed_tools,
        timeout_ms, rate_limit_per_min, daily_quota, tools_cache,
        last_checked_at, last_error, health_status, health_checked_at, health_latency_ms,
        health_consecutive_failures, health_last_error, created_at`;
@@ -238,6 +263,77 @@ export function stdioAllowedCommands(): string[] {
     .filter(Boolean);
 }
 
+const ENV_NAME_PATTERN = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const HEADER_NAME_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+const FORBIDDEN_HEADERS = new Set([
+  "host",
+  "content-length",
+  "connection",
+  "transfer-encoding",
+  "upgrade",
+  "te",
+  "trailer",
+]);
+
+/**
+ * 环境变量只保留合法名称，值一律置空；真实值从进程环境读取。
+ */
+export function sanitizeEnvNames(
+  raw: Record<string, string> | null | undefined,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.keys(raw ?? {})
+      .filter((key) => ENV_NAME_PATTERN.test(key))
+      .slice(0, 20)
+      .map((key) => [key, ""]),
+  );
+}
+
+/**
+ * 只保留合法的「Header 名 -> 环境变量名」映射。
+ * 真实值永远不落库；解析发生在调用时（resolveHeadersFrom）。
+ */
+export function sanitizeHeadersFrom(
+  raw: Record<string, string> | null | undefined,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const [rawHeader, rawEnv] of Object.entries(raw ?? {})) {
+    const header = rawHeader.trim();
+    const envName = String(rawEnv ?? "").trim();
+    const lower = header.toLowerCase();
+    if (!HEADER_NAME_PATTERN.test(header) || FORBIDDEN_HEADERS.has(lower)) {
+      continue;
+    }
+    if (!ENV_NAME_PATTERN.test(envName) || seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    result[header] = envName;
+    if (Object.keys(result).length >= 20) {
+      break;
+    }
+  }
+  return result;
+}
+
+/** 调用时从进程环境解析请求头；缺失的环境变量直接跳过，不写空值。 */
+export function resolveHeadersFrom(
+  raw: Record<string, string> | null | undefined,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [header, envName] of Object.entries(raw ?? {})) {
+    if (!HEADER_NAME_PATTERN.test(header) || !ENV_NAME_PATTERN.test(envName)) {
+      continue;
+    }
+    const value = process.env[envName]?.trim();
+    if (value) {
+      headers[header] = value;
+    }
+  }
+  return headers;
+}
+
 export async function createMcpServer(
   context: UserContext,
   input: CreateMcpServerInput,
@@ -276,15 +372,19 @@ export async function createMcpServer(
   let url: string | null = null;
   let command: string | null = null;
   let args: string[] = [];
-  let env: Record<string, string> = {};
 
   // 环境变量只登记「名称」，真实值由运行容器的 process.env 提供（密钥不落库）
-  env = Object.fromEntries(
-    Object.entries(input.env ?? {})
-      .filter(([key, value]) => /^[A-Z_][A-Z0-9_]{0,63}$/.test(key) && typeof value === "string")
-      .slice(0, 20)
-      .map(([key, value]) => [key, value.slice(0, 1000)]),
+  const env = sanitizeEnvNames(input.env);
+  const headersFrom = sanitizeHeadersFrom(input.headersFrom);
+  const discardedEnvValues = Object.values(input.env ?? {}).some(
+    (value) => typeof value === "string" && value.trim().length > 0,
   );
+  if (discardedEnvValues) {
+    log("warn", "mcp_env_values_discarded", {
+      name,
+      keys: Object.keys(input.env ?? {}).slice(0, 20),
+    });
+  }
 
   const rawArgs = (input.args ?? [])
     .map((item) => String(item).trim())
@@ -316,9 +416,10 @@ export async function createMcpServer(
   return withUserContext(context, async (client) => {
     const inserted = await client.query<{ id: string }>(
       `insert into mcp_servers
-         (tenant_id, node_key, name, direction, roles, transport, url, command, args, env, timeout_ms,
-          rate_limit_per_min, daily_quota, allowed_tools, created_by)
-       values ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14::text[], $15)
+         (tenant_id, node_key, name, direction, roles, transport, url, command, args, env, headers_from,
+          timeout_ms, rate_limit_per_min, daily_quota, allowed_tools, created_by)
+       values ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb,
+               $12, $13, $14, $15::text[], $16)
        returning id`,
       [
         context.tenantId,
@@ -331,6 +432,7 @@ export async function createMcpServer(
         command,
         JSON.stringify(args),
         JSON.stringify(env),
+        JSON.stringify(headersFrom),
         timeoutMs,
         rateLimitPerMin,
         dailyQuota,
@@ -352,6 +454,9 @@ export async function createMcpServer(
         transport: input.transport,
         url,
         command,
+        env_names: Object.keys(env),
+        headers: Object.keys(headersFrom),
+        discarded_env_values: discardedEnvValues,
         allowed_tools: allowedTools,
         rate_limit_per_min: rateLimitPerMin,
         daily_quota: dailyQuota,
@@ -442,10 +547,10 @@ async function withSdkClient<T>(
       ? createStdioTransport(config)
       : config.transport === "sse"
         ? new SSEClientTransport(new URL(await assertSafeHttpUrl(config.url ?? "")), {
-            requestInit: { redirect: "manual" },
+            requestInit: { redirect: "manual", headers: config.headers },
           })
         : new StreamableHTTPClientTransport(new URL(await assertSafeHttpUrl(config.url ?? "")), {
-            requestInit: { redirect: "manual" },
+            requestInit: { redirect: "manual", headers: config.headers },
           });
 
   try {
@@ -497,15 +602,55 @@ function createStdioTransport(config: ConnectorCallConfig): StdioClientTransport
  * 直接执行一次工具调用（不做权限与限流判定，由调用方负责）。
  * worker 运行时与 M4 管理端共用这条链路，避免两套协议实现。
  */
+export interface ConnectorToolResult {
+  /** 已按结果预算截断的文本 */
+  text: string;
+  isError: boolean;
+  truncated: boolean;
+  originalChars: number;
+  omittedChars: number;
+}
+
 export async function executeConnectorTool(
   config: ConnectorCallConfig,
   toolName: string,
   args: Record<string, unknown>,
-): Promise<{ text: string; isError: boolean }> {
-  return withSdkClient(config, (session) => session.callTool(toolName, args));
+): Promise<ConnectorToolResult> {
+  const result = await withSdkClient(config, (session) => session.callTool(toolName, args));
+  const budget = truncateToolText(result.text);
+  if (budget.truncated) {
+    log("warn", "mcp_tool_result_truncated", {
+      tool: toolName,
+      transport: config.transport,
+      original_chars: budget.originalChars,
+      omitted_chars: budget.omittedChars,
+    });
+  }
+  return {
+    text: budget.text,
+    isError: result.isError,
+    truncated: budget.truncated,
+    originalChars: budget.originalChars,
+    omittedChars: budget.omittedChars,
+  };
 }
 
-function normalizeTools(raw: unknown): McpToolSummary[] {
+function normalizeAnnotations(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const source = raw as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  for (const key of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint", "title"]) {
+    const value = source[key];
+    if (typeof value === "boolean" || typeof value === "string") {
+      result[key] = value;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+export function normalizeTools(raw: unknown): McpToolSummary[] {
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -519,11 +664,20 @@ function normalizeTools(raw: unknown): McpToolSummary[] {
       if (!name) {
         return [];
       }
+      const annotations = normalizeAnnotations(record.annotations);
+      const title =
+        typeof record.title === "string"
+          ? record.title.slice(0, 120)
+          : typeof annotations?.title === "string"
+            ? String(annotations.title).slice(0, 120)
+            : undefined;
       return [
         {
           name,
+          title,
           description: typeof record.description === "string" ? record.description.slice(0, 500) : "",
           inputSchema: record.inputSchema ?? null,
+          annotations,
         },
       ];
     })
@@ -553,6 +707,7 @@ export async function refreshMcpServerTools(
       command: server.command,
       args: server.args ?? [],
       env: server.env ?? {},
+      headers: resolveHeadersFrom(server.headers_from),
       timeoutMs: server.timeout_ms,
     });
     const latencyMs = Date.now() - startedAt;
@@ -653,6 +808,17 @@ async function recordCall(
   }).catch(() => undefined);
 }
 
+const POLICY_DENIAL_MESSAGES: Record<string, string> = {
+  connector_disabled: "连接器已停用，请先启用",
+  connector_down: "连接器已熔断，请先执行体检确认恢复",
+  tool_not_in_allowlist: "该工具不在连接器白名单内",
+  invalid_tool_name: "工具名不合法",
+};
+
+function policyDenialMessage(reason: string | undefined): string {
+  return (reason ? POLICY_DENIAL_MESSAGES[reason] : undefined) ?? "该工具当前不可调用";
+}
+
 /** 调用外部连接器工具（管理端测试调用；后续运行时复用同一入口） */
 export async function callMcpServerTool(
   context: UserContext,
@@ -661,12 +827,18 @@ export async function callMcpServerTool(
   args: Record<string, unknown>,
 ): Promise<{ text: string }> {
   const server = await loadServer(context, serverId);
-  if (!server.enabled) {
-    throw new Error("连接器已停用，请先启用");
-  }
-  if (server.allowed_tools.length > 0 && !server.allowed_tools.includes(toolName)) {
-    await recordCall(context, server, toolName, "denied", null, "工具不在连接器白名单内");
-    throw new Error("该工具不在连接器白名单内");
+  const policy = evaluateToolPolicy({
+    toolName,
+    enabled: server.enabled,
+    health: toHealthStatus(server.health_status),
+    allowedTools: server.allowed_tools,
+  });
+  if (policy.decision !== "allow") {
+    const message = policyDenialMessage(policy.reason);
+    if (policy.reason === "tool_not_in_allowlist" || policy.reason === "connector_down") {
+      await recordCall(context, server, toolName, "denied", null, message);
+    }
+    throw new Error(message);
   }
 
   const usage = await withUserContext(context, async (client) => {
@@ -699,6 +871,7 @@ export async function callMcpServerTool(
         command: server.command,
         args: server.args ?? [],
         env: server.env ?? {},
+        headers: resolveHeadersFrom(server.headers_from),
         timeoutMs: server.timeout_ms,
       },
       toolName,

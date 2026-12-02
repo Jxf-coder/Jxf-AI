@@ -420,13 +420,17 @@ export function isToolAllowed(
   scope: McpToolScope,
   tokenScopeVersion = 1,
 ): boolean {
-  if ((tool.minScopeVersion ?? 1) > tokenScopeVersion) {
-    return false;
+  // 显式 tools 白名单优先于版本门槛与技能域限制；写类仍受 allowWrite 约束
+  const explicit = scope.tools.includes(tool.name);
+  if (!explicit) {
+    if ((tool.minScopeVersion ?? 1) > tokenScopeVersion) {
+      return false;
+    }
+    if (scope.skills.length > 0 && !scope.skills.includes(tool.skill)) {
+      return false;
+    }
   }
-  if (scope.skills.length > 0 && !scope.skills.includes(tool.skill)) {
-    return false;
-  }
-  if (scope.tools.length > 0 && !scope.tools.includes(tool.name)) {
+  if (scope.tools.length > 0 && !explicit) {
     return false;
   }
   return tool.action === "read" || scope.allowWrite;
@@ -442,7 +446,7 @@ export function toolDenialReason(
   tokenScopeVersion: number,
 ): "scope_version_too_old" | "not_allowed" | null {
   if (scope.tools.includes(tool.name)) {
-    return null;
+    return tool.action === "read" || scope.allowWrite ? null : "not_allowed";
   }
   if ((tool.minScopeVersion ?? 1) > tokenScopeVersion) {
     return "scope_version_too_old";

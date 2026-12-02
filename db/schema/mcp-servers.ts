@@ -24,7 +24,10 @@ export const mcpServers = pgTable(
     /** stdio：可执行文件（必须在白名单内） */
     command: text("command"),
     args: jsonb("args").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** stdio：环境变量名 -> 空值；真实值从进程环境读取，不落库 */
     env: jsonb("env").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+    /** http / sse：Header 名 -> 环境变量名；真实值从进程环境读取，不落库 */
+    headersFrom: jsonb("headers_from").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
     enabled: boolean("enabled").notNull().default(true),
     /** 允许调用的工具；空数组 = 全部已发现工具 */
     allowedTools: text("allowed_tools").array().notNull().default(sql`'{}'::text[]`),

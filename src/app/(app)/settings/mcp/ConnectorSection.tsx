@@ -99,6 +99,7 @@ export function ConnectorSection({
   const [command, setCommand] = useState("npx");
   const [argsText, setArgsText] = useState("");
   const [envText, setEnvText] = useState("");
+  const [headersText, setHeadersText] = useState("");
   const [rolesText, setRolesText] = useState("");
 
   const [openId, setOpenId] = useState<string | null>(null);
@@ -136,18 +137,34 @@ export function ConnectorSection({
       .map((item) => item.trim())
       .filter(Boolean);
 
-    // 环境变量只登记名称；KEY=VALUE 形式也兼容，但值不落库（真实值走容器 env）
+    // 环境变量只登记名称；即使输入 KEY=VALUE，值也不会落库
     const env: Record<string, string> = {};
     for (const token of envText.split(/[,，\s]+/)) {
       const item = token.trim();
       if (!item) {
         continue;
       }
+      const key = item.split("=")[0]?.trim() ?? "";
+      if (key) {
+        env[key] = "";
+      }
+    }
+
+    // 请求头只登记「Header=环境变量名」映射；真实值从容器环境读取
+    const headersFrom: Record<string, string> = {};
+    for (const token of headersText.split(/[,，\s]+/)) {
+      const item = token.trim();
+      if (!item) {
+        continue;
+      }
       const index = item.indexOf("=");
-      if (index > 0) {
-        env[item.slice(0, index)] = item.slice(index + 1);
-      } else {
-        env[item] = "";
+      if (index <= 0 || index === item.length - 1) {
+        continue;
+      }
+      const header = item.slice(0, index).trim();
+      const envName = item.slice(index + 1).trim();
+      if (header && envName) {
+        headersFrom[header] = envName;
       }
     }
 
@@ -165,6 +182,7 @@ export function ConnectorSection({
           command: command.trim() || undefined,
           args,
           env,
+          headersFrom,
         }),
       () => {
         setCreating(false);
@@ -173,6 +191,7 @@ export function ConnectorSection({
         setCommand("npx");
         setArgsText("");
         setEnvText("");
+        setHeadersText("");
         setRolesText("");
       },
     );
@@ -312,8 +331,17 @@ export function ConnectorSection({
                     />
                   </label>
                 </div>
+                <label className="block">
+                  <span className={fieldLabel}>请求头（Header=环境变量名）</span>
+                  <input
+                    className={input}
+                    value={headersText}
+                    placeholder="如 Authorization=MCP_AUTH_TOKEN"
+                    onChange={(event) => setHeadersText(event.target.value)}
+                  />
+                </label>
                 <p className="-mt-1 text-[12px] leading-relaxed text-zinc-400">
-                  环境变量多个用逗号分隔；只登记变量名，真实值从运行容器的环境变量读取，不落库。
+                  环境变量多个用逗号分隔；请求头只对 http / sse 生效。两者都只登记名称，真实值从运行容器的环境变量读取，不落库。
                 </p>
 
                 <div>
@@ -373,6 +401,16 @@ export function ConnectorSection({
                       <span className={`${meta} mt-0.5 block`}>
                         角色限制 {server.roles.length > 0 ? server.roles.join(" / ") : "全角色"}
                       </span>
+                      {server.envNames.length > 0 || server.headerNames.length > 0 ? (
+                        <span className={`${meta} mt-0.5 block`}>
+                          环境变量 {server.envNames.length} 个 · 请求头 {server.headerNames.length} 个
+                        </span>
+                      ) : null}
+                      {server.hasLegacyEnvValues ? (
+                        <span className={`${meta} mt-0.5 block text-amber-600`}>
+                          检测到历史明文环境变量值：请改为只登记变量名，并清理旧配置。
+                        </span>
+                      ) : null}
                       <span className={`${meta} mt-0.5 block`}>
                         体检 {HEALTH_LABEL[server.healthStatus]} · 最近 {formatTime(server.healthCheckedAt)}
                         {server.healthLatencyMs !== null ? ` · ${server.healthLatencyMs}ms` : ""}

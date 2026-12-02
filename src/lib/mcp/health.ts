@@ -19,6 +19,7 @@ import { requireContextPermission } from "@/lib/permissions/server";
 
 import {
   probeConnectorTools,
+  resolveHeadersFrom,
   toTransport,
   type ConnectorCallConfig,
   type McpHealthStatus,
@@ -79,12 +80,13 @@ interface TargetRow {
   command: string | null;
   args: string[] | null;
   env: Record<string, string> | null;
+  headers_from: Record<string, string> | null;
   timeout_ms: number;
   health_status: string;
   health_consecutive_failures: number;
 }
 
-const TARGET_COLUMNS = `id, tenant_id, name, transport, url, command, args, env, timeout_ms,
+const TARGET_COLUMNS = `id, tenant_id, name, transport, url, command, args, env, headers_from, timeout_ms,
        health_status, health_consecutive_failures`;
 
 function toHealthStatus(raw: string): McpHealthStatus {
@@ -104,6 +106,7 @@ function toTarget(row: TargetRow): HealthTarget {
       command: row.command,
       args: row.args ?? [],
       env: row.env ?? {},
+      headers: resolveHeadersFrom(row.headers_from),
       timeoutMs: row.timeout_ms,
     },
   };

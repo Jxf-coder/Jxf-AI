@@ -18,7 +18,7 @@ import {
   runBuiltinKnowledgeTool,
   type WorkerKnowledgeScope,
 } from "@/lib/mcp/builtin-knowledge-tools";
-import { executeConnectorTool, toTransport, type ConnectorCallConfig } from "@/lib/mcp/connectors";
+import { executeConnectorTool, resolveHeadersFrom, toTransport, type ConnectorCallConfig } from "@/lib/mcp/connectors";
 import { errorMessage, log } from "@/lib/logger";
 
 export interface PlannedTool {
@@ -52,6 +52,7 @@ interface ServerRuntimeRow {
   command: string | null;
   args: string[] | null;
   env: Record<string, string> | null;
+  headers_from: Record<string, string> | null;
   timeout_ms: number;
   rate_limit_per_min: number;
   daily_quota: number;
@@ -136,7 +137,7 @@ export async function loadWorkerToolPlan(
 
   const serverIds = Array.from(new Set(refs.map((ref) => ref.serverId)));
   const { rows } = await pool.query<ServerRuntimeRow>(
-    `select id, name, transport, url, command, args, env, timeout_ms, rate_limit_per_min,
+    `select id, name, transport, url, command, args, env, headers_from, timeout_ms, rate_limit_per_min,
             daily_quota, tools_cache
        from mcp_servers
       where tenant_id = $1 and enabled and health_status <> 'down'
@@ -177,6 +178,7 @@ export async function loadWorkerToolPlan(
         command: server.command,
         args: server.args ?? [],
         env: server.env ?? {},
+        headers: resolveHeadersFrom(server.headers_from),
         timeoutMs: server.timeout_ms,
       },
     });

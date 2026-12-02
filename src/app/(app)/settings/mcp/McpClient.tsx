@@ -26,6 +26,7 @@ import { EmptyState } from "@/components/knowledge/EmptyState";
 import { toast } from "@/components/ui/toast";
 
 import type { McpToolApprovalView } from "@/lib/mcp/approvals";
+import type { McpToolCatalogEntry } from "@/lib/mcp/catalog";
 import type {
   McpServerCallView,
   McpServerView,
@@ -43,6 +44,7 @@ import {
 } from "./actions";
 import { ConnectorSection } from "./ConnectorSection";
 import { OutboundPanel } from "./OutboundPanel";
+import { ToolCatalogSection } from "./ToolCatalogSection";
 import { TokenManager } from "./TokenManager";
 import { TokenRevealModal } from "./TokenRevealModal";
 
@@ -111,6 +113,7 @@ interface McpClientProps {
   calls: McpServerCallView[];
   approvals: McpToolApprovalView[];
   toolsByServer: Record<string, McpToolSummary[]>;
+  catalog: McpToolCatalogEntry[];
   stdioCommands: string[];
   tools: McpToolOption[];
   endpoint: string;
@@ -118,7 +121,7 @@ interface McpClientProps {
   bridge: PipelineEventBridgeView;
 }
 
-type Tab = "inbound" | "outbound" | "bridge" | "tokens";
+type Tab = "inbound" | "outbound" | "tools" | "bridge" | "tokens";
 type DrawerKind =
   | "token"
   | "approvals"
@@ -135,6 +138,7 @@ export function McpClient({
   calls,
   approvals,
   toolsByServer,
+  catalog,
   stdioCommands,
   tools,
   endpoint,
@@ -222,11 +226,13 @@ export function McpClient({
         ? activeTokens.length > 0
           ? `已签发 ${activeTokens.length} 个令牌`
           : "未连接"
-        : tab === "tokens"
-          ? `令牌 ${tokens.length} · 生效 ${activeTokens.length}`
-          : pendingEvents > 0
-            ? `待处理事件 ${pendingEvents}`
-            : "事件总线正常";
+        : tab === "tools"
+          ? `工具 ${catalog.length} · 破坏性 ${catalog.filter((item) => item.risk === "destructive").length}`
+          : tab === "tokens"
+            ? `令牌 ${tokens.length} · 生效 ${activeTokens.length}`
+            : pendingEvents > 0
+              ? `待处理事件 ${pendingEvents}`
+              : "事件总线正常";
   const statusTone =
     tab === "inbound"
       ? inboundServers.length - inboundOnline > 0
@@ -238,9 +244,16 @@ export function McpClient({
         ? activeTokens.length > 0
           ? "ok"
           : "muted"
-        : pendingEvents > 0
-          ? "warn"
-          : "ok";
+        : tab === "tools"
+          ? catalog.some((item) => item.risk === "destructive") ||
+            catalog.some((item) => item.health === "down")
+            ? "warn"
+            : catalog.length > 0
+              ? "ok"
+              : "muted"
+          : pendingEvents > 0
+            ? "warn"
+            : "ok";
 
   function openAdd() {
     if (tab === "bridge") {
@@ -285,6 +298,7 @@ export function McpClient({
             [
               { id: "inbound" as const, label: "接入", count: inboundServers.length },
               { id: "outbound" as const, label: "接出", count: activeTokens.length },
+              { id: "tools" as const, label: "工具目录", count: catalog.length },
               { id: "bridge" as const, label: "订阅桥", count: bridge.events.length },
               { id: "tokens" as const, label: "令牌管理", count: tokens.length },
             ]
@@ -310,9 +324,11 @@ export function McpClient({
               ? "搜索接入节点"
               : tab === "outbound"
                 ? "搜索客户端 / 令牌"
-                : tab === "tokens"
-                  ? "搜索令牌名称 / 客户端"
-                  : "搜索事件 / 产线"
+                : tab === "tools"
+                  ? "搜索工具 / 连接器 / 风险"
+                  : tab === "tokens"
+                    ? "搜索令牌名称 / 客户端"
+                    : "搜索事件 / 产线"
           }
         />
 
@@ -343,6 +359,8 @@ export function McpClient({
             <button type="button" className={btnBlue} onClick={() => setDrawer("token")}>
               签发令牌
             </button>
+          ) : tab === "tools" ? (
+            <span className={meta}>只读视图</span>
           ) : (
             <Link href="/pipelines" className={btnBlue}>
               去产线配置
@@ -364,6 +382,10 @@ export function McpClient({
 
       {tab === "outbound" ? (
         <OutboundPanel tokens={tokens} endpoint={endpoint} projectId={projectId} />
+      ) : null}
+
+      {tab === "tools" ? (
+        <ToolCatalogSection entries={catalog} query={query} />
       ) : null}
 
       {tab === "tokens" ? <TokenManager tokens={tokens} query={query} /> : null}
