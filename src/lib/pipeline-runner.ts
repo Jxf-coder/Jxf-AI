@@ -19,6 +19,7 @@ import { archivePipelineRunDeliverablesSafe } from "@/lib/knowledge/pipeline-arc
 import { assignWork } from "@/lib/work-items";
 
 import { runPipeline, type PipelineStep } from "./pipelines";
+import { applyParams, normalizeRunParams } from "./pipelines-params";
 
 const PREVIOUS_TOKEN = "{{previous}}";
 const PREVIOUS_MAX_CHARS = 1500;
@@ -35,6 +36,10 @@ interface AdvanceRow {
   work_item_ids: string[] | null;
   next_step_index: number;
   skipped_steps: string[] | null;
+  params: unknown;
+  next_retry_at: Date | null;
+  step_attempts: unknown;
+  blocked_step_index: number | null;
   pipeline_name: string;
   steps: PipelineStep[] | null;
   actor_id: string | null;
@@ -49,7 +54,7 @@ export interface AdvanceOutcome {
   runId: string;
   pipelineId: string;
   pipelineName: string;
-  action: "waiting" | "dispatched" | "skipped" | "failed" | "completed";
+  action: "waiting" | "dispatched" | "skipped" | "failed" | "completed" | "blocked" | "retry_scheduled";
   step: string | null;
   failedStep: string | null;
   error: string | null;
@@ -118,6 +123,129 @@ async function recordDispatch(
   );
 }
 
+/** 已完成的退避重试次数：key 为步骤下标 */
+function attemptsOf(raw: unknown): Record<string, number> {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** 读取某一步最近一条有效卡点状态；null = 还没有卡点 */
+async function loadGateStatus(
+  owner: Client,
+  runId: string,
+  stepIndex: number,
+): Promise<string | null> {
+  const { rows } = await owner.query<{ status: string }>(
+    `select status from pipeline_run_gates
+      where pipeline_run_id = $1 and step_index = $2 and status <> 'expired'
+      order by requested_at desc
+      limit 1`,
+    [runId, stepIndex],
+  );
+  return rows[0]?.status ?? null;
+}
+
+async function requestGate(
+  owner: Client,
+  row: AdvanceRow,
+  step: PipelineStep,
+  stepIndex: number,
+): Promise<void> {
+  const inserted = await owner.query(
+    `insert into pipeline_run_gates
+       (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+     values ($1, $2, $3, $4, $5)
+     on conflict (pipeline_run_id, step_index) where status = 'pending' do nothing
+     returning id`,
+    [row.tenant_id, row.department_id, row.id, stepIndex, step.title],
+  );
+  await owner.query(`update pipeline_runs set blocked_step_index = $2 where id = $1`, [
+    row.id,
+    stepIndex,
+  ]);
+  if ((inserted.rowCount ?? 0) === 0) {
+    return;
+  }
+  await owner.query(
+    `insert into audit_events
+       (tenant_id, actor_user_id, department_id, action, target_type, target_id, payload)
+     values ($1, $2, $3, 'pipeline.gate_requested', 'pipeline_run', $4, $5::jsonb)`,
+    [
+      row.tenant_id,
+      row.actor_id,
+      row.department_id,
+      row.id,
+      JSON.stringify({
+        pipeline_id: row.pipeline_id,
+        pipeline_name: row.pipeline_name,
+        step: step.title,
+        index: stepIndex,
+      }),
+    ],
+  );
+}
+
+async function recordRetry(
+  owner: Client,
+  row: AdvanceRow,
+  step: PipelineStep,
+  attempt: number,
+  backoffSeconds: number,
+  stepIndex: number,
+): Promise<void> {
+  await owner.query(
+    `insert into audit_events
+       (tenant_id, actor_user_id, department_id, action, target_type, target_id, payload)
+     values ($1, $2, $3, 'pipeline.step_retry', 'pipeline_run', $4, $5::jsonb)`,
+    [
+      row.tenant_id,
+      row.actor_id,
+      row.department_id,
+      row.id,
+      JSON.stringify({
+        pipeline_id: row.pipeline_id,
+        pipeline_name: row.pipeline_name,
+        step: step.title,
+        index: stepIndex,
+        attempt,
+        backoff_seconds: backoffSeconds,
+      }),
+    ],
+  );
+}
+
+async function scheduleRetry(
+  owner: Client,
+  row: AdvanceRow,
+  step: PipelineStep,
+  stepIndex: number,
+  attempt: number,
+  backoffSeconds: number,
+): Promise<void> {
+  // 截断该步及之后的工作项并回退指针：到点后由下一轮重新派发同一步
+  await owner.query(
+    `update pipeline_runs
+        set step_attempts = jsonb_set(step_attempts, ARRAY[$2::text], to_jsonb($3::int), true),
+            next_retry_at = now() + make_interval(secs => $4::int),
+            work_item_ids = coalesce(work_item_ids[1:$5], '{}'::uuid[]),
+            next_step_index = $5,
+            failed_step = null,
+            finished_at = null,
+            blocked_step_index = null
+      where id = $1`,
+    [row.id, String(stepIndex), attempt, backoffSeconds, stepIndex],
+  );
+  await recordRetry(owner, row, step, attempt, backoffSeconds, stepIndex);
+}
+
 /** 推进所有未完成的产线运行；返回本轮每条运行的处理结果 */
 export async function advancePipelineRuns(
   owner: Client,
@@ -135,7 +263,8 @@ export async function advancePipelineRuns(
 
   const { rows } = await owner.query<AdvanceRow>(
     `select r.id, r.pipeline_id, r.tenant_id, r.department_id, r.work_item_ids,
-            r.next_step_index, r.skipped_steps,
+            r.next_step_index, r.skipped_steps, r.params,
+            r.next_retry_at, r.step_attempts, r.blocked_step_index,
             p.name as pipeline_name, p.steps,
             coalesce(r.requested_by, p.created_by) as actor_id
        from pipeline_runs r
@@ -158,19 +287,54 @@ export async function advancePipelineRuns(
       pipelineName: row.pipeline_name,
     };
 
-    if (steps.length === 0 || nextIndex <= 0) {
+    if (steps.length === 0) {
       await markFinished(owner, row.id, null);
       outcomes.push({ ...base, action: "completed", step: null, failedStep: null, error: null });
       continue;
     }
+
+    // 退避窗口内不派发；下一轮 sweep 到点后再重试同一步
+    if (row.next_retry_at && row.next_retry_at.getTime() > Date.now()) {
+      outcomes.push({
+        ...base,
+        action: "waiting",
+        step: steps[Math.min(nextIndex, steps.length - 1)]?.title ?? null,
+        failedStep: null,
+        error: null,
+      });
+      continue;
+    }
+
     if (nextIndex >= steps.length) {
-      // 最后一步已派出：等工作项进入终态后收口
+      // 最后一步已派出：等工作项进入终态后收口；失败时同样先走退避重试
       const lastId = row.work_item_ids?.[nextIndex - 1];
       const lastState = lastId ? await loadWorkItem(owner, lastId) : null;
       const terminal =
         !lastState ||
         ["done", "waiting_review", "failed", "cancelled", "returned"].includes(lastState.status);
       if (terminal) {
+        const lastStep = steps[steps.length - 1];
+        const lastFailed =
+          Boolean(lastState) &&
+          ["failed", "cancelled", "returned"].includes(lastState?.status ?? "");
+        if (lastFailed && lastStep.optional !== true) {
+          const lastIndex = steps.length - 1;
+          const retried = attemptsOf(row.step_attempts)[String(lastIndex)] ?? 0;
+          const maxAttempts = Math.max(1, lastStep.maxAttempts ?? 1);
+          if (lastStep.onFailure === "retry" && retried + 1 < maxAttempts) {
+            const attempt = retried + 1;
+            const backoff = Math.max(0, lastStep.retryBackoffSeconds ?? 300);
+            await scheduleRetry(owner, row, lastStep, lastIndex, attempt, backoff);
+            outcomes.push({
+              ...base,
+              action: "retry_scheduled",
+              step: lastStep.title,
+              failedStep: null,
+              error: null,
+            });
+            continue;
+          }
+        }
         await markFinished(owner, row.id, null);
         outcomes.push({ ...base, action: "completed", step: null, failedStep: null, error: null });
       } else {
@@ -185,56 +349,107 @@ export async function advancePipelineRuns(
       continue;
     }
 
-    const currentStep = steps[nextIndex - 1];
+    let currentStep: PipelineStep | null = null;
+    let state: WorkItemState | null = null;
+    let stepFailed = false;
+    let skippedSteps = row.skipped_steps ?? [];
+
+    if (nextIndex > 0) {
+      currentStep = steps[nextIndex - 1];
+      const lastWorkItemId = row.work_item_ids?.[nextIndex - 1];
+      if (!lastWorkItemId) {
+        await markFinished(owner, row.id, currentStep.title);
+        outcomes.push({
+          ...base,
+          action: "failed",
+          step: currentStep.title,
+          failedStep: currentStep.title,
+          error: "上一步工作项缺失",
+        });
+        continue;
+      }
+
+      state = await loadWorkItem(owner, lastWorkItemId);
+      if (!state) {
+        await markFinished(owner, row.id, currentStep.title);
+        outcomes.push({
+          ...base,
+          action: "failed",
+          step: currentStep.title,
+          failedStep: currentStep.title,
+          error: "上一步工作项不存在",
+        });
+        continue;
+      }
+
+      if (state.status === "queued" || state.status === "running" || state.status === "draft") {
+        outcomes.push({ ...base, action: "waiting", step: currentStep.title, failedStep: null, error: null });
+        continue;
+      }
+
+      stepFailed = ["failed", "cancelled", "returned"].includes(state.status);
+      if (stepFailed && currentStep.optional !== true) {
+        const retried = attemptsOf(row.step_attempts)[String(nextIndex - 1)] ?? 0;
+        const maxAttempts = Math.max(1, currentStep.maxAttempts ?? 1);
+        // 退避重派：到点后由下一轮重新派发同一步
+        if (currentStep.onFailure === "retry" && retried + 1 < maxAttempts) {
+          const attempt = retried + 1;
+          const backoff = Math.max(0, currentStep.retryBackoffSeconds ?? 300);
+          await scheduleRetry(owner, row, currentStep, nextIndex - 1, attempt, backoff);
+          outcomes.push({
+            ...base,
+            action: "retry_scheduled",
+            step: currentStep.title,
+            failedStep: null,
+            error: null,
+          });
+          continue;
+        }
+        await markFinished(owner, row.id, currentStep.title);
+        outcomes.push({
+          ...base,
+          action: "failed",
+          step: currentStep.title,
+          failedStep: currentStep.title,
+          error: `上一步状态为 ${state.status}`,
+        });
+        continue;
+      }
+
+      if (stepFailed) {
+        // 可选步骤失败：记入跳过清单，继续下一步（不引用上一步产物）
+        skippedSteps = [...skippedSteps, currentStep.title];
+      }
+    }
+
     const nextStep = steps[nextIndex];
-    const lastWorkItemId = row.work_item_ids?.[nextIndex - 1];
-    if (!lastWorkItemId) {
-      await markFinished(owner, row.id, currentStep.title);
-      outcomes.push({
-        ...base,
-        action: "failed",
-        step: currentStep.title,
-        failedStep: currentStep.title,
-        error: "上一步工作项缺失",
-      });
-      continue;
-    }
 
-    const state = await loadWorkItem(owner, lastWorkItemId);
-    if (!state) {
-      await markFinished(owner, row.id, currentStep.title);
-      outcomes.push({
-        ...base,
-        action: "failed",
-        step: currentStep.title,
-        failedStep: currentStep.title,
-        error: "上一步工作项不存在",
-      });
-      continue;
+    // 人工卡点：没有批准记录就落卡点并停下，审批通过后才继续派发
+    if (nextStep.gate === "manual") {
+      const gateStatus = await loadGateStatus(owner, row.id, nextIndex);
+      if (gateStatus === "rejected") {
+        await markFinished(owner, row.id, nextStep.title);
+        outcomes.push({
+          ...base,
+          action: "failed",
+          step: nextStep.title,
+          failedStep: nextStep.title,
+          error: "人工卡点已驳回",
+        });
+        continue;
+      }
+      if (gateStatus !== "approved") {
+        await requestGate(owner, row, nextStep, nextIndex);
+        outcomes.push({
+          ...base,
+          action: "blocked",
+          step: nextStep.title,
+          failedStep: null,
+          error: null,
+        });
+        continue;
+      }
     }
-
-    if (state.status === "queued" || state.status === "running" || state.status === "draft") {
-      outcomes.push({ ...base, action: "waiting", step: currentStep.title, failedStep: null, error: null });
-      continue;
-    }
-
-    const stepFailed = ["failed", "cancelled", "returned"].includes(state.status);
-    if (stepFailed && currentStep.optional !== true) {
-      await markFinished(owner, row.id, currentStep.title);
-      outcomes.push({
-        ...base,
-        action: "failed",
-        step: currentStep.title,
-        failedStep: currentStep.title,
-        error: `上一步状态为 ${state.status}`,
-      });
-      continue;
-    }
-
-    // 可选步骤失败：记入跳过清单，继续下一步（不引用上一步产物）
-    const skippedSteps = stepFailed
-      ? [...(row.skipped_steps ?? []), currentStep.title]
-      : row.skipped_steps ?? [];
 
     if (!row.actor_id) {
       await markFinished(owner, row.id, nextStep.title);
@@ -254,7 +469,10 @@ export async function advancePipelineRuns(
       if (!context.activeDepartmentId) {
         throw new Error("发起人已无有效任用");
       }
-      const brief = applyPrevious(nextStep.brief, stepFailed ? null : state.text);
+      const brief = applyPrevious(
+        applyParams(nextStep.brief, normalizeRunParams(row.params)),
+        stepFailed ? null : state?.text ?? null,
+      );
       const assigned = await assignWork(context, {
         title: nextStep.title,
         brief,
@@ -280,7 +498,9 @@ export async function advancePipelineRuns(
               next_step_index = $3,
               skipped_steps = $4::text[],
               failed_step = null,
-              finished_at = null
+              finished_at = null,
+              next_retry_at = null,
+              blocked_step_index = null
         where id = $1`,
       [row.id, workItemId, nextIndex + 1, skippedSteps],
     );
@@ -318,6 +538,8 @@ export async function sweepScheduledPipelines(
     `select id, name, created_by
        from pipelines
       where enabled
+        and published_at is not null
+        and archived_at is null
         and schedule_interval_minutes is not null
         and created_by is not null
         and (last_scheduled_at is null

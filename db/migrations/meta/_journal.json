@@ -834,6 +834,13 @@
       "when": 1798142400000,
       "tag": "0118_skill_contracts",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1798228800000,
+      "tag": "0119_workflow_params",
+      "breakpoints": true
     }
   ]
 }

@@ -13,9 +13,12 @@ import {
   type PipelineEventType,
 } from "@/lib/pipeline-events";
 import { disableWebhook, rotateWebhookToken } from "@/lib/pipelines-webhook";
+import { decidePipelineGate } from "@/lib/pipeline-gates";
 import {
   PipelineInputError,
+  archivePipeline,
   createPipeline,
+  publishPipeline,
   runPipeline,
   setPipelineArchiveFolder,
   setPipelineEnabled,
@@ -49,15 +52,21 @@ export async function createPipelineAction(
   try {
     await createPipeline(await contextOf(), input);
     revalidatePath("/pipelines");
-    return { ok: true, message: "产线已创建，可点击「运行」派发第一步" };
+    return { ok: true, message: "产线已创建为草稿；试跑确认后发布，发布后定时 / Webhook / 事件才会触发" };
   } catch (error) {
     return failure("create_pipeline", error);
   }
 }
 
-export async function runPipelineAction(pipelineId: string): Promise<PipelineActionResult> {
+export async function runPipelineAction(
+  pipelineId: string,
+  options: { params?: Record<string, unknown>; preview?: boolean } = {},
+): Promise<PipelineActionResult> {
   try {
-    const result = await runPipeline(await contextOf(), pipelineId);
+    const result = await runPipeline(await contextOf(), pipelineId, {
+      params: options.params,
+      preview: options.preview,
+    });
     revalidatePath("/pipelines");
     revalidatePath("/ai-employees");
     if (result.failedStep) {
@@ -72,12 +81,59 @@ export async function runPipelineAction(pipelineId: string): Promise<PipelineAct
         message: `第一步「${result.failedStep}」派发失败，请检查 AI 员工是否在岗`,
       };
     }
+    if (result.blockedStepIndex !== null) {
+      revalidatePath("/me/approvals");
+      return {
+        ok: true,
+        message: "首步是人工卡点，已在审批中心等待放行；通过后由 runner 派发",
+      };
+    }
     return {
       ok: true,
-      message: "已派出第一步；后续步骤会在上一步完成后由 runner 自动推进",
+      message: result.preview
+        ? "草稿试跑已派出第一步，试跑记录不计入正式历史"
+        : "已派出第一步；后续步骤会在上一步完成后由 runner 自动推进",
     };
   } catch (error) {
     return failure("run_pipeline", error);
+  }
+}
+
+export async function decidePipelineGateAction(
+  gateId: string,
+  approve: boolean,
+  note = "",
+): Promise<PipelineActionResult> {
+  try {
+    await decidePipelineGate(await contextOf(), gateId, approve ? "approve" : "reject", note);
+    revalidatePath("/pipelines");
+    revalidatePath("/me/approvals");
+    return {
+      ok: true,
+      message: approve ? "已放行，runner 将派发该步骤" : "已驳回，该产线运行已停止",
+    };
+  } catch (error) {
+    return failure("decide_pipeline_gate", error);
+  }
+}
+
+export async function publishPipelineAction(pipelineId: string): Promise<PipelineActionResult> {
+  try {
+    const view = await publishPipeline(await contextOf(), pipelineId);
+    revalidatePath("/pipelines");
+    return { ok: true, message: `产线已发布（定义 v${view.definitionVersion}）` };
+  } catch (error) {
+    return failure("publish_pipeline", error);
+  }
+}
+
+export async function archivePipelineAction(pipelineId: string): Promise<PipelineActionResult> {
+  try {
+    await archivePipeline(await contextOf(), pipelineId);
+    revalidatePath("/pipelines");
+    return { ok: true, message: "产线已归档，历史运行保留" };
+  } catch (error) {
+    return failure("archive_pipeline", error);
   }
 }
 

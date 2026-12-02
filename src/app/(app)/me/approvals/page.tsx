@@ -11,6 +11,7 @@ import { ApprovalsClient, type PendingApproval, type DecidedApproval } from "./A
 import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
 import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
 import { MergeApprovals, type MergeApprovalItem } from "./MergeApprovals";
+import { PipelineApprovals, type PipelineGateApprovalItem } from "./PipelineApprovals";
 import { QuoteApprovals, type QuoteApprovalItem } from "./QuoteApprovals";
 import { SampleApprovals, type SampleApprovalItem } from "./SampleApprovals";
 
@@ -85,6 +86,16 @@ interface SampleApprovalQueryRow {
   submitted_at: string | null;
 }
 
+interface PipelineGateQueryRow {
+  id: string;
+  step_title: string;
+  pipeline_name: string;
+  department_name: string | null;
+  requester_name: string | null;
+  requester_level: string | null;
+  requested_at: string;
+}
+
 const TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
   year: "numeric",
@@ -154,6 +165,7 @@ export default async function ApprovalsPage() {
         contracts: [] as ContractApprovalItem[],
         samples: [] as SampleApprovalItem[],
         merges: [] as MergeApprovalItem[],
+        gates: [] as PipelineGateApprovalItem[],
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
       };
@@ -334,6 +346,34 @@ export default async function ApprovalsPage() {
       submittedAt: formatTime(row.created_at),
     }));
 
+    // 产线人工卡点：可见范围由 pipeline_run_gates 的 RLS 裁剪，L1/L2 或运行发起人可裁决
+    const gateRows = await client.query<PipelineGateQueryRow>(
+      `select g.id, g.step_title, p.name as pipeline_name,
+              d.name as department_name, u.name as requester_name,
+              app.effective_access_level(r.requested_by) as requester_level,
+              to_char(g.requested_at at time zone 'Asia/Shanghai', 'YYYY-MM-DD HH24:MI') as requested_at
+         from pipeline_run_gates g
+         join pipeline_runs r on r.id = g.pipeline_run_id
+         join pipelines p on p.id = r.pipeline_id
+         left join departments d on d.id = r.department_id
+         left join users u on u.id = r.requested_by
+        where g.tenant_id = $1
+          and g.status = 'pending'
+          and r.finished_at is null
+        order by g.requested_at`,
+      [context.tenantId],
+    );
+
+    const pipelineGates: PipelineGateApprovalItem[] = gateRows.rows.map((row) => ({
+      id: row.id,
+      pipelineName: row.pipeline_name,
+      stepTitle: row.step_title,
+      departmentName: row.department_name ?? "未知部门",
+      requesterName: row.requester_name?.trim() || "未命名成员",
+      requesterLevel: row.requester_level ?? "L3",
+      requestedAt: row.requested_at ?? "—",
+    }));
+
     if (!canApprove) {
       return {
         permissionError,
@@ -344,6 +384,7 @@ export default async function ApprovalsPage() {
         contracts: contractApprovals,
         samples: sampleApprovals,
         merges: mergeApprovals,
+        gates: pipelineGates,
         pending: [] as PendingApproval[],
         decided: [] as DecidedApproval[],
       };
@@ -413,6 +454,7 @@ export default async function ApprovalsPage() {
       contracts: contractApprovals,
       samples: sampleApprovals,
       merges: mergeApprovals,
+      gates: pipelineGates,
       pending: pendingRows.rows.map(toPending),
       decided: decidedRows.rows.map(toDecided),
     };
@@ -445,13 +487,15 @@ export default async function ApprovalsPage() {
           <QuoteApprovals requests={data.quotes} />
           <ContractApprovals contracts={data.contracts} />
           <SampleApprovals shipments={data.samples} />
+          <PipelineApprovals gates={data.gates} />
 
           {!data.canApprove ? (
             data.claims.length === 0 &&
             data.merges.length === 0 &&
             data.quotes.length === 0 &&
             data.contracts.length === 0 &&
-            data.samples.length === 0 ? (
+            data.samples.length === 0 &&
+            data.gates.length === 0 ? (
               <p className="hint">当前没有待处理的审批。</p>
             ) : null
           ) : (

@@ -31,7 +31,8 @@ export default async function PipelinesPage() {
         <h1 className={pageTitle}>自动化产线</h1>
         <p className={pageSubtitle}>
           把一组派活步骤固化成产线：运行只派第一步，上一步完成后由 runner 自动推进；
-          可设置定时触发、可选步骤，并用 {"{{previous}}"} 把上一步交付传给下一步。
+          可设置运行参数、定时触发与可选步骤，并用 {"{{previous}}"} 把上一步交付传给下一步。
+          新建产线为草稿，试跑确认后发布；发布后定时 / Webhook / 事件才会触发。
           每一步复用现有任务队列，交付物仍在 AI 员工页人工验收。
         </p>
       </div>

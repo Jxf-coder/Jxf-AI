@@ -9,12 +9,18 @@
 import { Client } from "pg";
 
 import {
+  archivePipeline as archivePipelineDefinition,
   createPipeline,
   listPipelineRuns,
   listPipelines,
+  publishPipeline,
   runPipeline,
 } from "../src/lib/pipelines.ts";
 import { advancePipelineRuns, applyPrevious, sweepScheduledPipelines } from "../src/lib/pipeline-runner.ts";
+import {
+  decidePipelineGate,
+  listPendingPipelineGates,
+} from "../src/lib/pipeline-gates.ts";
 import { capturePipelineRunExperience } from "../src/lib/knowledge/experience/collectors.ts";
 import { archivePipelineRunDeliverables } from "../src/lib/knowledge/pipeline-archive.ts";
 import { reviewWorkItem } from "../src/lib/work-items.ts";
@@ -168,6 +174,42 @@ async function main() {
     hooks = { resolveContext: async () => l1 };
 
     // ------------------------------------------------------------------
+    // 0. 数据层：发布态回填与新列默认值
+    // ------------------------------------------------------------------
+    const backfill = await owner.query(
+      `select count(*)::int as total,
+              count(*) filter (where published_at is not null)::int as published
+         from pipelines`,
+    );
+    check(
+      "存量产线已回填发布态",
+      backfill.rows[0]?.total === backfill.rows[0]?.published,
+      JSON.stringify(backfill.rows[0]),
+    );
+    const columnDefaults = await owner.query(
+      `select column_name, column_default, is_nullable
+         from information_schema.columns
+        where table_schema = 'public' and table_name = 'pipelines'
+          and column_name in ('params', 'published_at', 'archived_at', 'definition_version', 'config')`,
+    );
+    check(
+      "pipelines 新列齐全",
+      columnDefaults.rowCount === 5,
+      JSON.stringify(columnDefaults.rows.map((row) => row.column_name)),
+    );
+    const runColumns = await owner.query(
+      `select column_name
+         from information_schema.columns
+        where table_schema = 'public' and table_name = 'pipeline_runs'
+          and column_name in ('params', 'next_retry_at', 'step_attempts', 'is_preview', 'blocked_step_index')`,
+    );
+    check(
+      "pipeline_runs 新列齐全",
+      runColumns.rowCount === 5,
+      JSON.stringify(runColumns.rows.map((row) => row.column_name)),
+    );
+
+    // ------------------------------------------------------------------
     // 1. 链式推进：首步派发 → 完成 → 带产物派下一步 → 可选步骤失败跳过
     // ------------------------------------------------------------------
     const chainTitles = [`整理数据 ${stamp}`, `生成摘要 ${stamp}`, `输出终稿 ${stamp}`];
@@ -175,11 +217,16 @@ async function main() {
       name: `产线测试 ${stamp}`,
       description: "自动化测试创建的临时产线",
       scheduleIntervalMinutes: null,
+      params: {
+        type: "object",
+        properties: { topic: { type: "string", title: "主题" } },
+      },
+      config: { executionMode: "auto", defaultTimeoutMinutes: 15 },
       steps: [
-        { title: chainTitles[0], brief: "整理本季度销售数据并输出要点", aiEmployeeId: employeeId, aiEmployeeName: "产线测试员工" },
+        { title: chainTitles[0], brief: "整理{{param.topic}}并输出要点", aiEmployeeId: employeeId, aiEmployeeName: "产线测试员工" },
         {
           title: chainTitles[1],
-          brief: "基于上一步结果生成三层摘要：{{previous}}",
+          brief: "基于{{param.topic}}与上一步结果生成三层摘要：{{previous}}",
           aiEmployeeId: employeeId,
           aiEmployeeName: "产线测试员工",
           optional: true,
@@ -194,7 +241,89 @@ async function main() {
     const listed = await listPipelines(l1);
     check("L1 可见新建产线", listed.some((item) => item.id === pipeline.id));
 
-    const result = await runPipeline(l1, pipeline.id);
+    check("草稿产线默认未发布", pipeline.status === "draft" && pipeline.publishedAt === null);
+    check(
+      "参数 Schema 已保存",
+      pipeline.params?.properties?.topic?.type === "string",
+      JSON.stringify(pipeline.params),
+    );
+    check(
+      "执行配置已保存",
+      pipeline.config.executionMode === "auto" && pipeline.config.defaultTimeoutMinutes === 15,
+      JSON.stringify(pipeline.config),
+    );
+    check(
+      "步骤策略已归一",
+      pipeline.steps[0]?.gate === "none" &&
+        pipeline.steps[0]?.onFailure === "stop" &&
+        pipeline.steps[0]?.maxAttempts === 1,
+      JSON.stringify(pipeline.steps[0]),
+    );
+
+    let invalidParams = false;
+    try {
+      await createPipeline(l1, {
+        name: `非法参数产线 ${stamp}`,
+        params: { type: "object", properties: { bad: { $ref: "#/definitions/x" } } },
+        steps: [
+          { title: "非法参数步骤", brief: "x", aiEmployeeId: employeeId, aiEmployeeName: "产线测试员工" },
+        ],
+      });
+    } catch {
+      invalidParams = true;
+    }
+    check("非法参数 Schema 被拒绝", invalidParams);
+
+    const publishedView = await publishPipeline(l1, pipeline.id);
+    check(
+      "发布推进定义版本",
+      publishedView.status === "published" && publishedView.definitionVersion === 2,
+      JSON.stringify({ status: publishedView.status, version: publishedView.definitionVersion }),
+    );
+    const republished = await publishPipeline(l1, pipeline.id);
+    check("重复发布不重复推进版本", republished.definitionVersion === 2);
+    const archivedView = await archivePipelineDefinition(l1, pipeline.id);
+    check(
+      "归档标记生效",
+      archivedView.status === "archived" && archivedView.archivedAt !== null,
+      JSON.stringify({ status: archivedView.status, archivedAt: archivedView.archivedAt }),
+    );
+    const restoredPublish = await publishPipeline(l1, pipeline.id);
+    check(
+      "重新发布解除归档",
+      restoredPublish.status === "published" && restoredPublish.archivedAt === null,
+    );
+
+    const requiredParamPipeline = await createPipeline(l1, {
+      name: `必填参数产线 ${stamp}`,
+      params: {
+        type: "object",
+        properties: { topic: { type: "string", title: "主题" } },
+        required: ["topic"],
+      },
+      steps: [
+        {
+          title: `必填参数步骤 ${stamp}`,
+          brief: "整理{{param.topic}}",
+          aiEmployeeId: employeeId,
+          aiEmployeeName: "产线测试员工",
+        },
+      ],
+    });
+    pipelineIds.push(requiredParamPipeline.id);
+    await publishPipeline(l1, requiredParamPipeline.id);
+
+    let missingParam = false;
+    try {
+      await runPipeline(l1, requiredParamPipeline.id);
+    } catch (error) {
+      missingParam = error instanceof Error && /运行参数不合法/.test(error.message);
+    }
+    check("必填运行参数缺失被拒绝", missingParam);
+
+    const result = await runPipeline(l1, pipeline.id, {
+      params: { topic: "本季度销售数据" },
+    });
     check(
       "运行只派第一步",
       result.workItemIds.length === 1 && result.nextStepIndex === 1 && result.failedStep === null,
@@ -203,6 +332,49 @@ async function main() {
     workItemIds.push(...result.workItemIds);
     for (const id of result.workItemIds) {
       await freezeRun(owner, id);
+    }
+
+    // 卡点唯一索引：同一步骤只允许一个 pending
+    await owner.query(
+      `insert into pipeline_run_gates (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+       values ($1, $2, $3, 0, $4)`,
+      [TENANT, l1Actor.department_id, result.runId, "卡点步骤"],
+    );
+    let duplicateGate = false;
+    try {
+      await owner.query(
+        `insert into pipeline_run_gates (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+         values ($1, $2, $3, 0, $4)`,
+        [TENANT, l1Actor.department_id, result.runId, "重复卡点"],
+      );
+    } catch {
+      duplicateGate = true;
+    }
+    check("同一步骤只允许一个待处理卡点", duplicateGate);
+
+    // 定时任务：间隔越界被约束拒绝，合法值可创建
+    let invalidTask = false;
+    try {
+      await owner.query(
+        `insert into automation_tasks
+           (tenant_id, department_id, name, employee_id, prompt, schedule_interval_minutes, created_by)
+         values ($1, $2, $3, $4, '巡检', 1, $5)`,
+        [TENANT, l1Actor.department_id, `越界任务 ${stamp}`, employeeId, l1Actor.user_id],
+      );
+    } catch {
+      invalidTask = true;
+    }
+    check("定时任务间隔越界被拒绝", invalidTask);
+    const task = await owner.query(
+      `insert into automation_tasks
+         (tenant_id, department_id, name, employee_id, prompt, schedule_interval_minutes, created_by)
+       values ($1, $2, $3, $4, '巡检', 5, $5)
+       returning id`,
+      [TENANT, l1Actor.department_id, `定时任务 ${stamp}`, employeeId, l1Actor.user_id],
+    );
+    check("定时任务可创建", task.rowCount === 1);
+    if (task.rows[0]?.id) {
+      await owner.query("delete from automation_tasks where id = $1", [task.rows[0].id]);
     }
 
     let runs = await listPipelineRuns(l1);
@@ -224,6 +396,21 @@ async function main() {
       ["queued", "running"].includes(first?.status ?? "") && Boolean(first?.current_run_id),
       first?.status ?? "missing",
     );
+    check(
+      "步骤说明已注入运行参数",
+      first?.brief.includes("本季度销售数据") === true && first?.brief.includes("{{param.topic}}") === false,
+      first?.brief ?? "",
+    );
+    const paramSnapshot = await owner.query(
+      "select params, is_preview from pipeline_runs where id = $1",
+      [result.runId],
+    );
+    check(
+      "运行记录保存参数快照",
+      paramSnapshot.rows[0]?.params?.topic === "本季度销售数据" &&
+        paramSnapshot.rows[0]?.is_preview === false,
+      JSON.stringify(paramSnapshot.rows[0]),
+    );
     if (first?.current_run_id) {
       runIds.push(first.current_run_id);
     }
@@ -243,6 +430,11 @@ async function main() {
     await freezeRun(owner, secondId);
     const second = await workItem(owner, secondId);
     check("第二步引用了上一步交付", second?.brief.includes("销售额 120 万") === true, second?.brief ?? "");
+    check(
+      "后续步骤继续注入运行参数",
+      second?.brief.includes("本季度销售数据") === true,
+      second?.brief ?? "",
+    );
     check("第二步未残留占位符", second?.brief.includes("{{previous}}") === false);
     if (second?.current_run_id) {
       runIds.push(second.current_run_id);
@@ -309,6 +501,36 @@ async function main() {
       ],
     });
     pipelineIds.push(strict.id);
+
+    let draftBlocked = false;
+    try {
+      await runPipeline(l1, strict.id);
+    } catch (error) {
+      draftBlocked = error instanceof Error && error.message.includes("尚未发布");
+    }
+    check("草稿产线不能正式运行", draftBlocked);
+
+    const previewRun = await runPipeline(l1, strict.id, { preview: true });
+    check(
+      "草稿产线可试跑",
+      previewRun.preview === true && previewRun.workItemIds.length === 1,
+      JSON.stringify(previewRun),
+    );
+    const previewRow = await owner.query(
+      "select is_preview from pipeline_runs where id = $1",
+      [previewRun.runId],
+    );
+    check("试跑记录标记 is_preview", previewRow.rows[0]?.is_preview === true);
+    for (const id of previewRun.workItemIds) {
+      workItemIds.push(id);
+      await freezeRun(owner, id);
+      const item = await workItem(owner, id);
+      if (item?.current_run_id) {
+        runIds.push(item.current_run_id);
+      }
+    }
+
+    await publishPipeline(l1, strict.id);
     const strictRun = await runPipeline(l1, strict.id);
     workItemIds.push(...strictRun.workItemIds);
     for (const id of strictRun.workItemIds) {
@@ -437,6 +659,7 @@ async function main() {
     }
     check("非法归档目录被拒绝", invalidArchive instanceof Error, String(invalidArchive));
 
+    await publishPipeline(l1, archivePipeline.id);
     const archiveRun = await runPipeline(l1, archivePipeline.id);
     workItemIds.push(...archiveRun.workItemIds);
     for (const id of archiveRun.workItemIds) {
@@ -502,6 +725,14 @@ async function main() {
     pipelineIds.push(scheduled.id);
     check("定时间隔已保存", scheduled.scheduleIntervalMinutes === 5);
 
+    const sweptDraft = await sweepScheduledPipelines(owner, hooks);
+    check(
+      "未发布产线不被定时触发",
+      !sweptDraft.some((item) => item.pipelineId === scheduled.id),
+      JSON.stringify(sweptDraft.map((item) => item.pipelineId)),
+    );
+
+    await publishPipeline(l1, scheduled.id);
     const swept = await sweepScheduledPipelines(owner, hooks);
     const mine = swept.find((item) => item.pipelineId === scheduled.id);
     check("定时产线到点自动发起", Boolean(mine?.runId) && mine?.error === null, mine?.error ?? "");
@@ -664,7 +895,186 @@ async function main() {
     );
 
     // ------------------------------------------------------------------
-    // 7. 审计与权限边界
+    // 7. 人工卡点与失败退避重试
+    // ------------------------------------------------------------------
+    const gateTitles = [`卡点首步 ${stamp}`, `卡点第二步 ${stamp}`];
+    const gatePipeline = await createPipeline(l1, {
+      name: `卡点产线 ${stamp}`,
+      steps: [
+        {
+          title: gateTitles[0],
+          brief: "生成周报",
+          aiEmployeeId: employeeId,
+          aiEmployeeName: "产线测试员工",
+          gate: "manual",
+        },
+        {
+          title: gateTitles[1],
+          brief: "基于周报输出复盘",
+          aiEmployeeId: employeeId,
+          aiEmployeeName: "产线测试员工",
+          gate: "manual",
+        },
+      ],
+    });
+    pipelineIds.push(gatePipeline.id);
+    await publishPipeline(l1, gatePipeline.id);
+
+    const gatedRun = await runPipeline(l1, gatePipeline.id, {});
+    check(
+      "首步人工卡点不直接派发",
+      gatedRun.workItemIds.length === 0 && gatedRun.blockedStepIndex === 0,
+      JSON.stringify(gatedRun),
+    );
+
+    const pendingGates = await listPendingPipelineGates(l1);
+    const firstGate = pendingGates.find((item) => item.runId === gatedRun.runId);
+    check(
+      "卡点进入待审批列表",
+      Boolean(firstGate) && firstGate.stepTitle === gateTitles[0],
+      JSON.stringify(pendingGates.map((item) => item.stepTitle)),
+    );
+
+    const blockedAdvance = await advancePipelineRuns(owner, hooks, { runIds: [gatedRun.runId] });
+    check("runner 在卡点处阻塞", blockedAdvance[0]?.action === "blocked", JSON.stringify(blockedAdvance[0]));
+    const gateRowsBefore = await owner.query(
+      `select count(*)::int as count from pipeline_run_gates
+        where pipeline_run_id = $1 and status = 'pending'`,
+      [gatedRun.runId],
+    );
+    check("重复推进不会重复建卡点", gateRowsBefore.rows[0]?.count === 1, String(gateRowsBefore.rows[0]?.count));
+
+    await decidePipelineGate(l1, firstGate.id, "approve", "测试放行");
+    const approvedAdvance = await advancePipelineRuns(owner, hooks, { runIds: [gatedRun.runId] });
+    check("放行后 runner 派发首步", approvedAdvance[0]?.action === "dispatched", JSON.stringify(approvedAdvance[0]));
+    const gatedRunRow = await owner.query(
+      "select work_item_ids, blocked_step_index from pipeline_runs where id = $1",
+      [gatedRun.runId],
+    );
+    check("放行后清空阻塞标记", gatedRunRow.rows[0]?.blocked_step_index === null);
+    const firstGateItem = gatedRunRow.rows[0]?.work_item_ids?.[0];
+    workItemIds.push(...(gatedRunRow.rows[0]?.work_item_ids ?? []));
+
+    await finishWorkItem(owner, firstGateItem, "done", "首步交付");
+    const gate2Advance = await advancePipelineRuns(owner, hooks, { runIds: [gatedRun.runId] });
+    check("第二步人工卡点再次阻塞", gate2Advance[0]?.action === "blocked", JSON.stringify(gate2Advance[0]));
+
+    const pendingGates2 = await listPendingPipelineGates(l1);
+    const secondGate = pendingGates2.find((item) => item.runId === gatedRun.runId);
+    check(
+      "第二步卡点进入待审批列表",
+      Boolean(secondGate) && secondGate.stepTitle === gateTitles[1],
+      JSON.stringify(pendingGates2.map((item) => item.stepTitle)),
+    );
+
+    await decidePipelineGate(l1, secondGate.id, "reject", "测试驳回");
+    const rejectedRunRow = await owner.query(
+      "select failed_step, finished_at, work_item_ids from pipeline_runs where id = $1",
+      [gatedRun.runId],
+    );
+    check(
+      "驳回卡点立即收口为失败",
+      rejectedRunRow.rows[0]?.failed_step === gateTitles[1] &&
+        rejectedRunRow.rows[0]?.finished_at !== null,
+      JSON.stringify(rejectedRunRow.rows[0]),
+    );
+    check(
+      "驳回后不派发该步骤",
+      (rejectedRunRow.rows[0]?.work_item_ids ?? []).length === 1,
+      String((rejectedRunRow.rows[0]?.work_item_ids ?? []).length),
+    );
+
+    // 失败退避重试：单步产线，最多 2 次，退避 1 小时
+    const retryTitle = `重试步骤 ${stamp}`;
+    const retryPipeline = await createPipeline(l1, {
+      name: `重试产线 ${stamp}`,
+      steps: [
+        {
+          title: retryTitle,
+          brief: "重试测试",
+          aiEmployeeId: employeeId,
+          aiEmployeeName: "产线测试员工",
+          onFailure: "retry",
+          maxAttempts: 2,
+          retryBackoffSeconds: 3600,
+        },
+      ],
+    });
+    pipelineIds.push(retryPipeline.id);
+    await publishPipeline(l1, retryPipeline.id);
+
+    const retryRun = await runPipeline(l1, retryPipeline.id, {});
+    const retryItemId = retryRun.workItemIds[0];
+    workItemIds.push(retryItemId);
+    await finishWorkItem(owner, retryItemId, "failed", "第一次失败");
+
+    const retryAdvance = await advancePipelineRuns(owner, hooks, { runIds: [retryRun.runId] });
+    check(
+      "失败步骤进入退避重试",
+      retryAdvance[0]?.action === "retry_scheduled",
+      JSON.stringify(retryAdvance[0]),
+    );
+    const retryRow = await owner.query(
+      "select step_attempts, next_retry_at, next_step_index, work_item_ids, finished_at from pipeline_runs where id = $1",
+      [retryRun.runId],
+    );
+    check(
+      "重试次数与退避时间已写入",
+      retryRow.rows[0]?.step_attempts?.["0"] === 1 &&
+        retryRow.rows[0]?.next_retry_at !== null &&
+        retryRow.rows[0]?.next_step_index === 0 &&
+        (retryRow.rows[0]?.work_item_ids ?? []).length === 0 &&
+        retryRow.rows[0]?.finished_at === null,
+      JSON.stringify(retryRow.rows[0]),
+    );
+
+    const retryWaiting = await advancePipelineRuns(owner, hooks, { runIds: [retryRun.runId] });
+    check("退避窗口内不派发", retryWaiting[0]?.action === "waiting", JSON.stringify(retryWaiting[0]));
+
+    await owner.query(
+      "update pipeline_runs set next_retry_at = now() - interval '1 second' where id = $1",
+      [retryRun.runId],
+    );
+    const retryRedo = await advancePipelineRuns(owner, hooks, { runIds: [retryRun.runId] });
+    check("退避到点后重派同一步", retryRedo[0]?.action === "dispatched", JSON.stringify(retryRedo[0]));
+    const redoRow = await owner.query(
+      "select work_item_ids, step_attempts from pipeline_runs where id = $1",
+      [retryRun.runId],
+    );
+    const redoItems = redoRow.rows[0]?.work_item_ids ?? [];
+    workItemIds.push(...redoItems);
+    check(
+      "重试只保留本次尝试的工作项",
+      redoItems.length === 1 && redoRow.rows[0]?.step_attempts?.["0"] === 1,
+      JSON.stringify(redoRow.rows[0]),
+    );
+
+    await finishWorkItem(owner, redoItems[0], "failed", "第二次失败");
+    const retryExhausted = await advancePipelineRuns(owner, hooks, { runIds: [retryRun.runId] });
+    const exhaustedRow = await owner.query(
+      "select finished_at from pipeline_runs where id = $1",
+      [retryRun.runId],
+    );
+    check(
+      "重试耗尽后运行收口",
+      retryExhausted[0]?.action === "completed" && exhaustedRow.rows[0]?.finished_at !== null,
+      JSON.stringify(retryExhausted[0]),
+    );
+
+    const gateAudits = await owner.query(
+      "select action from audit_events where target_id = any($1::uuid[])",
+      [[gatedRun.runId, retryRun.runId]],
+    );
+    check(
+      "卡点与重试均写审计",
+      ["pipeline.gate_requested", "pipeline.gate_approved", "pipeline.gate_rejected", "pipeline.step_retry"].every(
+        (action) => gateAudits.rows.some((row) => row.action === action),
+      ),
+      JSON.stringify(gateAudits.rows.map((row) => row.action)),
+    );
+
+    // ------------------------------------------------------------------
+    // 8. 审计与权限边界
     // ------------------------------------------------------------------
     const audits = await owner.query(
       "select action from audit_events where target_id = any($1::uuid[])",
@@ -673,7 +1083,7 @@ async function main() {
     check(
       "创建、运行与推进均写审计",
       audits.rows.some((row) => row.action === "pipeline.created") &&
-        audits.rows.some((row) => row.action === "pipeline.run") &&
+        audits.rows.some((row) => row.action === "pipeline.param_run") &&
         audits.rows.some((row) => row.action === "pipeline.step_dispatched"),
     );
 

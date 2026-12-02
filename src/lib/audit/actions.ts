@@ -300,8 +300,15 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // 产线 / 工作项 / 会话 / AI 员工
   // -------------------------------------------------------------------------
   "pipeline.created": "新增产线",
+  "pipeline.published": "发布产线定义",
+  "pipeline.archived": "归档产线定义",
   "pipeline.archive_folder_changed": "修改产线归档目录",
   "pipeline.run": "运行产线",
+  "pipeline.param_run": "按参数运行产线",
+  "pipeline.gate_requested": "产线人工卡点待审批",
+  "pipeline.gate_approved": "放行产线人工卡点",
+  "pipeline.gate_rejected": "驳回产线人工卡点",
+  "pipeline.step_retry": "产线步骤退避重试",
   "pipeline.webhook_rotated": "轮换产线回调密钥",
   "pipeline.webhook_disabled": "停用产线回调",
   "work_item.assigned": "分派工作项",
