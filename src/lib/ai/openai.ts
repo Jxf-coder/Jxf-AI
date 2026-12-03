@@ -285,14 +285,15 @@ export async function chatCompletionDetailed(
       const choice = payload.choices?.[0];
       const content = choice?.message?.content?.trim();
       if (!content) {
-        // 推理型模型的思考 token 会先消耗预算：max_tokens 过小时 content 为空、finish=length
+        // 推理型模型的思考 token 会先消耗预算：max_tokens 过小时 content 为空、finish=length。
+        // 与流式链路保持一致：空响应交给下一个节点（含备用节点），不在此直接降级。
         log("warn", "ai_chat_empty", {
           provider: provider.name,
           model: provider.model,
           tier,
           finish: choice?.finish_reason ?? "unknown",
         });
-        return null;
+        continue;
       }
 
       if (index > 0) {
@@ -633,13 +634,14 @@ export async function chatCompletionWithTools(
       });
 
       if (content.trim().length === 0 && toolCalls.length === 0) {
+        // 与流式链路保持一致：空响应交给下一个节点（含备用节点），不在此直接降级。
         log("warn", "ai_chat_empty", {
           provider: provider.name,
           model: provider.model,
           tier,
           finish: payload.choices?.[0]?.finish_reason ?? "unknown",
         });
-        return null;
+        continue;
       }
 
       if (index > 0) {

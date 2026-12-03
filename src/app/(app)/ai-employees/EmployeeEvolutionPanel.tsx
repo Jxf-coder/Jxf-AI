@@ -124,7 +124,7 @@ export function EmployeeEvolutionPanel({
   }
 
   return (
-    <div className="mt-4 rounded-xl border border-hairline bg-[#f7f8fa] p-3">
+    <div className="mt-4 rounded-xl border border-hairline bg-apple-canvas p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] font-semibold text-zinc-700">员工资产与汇报</span>

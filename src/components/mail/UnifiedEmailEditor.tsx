@@ -747,7 +747,7 @@ export const UnifiedEmailEditor = forwardRef<UnifiedEmailEditorHandle, UnifiedEm
           </button>
         </div>
         {imagePanelOpen ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] bg-apple-canvas/50 px-2 py-1.5 text-[11.5px] text-zinc-600">
+          <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] bg-apple-canvas/50 px-2 py-1.5 text-[11px] text-zinc-600">
             <button
               type="button"
               className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 font-medium text-apple-blue ring-1 ring-black/[0.08] hover:bg-apple-blue-soft/40 disabled:opacity-50"
@@ -778,7 +778,7 @@ export const UnifiedEmailEditor = forwardRef<UnifiedEmailEditorHandle, UnifiedEm
           </div>
         ) : null}
         {selectedImage ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] bg-apple-blue-soft/30 px-2 py-1.5 text-[11.5px] text-zinc-600">
+          <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.06] bg-apple-blue-soft/30 px-2 py-1.5 text-[11px] text-zinc-600">
             <span className="font-medium text-zinc-700">图片尺寸</span>
             {IMAGE_WIDTH_PRESETS.map((preset) => (
               <button
@@ -835,7 +835,7 @@ export const UnifiedEmailEditor = forwardRef<UnifiedEmailEditorHandle, UnifiedEm
             suppressContentEditableWarning
             role="textbox"
             aria-multiline="true"
-            className={`w-full px-3.5 py-3 text-[12pt] leading-relaxed text-zinc-800 outline-none selection:bg-[#b4d5fe] selection:text-zinc-900 [&_a]:text-apple-blue [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-black/10 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 [&_img]:max-w-full [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:border-collapse [&_table]:text-[12px] [&_td]:align-top [&_td]:border [&_td]:border-black [&_table]:border [&_table]:border-black [&_ul]:list-disc [&_ul]:pl-5 ${minHeightClassName}`}
+            className={`w-full px-3.5 py-3 text-[12pt] leading-relaxed text-zinc-800 outline-none selection:bg-apple-blue/25 selection:text-zinc-900 [&_a]:text-apple-blue [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-black/10 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 [&_img]:max-w-full [&_ol]:list-decimal [&_ol]:pl-5 [&_table]:border-collapse [&_table]:text-[12px] [&_td]:align-top [&_td]:border [&_td]:border-black [&_table]:border [&_table]:border-black [&_ul]:list-disc [&_ul]:pl-5 ${minHeightClassName}`}
             onInput={emit}
             onBlur={() => {
               rememberRange();
@@ -883,7 +883,7 @@ export const UnifiedEmailEditor = forwardRef<UnifiedEmailEditorHandle, UnifiedEm
         />
         {signatureHtml.trim() ? (
           <div className="border-t border-dashed border-black/[0.14] bg-apple-canvas/50 px-3.5 py-3">
-            <p className="mb-1 text-[10.5px] font-medium tracking-wide text-zinc-400">邮件签名（正文与签名分开）</p>
+            <p className="mb-1 text-[11px] font-medium tracking-wide text-zinc-400">邮件签名（正文与签名分开）</p>
             <div
               contentEditable={false}
               aria-readonly="true"

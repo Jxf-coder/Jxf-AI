@@ -20,7 +20,7 @@ const POLL_MS = 30_000;
 const SLOW_POLL_MS = 60_000;
 
 const TH =
-  "whitespace-nowrap px-3 py-2.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
+  "whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400";
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 
 const SEVERITY_LABEL: Record<string, string> = { critical: "红线", high: "重要", normal: "普通" };

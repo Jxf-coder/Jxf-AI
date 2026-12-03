@@ -695,7 +695,7 @@ employee-reflections.ts[DB7S]: F:产线运行 → 员工反思草稿：按卡点
 
 ===E:/JXF-AI/src/lib/ai/===
 ocr.ts[IA7S]: F:扫描件 OCR，调用 Gemini 视觉接口把 PDF 与图片转成逐页文本（路径：src/lib/ai/ocr.ts） | R:code:src/lib/env.ts,code:src/lib/logger.ts | A:AI 集成 | S:任何失败都返回 null，由调用方标记 needs_ocr 并回落人工补录，不写残缺结果；只接受 PDF 与 png/jpeg/webp；日志只记模型、字节数与错误摘要，不打印文档内容与 Key
-openai.ts[IA8L]: F:AI 出口模块，封装 OpenAI 兼容的对话、嵌入与详细调用，并在瞬时故障时指数退避与切换备用节点 | R:code:src/lib/env.ts,code:src/lib/settings/runtime.ts,code:src/lib/logger.ts | A:AI 集成 | S:无 Key 或调用失败一律返回 null，由调用方降级（检索退化为 pg_bigm 关键词、问答拒绝生成）；禁止在此抛错打断入库；可重试状态为 408/425/429/500/502/503/504 与网络层失败；chatCompletionDetailed 允许 options.timeoutMs 覆盖默认 ai.timeoutMs，供蒸馏与经验提炼这类长抽取放宽超时，不传时仍用常规超时
+openai.ts[IA8L]: F:AI 出口模块，封装 OpenAI 兼容的对话、嵌入与详细调用，并在瞬时故障时指数退避与切换备用节点 | R:code:src/lib/env.ts,code:src/lib/settings/runtime.ts,code:src/lib/logger.ts | A:AI 集成 | S:无 Key 或调用失败一律返回 null 由调用方降级；禁止在此抛错打断入库；可重试状态为 408/425/429/500/502/503/504 与网络层失败；空响应（content 空且无 tool_calls）与流式一致，切下一节点而非直接返回 null；options.timeoutMs 可放宽长抽取超时，不传用默认
 
 ===E:/JXF-AI/src/lib/auth/===
 actions.ts[EI5T]: F:退出登录 Server Action，调用 signOut 并重定向到登录页（路径：src/lib/auth/actions.ts） | R:code:src/auth.ts,code:src/components/shell/ProfileMenu.tsx | A:认证 | S:-
