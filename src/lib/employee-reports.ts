@@ -26,6 +26,22 @@ function assertActiveMember(context: UserContext): void {
 
 export type EmployeeReportStatus = "draft" | "submitted";
 
+/** 汇报引用的部门级知识侧数据：回归结果与知识缺口只统计，不重复计算 */
+export interface EmployeeReportKnowledge {
+  /** 周期内最近一次检索回归；未运行时为 null */
+  regression: {
+    buildTag: string;
+    total: number;
+    passed: number;
+    retained: number;
+    ranAt: string;
+  } | null;
+  /** 周期内新增的知识缺口总数 */
+  gapsCreated: number;
+  /** 其中仍未补（open）的数量 */
+  gapsOpen: number;
+}
+
 export interface EmployeeReportStats {
   total: number;
   done: number;
@@ -36,7 +52,14 @@ export interface EmployeeReportStats {
   waitingReview: number;
   avgDoneMinutes: number;
   failureReasons: Array<{ reason: string; count: number }>;
+  knowledge: EmployeeReportKnowledge;
 }
+
+const EMPTY_KNOWLEDGE: EmployeeReportKnowledge = {
+  regression: null,
+  gapsCreated: 0,
+  gapsOpen: 0,
+};
 
 export interface EmployeeReportView {
   id: string;
@@ -80,6 +103,7 @@ const EMPTY_STATS: EmployeeReportStats = {
   waitingReview: 0,
   avgDoneMinutes: 0,
   failureReasons: [],
+  knowledge: { ...EMPTY_KNOWLEDGE },
 };
 
 function normalizeStats(raw: unknown): EmployeeReportStats {
@@ -100,6 +124,36 @@ function normalizeStats(raw: unknown): EmployeeReportStats {
         )
         .slice(0, 5)
     : [];
+  const knowledgeRaw =
+    record.knowledge && typeof record.knowledge === "object" && !Array.isArray(record.knowledge)
+      ? (record.knowledge as Record<string, unknown>)
+      : {};
+  const regressionRaw =
+    knowledgeRaw.regression &&
+    typeof knowledgeRaw.regression === "object" &&
+    !Array.isArray(knowledgeRaw.regression)
+      ? (knowledgeRaw.regression as Record<string, unknown>)
+      : null;
+  const knowledge: EmployeeReportKnowledge = {
+    regression:
+      regressionRaw &&
+      typeof regressionRaw.buildTag === "string" &&
+      typeof regressionRaw.total === "number" &&
+      typeof regressionRaw.passed === "number" &&
+      typeof regressionRaw.retained === "number" &&
+      typeof regressionRaw.ranAt === "string"
+        ? {
+            buildTag: regressionRaw.buildTag,
+            total: regressionRaw.total,
+            passed: regressionRaw.passed,
+            retained: regressionRaw.retained,
+            ranAt: regressionRaw.ranAt,
+          }
+        : null,
+    gapsCreated:
+      typeof knowledgeRaw.gapsCreated === "number" ? knowledgeRaw.gapsCreated : 0,
+    gapsOpen: typeof knowledgeRaw.gapsOpen === "number" ? knowledgeRaw.gapsOpen : 0,
+  };
   return {
     total: number("total"),
     done: number("done"),
@@ -110,6 +164,7 @@ function normalizeStats(raw: unknown): EmployeeReportStats {
     waitingReview: number("waitingReview"),
     avgDoneMinutes: number("avgDoneMinutes"),
     failureReasons: reasons,
+    knowledge,
   };
 }
 
@@ -221,20 +276,69 @@ export async function generateEmployeeReport(
     );
     const row = aggregate.rows[0];
 
+    // 失败原因：优先取人工验收填写的 review_note；为空时回落到同一工作项所在
+    // 产线运行自动生成的反思标题（卡点驳回 / 执行失败：步骤），避免大量落入「未填写原因」。
     const reasons = await client.query<{ reason: string; count: number }>(
-      `select coalesce(nullif(btrim(review_note), ''), '未填写原因') as reason,
+      `with failed as (
+         select w.id,
+                w.ai_employee_id,
+                w.review_note,
+                (
+                  select a.title
+                    from employee_assets a
+                    join pipeline_runs pr on pr.id = a.source_id
+                   where a.kind = 'reflection'
+                     and a.source_type = 'pipeline_run'
+                     and a.employee_id = w.ai_employee_id
+                     and w.id = any(pr.work_item_ids)
+                   order by a.created_at desc
+                   limit 1
+                ) as reflection_title
+           from work_items w
+          where w.tenant_id = $1
+            and w.ai_employee_id = $2
+            and w.created_at >= $3::date
+            and w.created_at < ($4::date + interval '1 day')
+            and w.status in ('returned', 'failed')
+       )
+       select coalesce(nullif(btrim(review_note), ''), reflection_title, '未填写原因') as reason,
               count(*)::int as count
-         from work_items
-        where tenant_id = $1
-          and ai_employee_id = $2
-          and created_at >= $3::date
-          and created_at < ($4::date + interval '1 day')
-          and status in ('returned', 'failed')
+         from failed
         group by 1
         order by count desc, reason
         limit 5`,
       [context.tenantId, employeeId, periodStart, periodEnd],
     );
+
+    const regression = await client.query<{
+      build_tag: string;
+      total: number;
+      passed: number;
+      retained: string;
+      created_at: Date;
+    }>(
+      `select build_tag, total, passed, retained, created_at
+         from regression_runs
+        where tenant_id = $1
+          and department_id = $2
+          and created_at >= $3::date
+          and created_at < ($4::date + interval '1 day')
+        order by created_at desc
+        limit 1`,
+      [context.tenantId, departmentId, periodStart, periodEnd],
+    );
+
+    const gaps = await client.query<{ created: number; open: number }>(
+      `select count(*)::int as created,
+              count(*) filter (where status = 'open')::int as open
+         from knowledge_gaps
+        where tenant_id = $1
+          and department_id = $2
+          and created_at >= $3::date
+          and created_at < ($4::date + interval '1 day')`,
+      [context.tenantId, departmentId, periodStart, periodEnd],
+    );
+    const regressionRow = regression.rows[0];
 
     const stats: EmployeeReportStats = {
       total: row?.total ?? 0,
@@ -246,6 +350,19 @@ export async function generateEmployeeReport(
       waitingReview: row?.waiting_review ?? 0,
       avgDoneMinutes: row?.avg_done_minutes ?? 0,
       failureReasons: reasons.rows,
+      knowledge: {
+        regression: regressionRow
+          ? {
+              buildTag: regressionRow.build_tag,
+              total: Number(regressionRow.total ?? 0),
+              passed: Number(regressionRow.passed ?? 0),
+              retained: Number(regressionRow.retained ?? 0),
+              ranAt: regressionRow.created_at.toISOString(),
+            }
+          : null,
+        gapsCreated: Number(gaps.rows[0]?.created ?? 0),
+        gapsOpen: Number(gaps.rows[0]?.open ?? 0),
+      },
     };
 
     const summaryParts = [
@@ -257,6 +374,15 @@ export async function generateEmployeeReport(
         `主要问题：${stats.failureReasons.map((item) => `${item.reason}（${item.count}）`).join("、")}。`,
       );
     }
+    const knowledge = stats.knowledge;
+    summaryParts.push(
+      knowledge.regression
+        ? `知识回归：${knowledge.regression.passed}/${knowledge.regression.total} 通过，保留率 ${(knowledge.regression.retained * 100).toFixed(1)}%。`
+        : "知识回归：本周期未运行。",
+    );
+    summaryParts.push(
+      `知识缺口：新增 ${knowledge.gapsCreated} 条，未补 ${knowledge.gapsOpen} 条。`,
+    );
 
     let inserted: EmployeeReportRow | undefined;
     try {

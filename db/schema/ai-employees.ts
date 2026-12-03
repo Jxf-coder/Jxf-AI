@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   jsonb,
@@ -40,6 +41,8 @@ export const aiEmployees = pgTable(
     allowedTools: text("allowed_tools").array().notNull().default(sql`'{}'::text[]`),
     /** 模型参数：tier / temperature / maxTokens 等 */
     modelConfig: jsonb("model_config").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** 成功后是否自动沉淀经验；默认关闭，不改变租户策略默认值 */
+    autoCaptureSuccess: boolean("auto_capture_success").notNull().default(false),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -94,6 +94,29 @@ interface PipelineRunRow {
 }
 
 /**
+ * 员工级「成功后自动沉淀」开关：该运行任一执行员工开启即视为开启。
+ * 只读工作项与员工列，不改租户策略默认值。
+ */
+async function employeeSuccessCaptureEnabled(
+  client: Queryable,
+  workItemIds: string[],
+): Promise<boolean> {
+  if (workItemIds.length === 0) {
+    return false;
+  }
+  const { rows } = await client.query(
+    `select 1
+       from work_items w
+       join ai_employees e on e.id = w.ai_employee_id
+      where w.id = any($1::uuid[])
+        and e.auto_capture_success = true
+      limit 1`,
+    [workItemIds],
+  );
+  return rows.length > 0;
+}
+
+/**
  * 采集一条产线运行。
  * - 仅在 failed_step 非空，或存在未被跳过的失败 / 退回工作项时入队；
  * - 同一 run 的重复调用由唯一索引 / 指纹合并，不会重复产卡。
@@ -142,9 +165,9 @@ export async function capturePipelineRunExperience(
     failedItems.every((item) => skippedSteps.includes(item.title));
 
   if (!hasFailure || onlySkippedOptional) {
-    // 成功（或仅可选步骤失败）默认不沉淀；开启「成功后自动沉淀」才入队
+    // 成功（或仅可选步骤失败）默认不沉淀；租户开关为开、或该运行员工级开关为开才入队
     const policy = await readExperiencePolicy(client);
-    if (!policy.autoCaptureSuccess) {
+    if (!policy.autoCaptureSuccess && !(await employeeSuccessCaptureEnabled(client, ids))) {
       return null;
     }
     return enqueueExperience(client, {

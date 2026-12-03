@@ -848,6 +848,13 @@
       "when": 1798315200000,
       "tag": "0120_evolution",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1798401600000,
+      "tag": "0121_employee_capture_switch",
+      "breakpoints": true
     }
   ]
 }

@@ -334,6 +334,13 @@ export function EmployeeEvolutionPanel({
                       {report.stats.returned} · 失败 {report.stats.failed}
                     </span>
                   </div>
+                  <p className={`${meta} mt-1`}>
+                    {report.stats.knowledge.regression
+                      ? `知识回归 ${report.stats.knowledge.regression.passed}/${report.stats.knowledge.regression.total} 通过（保留率 ${(report.stats.knowledge.regression.retained * 100).toFixed(1)}%）`
+                      : "本周期未跑知识回归"}
+                    {" · "}新增缺口 {report.stats.knowledge.gapsCreated} 条（未补{" "}
+                    {report.stats.knowledge.gapsOpen} 条）
+                  </p>
                   <p className="mt-1 whitespace-pre-wrap break-words text-[12px] text-zinc-600">
                     {report.summary}
                   </p>

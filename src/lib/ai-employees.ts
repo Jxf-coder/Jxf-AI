@@ -93,6 +93,8 @@ export interface AiEmployeeDetail extends AiEmployeeView {
   reviewMode: ReviewMode;
   /** 自动验收最小字数 */
   autoMinChars: number;
+  /** 成功后是否自动沉淀经验（员工级；默认关闭，不改变租户策略默认值） */
+  autoCaptureSuccess: boolean;
 }
 
 export interface AiEmployeeGrantCandidates {
@@ -159,6 +161,7 @@ interface EmployeeRow {
   skill_keys: string[];
   allowed_tools: string[];
   model_config: Record<string, unknown> | null;
+  auto_capture_success: boolean;
 }
 
 function toView(row: EmployeeRow): AiEmployeeView {
@@ -175,6 +178,7 @@ function toView(row: EmployeeRow): AiEmployeeView {
 
 const EMPLOYEE_COLUMNS = `e.id, e.slug, e.name, e.description, e.status, e.created_at,
   e.persona, e.system_prompt, e.skill_keys, e.allowed_tools, e.model_config,
+  e.auto_capture_success,
   (select name from users where id = e.created_by) as created_by_name`;
 
 /** 目录：只返回当前账号可见的 AI 员工（RLS 过滤） */
@@ -285,6 +289,7 @@ export async function loadAiEmployee(
       modelTier: row.model_config?.tier === "fast" ? "fast" : "deep",
       reviewMode: review.mode,
       autoMinChars: review.minChars,
+      autoCaptureSuccess: row.auto_capture_success === true,
       grants: grants.rows.map((grant) => ({
         id: grant.id,
         targetType: grant.target_type,
@@ -383,6 +388,8 @@ export async function updateAiEmployee(
     modelTier?: "deep" | "fast";
     reviewMode?: ReviewMode;
     autoMinChars?: number;
+    /** 成功后自动沉淀经验；不传则保持原值 */
+    autoCaptureSuccess?: boolean;
   },
 ): Promise<void> {
   assertCanManage(context);
@@ -436,7 +443,8 @@ export async function updateAiEmployee(
               model_config = model_config || jsonb_build_object(
                 'tier', $8::text,
                 'review', jsonb_build_object('mode', $9::text, 'minChars', $10::int)
-              )
+              ),
+              auto_capture_success = coalesce($11::boolean, auto_capture_success)
         where id = $1`,
       [
         aiEmployeeId,
@@ -449,6 +457,7 @@ export async function updateAiEmployee(
         modelTier,
         review.mode,
         review.minChars,
+        input.autoCaptureSuccess ?? null,
       ],
     );
 

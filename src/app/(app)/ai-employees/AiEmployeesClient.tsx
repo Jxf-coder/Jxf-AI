@@ -22,6 +22,7 @@ import {
 } from "@/components/knowledge/tokens";
 import { EmptyState } from "@/components/knowledge/EmptyState";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { AiEmployeeDetail, AiEmployeeGrantCandidates, AiEmployeeStatus, AiEmployeeView } from "@/lib/ai-employees";
 import type { EmployeeAssetView } from "@/lib/employee-assets";
 import type { EmployeeReportView } from "@/lib/employee-reports";
@@ -271,6 +272,7 @@ export function AiEmployeesClient({
     detail?.reviewMode ?? "manual",
   );
   const [editMinChars, setEditMinChars] = useState(String(detail?.autoMinChars ?? 120));
+  const [editCapture, setEditCapture] = useState(detail?.autoCaptureSuccess ?? false);
 
   const [departmentId, setDepartmentId] = useState("");
   const [userId, setUserId] = useState("");
@@ -513,6 +515,7 @@ export function AiEmployeesClient({
               {detail.reviewMode === "auto"
                 ? ` · 自动验收（≥ ${detail.autoMinChars} 字）`
                 : " · 人工验收"}
+              {detail.autoCaptureSuccess ? " · 成功沉淀已开启" : ""}
             </p>
 
             {detail.skillDetails.length > 0 ? (
@@ -686,6 +689,20 @@ export function AiEmployeesClient({
                   </p>
                 ) : null}
 
+                <div className="flex items-center justify-between gap-3 rounded-2xl bg-apple-canvas px-3 py-2">
+                  <div className="min-w-0">
+                    <span className={fieldLabel}>成功后自动沉淀经验</span>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                      开启后该员工参与的产线成功运行也会进入经验队列；默认关闭。
+                    </p>
+                  </div>
+                  <Switch
+                    checked={editCapture}
+                    onChange={setEditCapture}
+                    label="成功后自动沉淀经验"
+                  />
+                </div>
+
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -707,6 +724,7 @@ export function AiEmployeesClient({
                             modelTier: editTier,
                             reviewMode: editReviewMode,
                             autoMinChars: editMinChars.trim() === "" ? undefined : Number(editMinChars),
+                            autoCaptureSuccess: editCapture,
                           }),
                         () => setEditing(false),
                       )
@@ -729,6 +747,7 @@ export function AiEmployeesClient({
                       setEditTier(detail.modelTier);
                       setEditReviewMode(detail.reviewMode);
                       setEditMinChars(String(detail.autoMinChars));
+                      setEditCapture(detail.autoCaptureSuccess);
                     }}
                   >
                     取消

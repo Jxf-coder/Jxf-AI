@@ -58,6 +58,7 @@ export async function updateAiEmployeeAction(
     modelTier?: "deep" | "fast";
     reviewMode?: "manual" | "auto";
     autoMinChars?: number;
+    autoCaptureSuccess?: boolean;
   },
 ): Promise<ActionResult> {
   try {
