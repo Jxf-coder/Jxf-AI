@@ -83,8 +83,30 @@ async function expectError(fn, code) {
   }
 }
 
+async function anonQuery(sql, params = []) {
+  return withClient(APP_URL, async (client) => {
+    await client.query("begin");
+    const result = await client.query(sql, params);
+    await client.query("commit");
+    return result;
+  });
+}
+
 async function cleanup(owner) {
   await owner.query("delete from audit_events where tenant_id = $1", [TENANT]);
+  // 先删子表：部门级联只覆盖带 department_id 的表，skills 与 ai_employees 必须显式清理
+  await owner.query("delete from pipeline_run_gates where tenant_id = $1", [TENANT]);
+  await owner.query("delete from automation_tasks where tenant_id = $1", [TENANT]);
+  await owner.query("delete from employee_assets where tenant_id = $1", [TENANT]);
+  await owner.query("delete from employee_reports where tenant_id = $1", [TENANT]);
+  await owner.query("delete from mcp_outbound_approvals where tenant_id = $1", [TENANT]);
+  await owner.query("delete from mcp_servers where tenant_id = $1", [TENANT]);
+  await owner.query("delete from pipeline_runs where tenant_id = $1", [TENANT]);
+  await owner.query("delete from pipelines where tenant_id = $1", [TENANT]);
+  await owner.query("delete from skill_versions where tenant_id = $1", [TENANT]);
+  await owner.query("delete from skill_packages where tenant_id = $1", [TENANT]);
+  await owner.query("delete from skills where tenant_id = $1", [TENANT]);
+  await owner.query("delete from ai_employees where tenant_id = $1", [TENANT]);
   await owner.query("delete from department_packs where department_id in (select id from departments where tenant_id = $1)", [TENANT]);
   await owner.query("delete from memberships where tenant_id = $1", [TENANT]);
   await owner.query(
@@ -166,6 +188,124 @@ async function main() {
       [TENANT, userIds["u5@rls.test"]],
     );
 
+    // 模块三 / 四新增表的依赖数据：技能版本与导入包、AI 员工、产线运行卡点、定时任务、员工资产与汇报
+    const skill = await owner.query(
+      `insert into skills (tenant_id, key, name, category, origin, status, department_id, created_by)
+       values ($1, 'rls-test-skill', 'RLS 测试技能', 'tool', 'tenant', 'active', $2, $3)
+       returning id`,
+      [TENANT, childA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const skillVersion = await owner.query(
+      `insert into skill_versions (tenant_id, skill_id, version, status, snapshot, created_by)
+       values ($1, $2, 1, 'published', '{"name":"RLS 测试技能"}'::jsonb, $3)
+       returning id`,
+      [TENANT, skill.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const skillPackage = await owner.query(
+      `insert into skill_packages (tenant_id, skill_id, package_key, package_version, checksum, manifest, imported_by)
+       values ($1, $2, 'rls-test-package', 1, $3, '{}'::jsonb, $4)
+       returning id`,
+      [TENANT, skill.rows[0].id, `sha256:${"a".repeat(64)}`, userIds["u1@rls.test"]],
+    );
+
+    const employeeA = await owner.query(
+      `insert into ai_employees (tenant_id, slug, name, status, created_by)
+       values ($1, 'rls-test-employee-a', 'RLS 测试员工 A', 'draft', $2)
+       returning id`,
+      [TENANT, userIds["u5@rls.test"]],
+    );
+    const employeeB = await owner.query(
+      `insert into ai_employees (tenant_id, slug, name, status, created_by)
+       values ($1, 'rls-test-employee-b', 'RLS 测试员工 B', 'draft', $2)
+       returning id`,
+      [TENANT, userIds["u5@rls.test"]],
+    );
+
+    const pipelineA = await owner.query(
+      `insert into pipelines (tenant_id, department_id, name, steps, created_by)
+       values ($1, $2, 'RLS 测试产线 A', '[{"title":"步骤一"}]'::jsonb, $3)
+       returning id`,
+      [TENANT, childA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const pipelineB = await owner.query(
+      `insert into pipelines (tenant_id, department_id, name, steps, created_by)
+       values ($1, $2, 'RLS 测试产线 B', '[{"title":"步骤一"}]'::jsonb, $3)
+       returning id`,
+      [TENANT, childB.rows[0].id, userIds["u2@rls.test"]],
+    );
+    const runA = await owner.query(
+      `insert into pipeline_runs (pipeline_id, tenant_id, department_id, requested_by)
+       values ($1, $2, $3, $4) returning id`,
+      [pipelineA.rows[0].id, TENANT, childA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const runB = await owner.query(
+      `insert into pipeline_runs (pipeline_id, tenant_id, department_id, requested_by)
+       values ($1, $2, $3, $4) returning id`,
+      [pipelineB.rows[0].id, TENANT, childB.rows[0].id, userIds["u2@rls.test"]],
+    );
+    const gateA = await owner.query(
+      `insert into pipeline_run_gates (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+       values ($1, $2, $3, 0, '人工审批') returning id`,
+      [TENANT, childA.rows[0].id, runA.rows[0].id],
+    );
+    const gateB = await owner.query(
+      `insert into pipeline_run_gates (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+       values ($1, $2, $3, 0, '人工审批') returning id`,
+      [TENANT, childB.rows[0].id, runB.rows[0].id],
+    );
+
+    const automationTaskA = await owner.query(
+      `insert into automation_tasks (tenant_id, department_id, name, employee_id, schedule_interval_minutes, created_by)
+       values ($1, $2, 'RLS 定时任务 A', $3, 60, $4) returning id`,
+      [TENANT, childA.rows[0].id, employeeA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const automationTaskB = await owner.query(
+      `insert into automation_tasks (tenant_id, department_id, name, employee_id, schedule_interval_minutes, created_by)
+       values ($1, $2, 'RLS 定时任务 B', $3, 60, $4) returning id`,
+      [TENANT, childB.rows[0].id, employeeB.rows[0].id, userIds["u2@rls.test"]],
+    );
+
+    const assetA = await owner.query(
+      `insert into employee_assets (tenant_id, department_id, employee_id, kind, title, status, source_type, created_by)
+       values ($1, $2, $3, 'experience', 'RLS 员工资产 A', 'draft', 'manual', $4) returning id`,
+      [TENANT, childA.rows[0].id, employeeA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const assetB = await owner.query(
+      `insert into employee_assets (tenant_id, department_id, employee_id, kind, title, status, source_type, created_by)
+       values ($1, $2, $3, 'experience', 'RLS 员工资产 B', 'draft', 'manual', $4) returning id`,
+      [TENANT, childB.rows[0].id, employeeB.rows[0].id, userIds["u2@rls.test"]],
+    );
+
+    const reportA = await owner.query(
+      `insert into employee_reports (tenant_id, department_id, employee_id, period_start, period_end, status, created_by)
+       values ($1, $2, $3, '2026-01-01', '2026-01-31', 'draft', $4) returning id`,
+      [TENANT, childA.rows[0].id, employeeA.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const reportB = await owner.query(
+      `insert into employee_reports (tenant_id, department_id, employee_id, period_start, period_end, status, created_by)
+       values ($1, $2, $3, '2026-01-01', '2026-01-31', 'draft', $4) returning id`,
+      [TENANT, childB.rows[0].id, employeeB.rows[0].id, userIds["u2@rls.test"]],
+    );
+
+    const outboundServer = await owner.query(
+      `insert into mcp_servers (tenant_id, node_key, name, transport, url, created_by)
+       values ($1, 'rls-test-server', 'RLS 测试连接器', 'http', 'https://example.invalid/mcp', $2)
+       returning id`,
+      [TENANT, userIds["u5@rls.test"]],
+    );
+    const outboundA = await owner.query(
+      `insert into mcp_outbound_approvals
+         (tenant_id, department_id, employee_id, server_id, tool_name, status, requested_by)
+       values ($1, $2, $3, $4, 'rls_tool_a', 'pending', $5) returning id`,
+      [TENANT, childA.rows[0].id, employeeA.rows[0].id, outboundServer.rows[0].id, userIds["u1@rls.test"]],
+    );
+    const outboundB = await owner.query(
+      `insert into mcp_outbound_approvals
+         (tenant_id, department_id, employee_id, server_id, tool_name, status, requested_by)
+       values ($1, $2, $3, $4, 'rls_tool_b', 'pending', $5) returning id`,
+      [TENANT, childB.rows[0].id, employeeB.rows[0].id, outboundServer.rows[0].id, userIds["u2@rls.test"]],
+    );
+
     await owner.query("commit");
     return {
       userIds,
@@ -178,6 +318,22 @@ async function main() {
       membershipOfU3: memberships.rows.find((row) => row.user_id === userIds["u3@rls.test"]).id,
       membershipOfU4: memberships.rows.find((row) => row.user_id === userIds["u4@rls.test"]).id,
       membershipOfU5: memberships.rows.find((row) => row.user_id === userIds["u5@rls.test"]).id,
+      skillId: skill.rows[0].id,
+      skillVersionId: skillVersion.rows[0].id,
+      skillPackageId: skillPackage.rows[0].id,
+      runAId: runA.rows[0].id,
+      gateAId: gateA.rows[0].id,
+      gateBId: gateB.rows[0].id,
+      automationTaskAId: automationTaskA.rows[0].id,
+      automationTaskBId: automationTaskB.rows[0].id,
+      assetAId: assetA.rows[0].id,
+      assetBId: assetB.rows[0].id,
+      outboundServerId: outboundServer.rows[0].id,
+      outboundApprovalAId: outboundA.rows[0].id,
+      outboundApprovalBId: outboundB.rows[0].id,
+      employeeAId: employeeA.rows[0].id,
+      reportAId: reportA.rows[0].id,
+      reportBId: reportB.rows[0].id,
     };
   });
 
@@ -466,7 +622,233 @@ async function main() {
   );
   check("008 最后一位 L1 降级被拒绝", demoteLastL1.ok, demoteLastL1.error ? `code=${demoteLastL1.error.code}` : "未报错");
 
-  // 16. L1 移除 L3 任用 → 成功，且对方立即失效
+  // 16. 新增表 RLS：技能版本 / 导入包 / 产线卡点 / 定时任务 / 员工资产与汇报
+  const skillVersionRead = await runAs(seatAUser, (client) =>
+    client.query("select id from skill_versions where id = $1", [fixtures.skillVersionId]),
+  );
+  check("L3 读本租户技能版本", skillVersionRead.rowCount === 1, `rowCount=${skillVersionRead.rowCount}`);
+
+  const skillVersionAnon = await anonQuery("select id from skill_versions where id = $1", [fixtures.skillVersionId]);
+  check("未注入身份读取 skill_versions", skillVersionAnon.rowCount === 0, `rowCount=${skillVersionAnon.rowCount}`);
+
+  const skillVersionDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into skill_versions (tenant_id, skill_id, version, status, created_by)
+           values ($1, $2, 2, 'draft', $3)`,
+          [TENANT, fixtures.skillId, fixtures.userIds["u2@rls.test"]],
+        ),
+      ),
+    "42501",
+  );
+  check(
+    "L3 伪造创建人写入 skill_versions 被拒绝",
+    skillVersionDenied.ok,
+    skillVersionDenied.error ? `code=${skillVersionDenied.error.code}` : "未报错",
+  );
+
+  const skillPackageRead = await runAs(seatAUser, (client) =>
+    client.query("select id from skill_packages where id = $1", [fixtures.skillPackageId]),
+  );
+  check("L3 读本租户导入包", skillPackageRead.rowCount === 1, `rowCount=${skillPackageRead.rowCount}`);
+
+  const skillPackageAnon = await anonQuery("select id from skill_packages where id = $1", [fixtures.skillPackageId]);
+  check("未注入身份读取 skill_packages", skillPackageAnon.rowCount === 0, `rowCount=${skillPackageAnon.rowCount}`);
+
+  const skillPackageDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into skill_packages (tenant_id, package_key, checksum, imported_by)
+           values ($1, 'rls-test-package-2', $2, $3)`,
+          [TENANT, `sha256:${"b".repeat(64)}`, fixtures.userIds["u2@rls.test"]],
+        ),
+      ),
+    "42501",
+  );
+  check(
+    "L3 伪造导入人写入 skill_packages 被拒绝",
+    skillPackageDenied.ok,
+    skillPackageDenied.error ? `code=${skillPackageDenied.error.code}` : "未报错",
+  );
+
+  const gateReadOwn = await runAs(seatAUser, (client) =>
+    client.query("select id from pipeline_run_gates where id = $1", [fixtures.gateAId]),
+  );
+  check("L3 读本部门产线卡点", gateReadOwn.rowCount === 1, `rowCount=${gateReadOwn.rowCount}`);
+
+  const gateReadSibling = await runAs(seatAUser, (client) =>
+    client.query("select id from pipeline_run_gates where id = $1", [fixtures.gateBId]),
+  );
+  check("L3 读兄弟部门产线卡点", gateReadSibling.rowCount === 0, `rowCount=${gateReadSibling.rowCount}`);
+
+  const gateAnon = await anonQuery("select id from pipeline_run_gates where id = $1", [fixtures.gateAId]);
+  check("未注入身份读取 pipeline_run_gates", gateAnon.rowCount === 0, `rowCount=${gateAnon.rowCount}`);
+
+  const gateUpdateSibling = await runAs(seatAUser, (client) =>
+    client.query("update pipeline_run_gates set note = '越权修改' where id = $1", [fixtures.gateBId]),
+  );
+  check("L3 不能修改兄弟部门产线卡点", gateUpdateSibling.rowCount === 0, `rowCount=${gateUpdateSibling.rowCount}`);
+
+  const gateInsertDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into pipeline_run_gates (tenant_id, department_id, pipeline_run_id, step_index, step_title)
+           values ($1, $2, $3, 1, '越权卡点')`,
+          [TENANT, fixtures.childBId, fixtures.runAId],
+        ),
+      ),
+    "42501",
+  );
+  check("L3 越权写入产线卡点被拒绝", gateInsertDenied.ok, gateInsertDenied.error ? `code=${gateInsertDenied.error.code}` : "未报错");
+
+  const taskReadOwn = await runAs(seatAUser, (client) =>
+    client.query("select id from automation_tasks where id = $1", [fixtures.automationTaskAId]),
+  );
+  check("L3 读本部门定时任务", taskReadOwn.rowCount === 1, `rowCount=${taskReadOwn.rowCount}`);
+
+  const taskReadSibling = await runAs(seatAUser, (client) =>
+    client.query("select id from automation_tasks where id = $1", [fixtures.automationTaskBId]),
+  );
+  check("L3 读兄弟部门定时任务", taskReadSibling.rowCount === 0, `rowCount=${taskReadSibling.rowCount}`);
+
+  const taskAnon = await anonQuery("select id from automation_tasks where id = $1", [fixtures.automationTaskAId]);
+  check("未注入身份读取 automation_tasks", taskAnon.rowCount === 0, `rowCount=${taskAnon.rowCount}`);
+
+  const taskInsertDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into automation_tasks (tenant_id, department_id, name, employee_id, schedule_interval_minutes, created_by)
+           values ($1, $2, 'RLS 越权任务', $3, 60, $4)`,
+          [TENANT, fixtures.childBId, fixtures.employeeAId, fixtures.userIds["u1@rls.test"]],
+        ),
+      ),
+    "42501",
+  );
+  check("L3 越权创建定时任务被拒绝", taskInsertDenied.ok, taskInsertDenied.error ? `code=${taskInsertDenied.error.code}` : "未报错");
+
+  const assetReadOwn = await runAs(seatAUser, (client) =>
+    client.query("select id from employee_assets where id = $1", [fixtures.assetAId]),
+  );
+  check("L3 读本部门员工资产", assetReadOwn.rowCount === 1, `rowCount=${assetReadOwn.rowCount}`);
+
+  const assetReadSibling = await runAs(seatAUser, (client) =>
+    client.query("select id from employee_assets where id = $1", [fixtures.assetBId]),
+  );
+  check("L3 读兄弟部门员工资产", assetReadSibling.rowCount === 0, `rowCount=${assetReadSibling.rowCount}`);
+
+  const assetAnon = await anonQuery("select id from employee_assets where id = $1", [fixtures.assetAId]);
+  check("未注入身份读取 employee_assets", assetAnon.rowCount === 0, `rowCount=${assetAnon.rowCount}`);
+
+  const assetActiveDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into employee_assets (tenant_id, department_id, employee_id, kind, title, status, source_type, created_by)
+           values ($1, $2, $3, 'experience', 'RLS 直接转正资产', 'active', 'manual', $4)`,
+          [TENANT, fixtures.childAId, fixtures.employeeAId, fixtures.userIds["u1@rls.test"]],
+        ),
+      ),
+    "42501",
+  );
+  check(
+    "L3 直接写入 active 员工资产被拒绝",
+    assetActiveDenied.ok,
+    assetActiveDenied.error ? `code=${assetActiveDenied.error.code}` : "未报错",
+  );
+
+  const reportReadOwn = await runAs(seatAUser, (client) =>
+    client.query("select id from employee_reports where id = $1", [fixtures.reportAId]),
+  );
+  check("L3 读本部门员工汇报", reportReadOwn.rowCount === 1, `rowCount=${reportReadOwn.rowCount}`);
+
+  const reportReadSibling = await runAs(seatAUser, (client) =>
+    client.query("select id from employee_reports where id = $1", [fixtures.reportBId]),
+  );
+  check("L3 读兄弟部门员工汇报", reportReadSibling.rowCount === 0, `rowCount=${reportReadSibling.rowCount}`);
+
+  const reportAnon = await anonQuery("select id from employee_reports where id = $1", [fixtures.reportAId]);
+  check("未注入身份读取 employee_reports", reportAnon.rowCount === 0, `rowCount=${reportAnon.rowCount}`);
+
+  const reportInsertDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into employee_reports (tenant_id, department_id, employee_id, period_start, period_end, status, created_by)
+           values ($1, $2, $3, '2026-02-01', '2026-02-28', 'draft', $4)`,
+          [TENANT, fixtures.childBId, fixtures.employeeBId, fixtures.userIds["u1@rls.test"]],
+        ),
+      ),
+    "42501",
+  );
+  check(
+    "L3 越权创建员工汇报被拒绝",
+    reportInsertDenied.ok,
+    reportInsertDenied.error ? `code=${reportInsertDenied.error.code}` : "未报错",
+  );
+
+  const outboundReadOwn = await runAs(seatAUser, (client) =>
+    client.query("select id from mcp_outbound_approvals where id = $1", [fixtures.outboundApprovalAId]),
+  );
+  check("L3 读本部门出站授权", outboundReadOwn.rowCount === 1, `rowCount=${outboundReadOwn.rowCount}`);
+
+  const outboundReadSibling = await runAs(seatAUser, (client) =>
+    client.query("select id from mcp_outbound_approvals where id = $1", [fixtures.outboundApprovalBId]),
+  );
+  check(
+    "L3 读兄弟部门出站授权",
+    outboundReadSibling.rowCount === 0,
+    `rowCount=${outboundReadSibling.rowCount}`,
+  );
+
+  const outboundAnon = await anonQuery("select id from mcp_outbound_approvals where id = $1", [
+    fixtures.outboundApprovalAId,
+  ]);
+  check(
+    "未注入身份读取 mcp_outbound_approvals",
+    outboundAnon.rowCount === 0,
+    `rowCount=${outboundAnon.rowCount}`,
+  );
+
+  const outboundDecideByL3 = await runAs(seatAUser, (client) =>
+    client.query("update mcp_outbound_approvals set status = 'approved' where id = $1", [
+      fixtures.outboundApprovalAId,
+    ]),
+  );
+  check(
+    "L3 不能裁决出站授权",
+    outboundDecideByL3.rowCount === 0,
+    `rowCount=${outboundDecideByL3.rowCount}`,
+  );
+
+  const outboundInsertDenied = await expectError(
+    () =>
+      runAs(seatAUser, (client) =>
+        client.query(
+          `insert into mcp_outbound_approvals
+             (tenant_id, department_id, employee_id, server_id, tool_name, status, requested_by)
+           values ($1, $2, $3, $4, 'rls_tool_c', 'pending', $5)`,
+          [
+            TENANT,
+            fixtures.childAId,
+            fixtures.employeeAId,
+            fixtures.outboundServerId,
+            fixtures.userIds["u1@rls.test"],
+          ],
+        ),
+      ),
+    "42501",
+  );
+  check(
+    "L3 越权创建出站授权被拒绝",
+    outboundInsertDenied.ok,
+    outboundInsertDenied.error ? `code=${outboundInsertDenied.error.code}` : "未报错",
+  );
+
+  // 17. L1 移除 L3 任用 → 成功，且对方立即失效
   await runAs(ownerUser, (client) =>
     client.query("select app.remove_membership($1)", [fixtures.membershipOfU1]),
   );
@@ -477,7 +859,7 @@ async function main() {
     JSON.stringify(seatAAfterRemoval),
   );
 
-  // 17. L1 删除子树内子部门 → 成功；根节点不可删除 → 0 行
+  // 18. L1 删除子树内子部门 → 成功；根节点不可删除 → 0 行
   const deletedChild = await runAs(ownerUser, (client) =>
     client.query("delete from departments where id = $1", [fixtures.grandAId]),
   );
@@ -493,7 +875,7 @@ async function main() {
   );
   check("根节点不可改名", renameRoot.rowCount === 0, `rowCount=${renameRoot.rowCount}`);
 
-  // 18. 连接角色本身无特权
+  // 19. 连接角色本身无特权
   const roleInfo = await withClient(APP_URL, (client) =>
     client.query(
       "select current_user as name, (select rolsuper from pg_roles where rolname = current_user) as is_super, (select rolbypassrls from pg_roles where rolname = current_user) as bypass_rls",

@@ -11,6 +11,7 @@ import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext } from "@/lib/db/user-context";
 import { listToolApprovals } from "@/lib/mcp/approvals";
 import { listMcpToolCatalog } from "@/lib/mcp/catalog";
+import { listOutboundApprovals } from "@/lib/mcp/outbound-approvals";
 import {
   getMcpServerTools,
   listMcpServerCalls,
@@ -60,15 +61,17 @@ export default async function McpSettingsPage() {
     );
   }
 
-  const [tokens, candidates, servers, calls, approvals, bridge, catalog] = await Promise.all([
-    listMcpTokens(context),
-    listMcpTokenCandidates(context),
-    listMcpServers(context),
-    listMcpServerCalls(context, 10),
-    listToolApprovals(context, 20),
-    listPipelineEventBridge(context),
-    listMcpToolCatalog(context),
-  ]);
+  const [tokens, candidates, servers, calls, approvals, outboundApprovals, bridge, catalog] =
+    await Promise.all([
+      listMcpTokens(context),
+      listMcpTokenCandidates(context),
+      listMcpServers(context),
+      listMcpServerCalls(context, 10),
+      listToolApprovals(context, 20),
+      listOutboundApprovals(context, 50),
+      listPipelineEventBridge(context),
+      listMcpToolCatalog(context),
+    ]);
 
   const toolsByServer: Record<string, McpToolSummary[]> = {};
   for (const server of servers) {
@@ -84,6 +87,7 @@ export default async function McpSettingsPage() {
         servers={servers}
         calls={calls}
         approvals={approvals}
+        outboundApprovals={outboundApprovals}
         toolsByServer={toolsByServer}
         catalog={catalog}
         stdioCommands={stdioAllowedCommands()}

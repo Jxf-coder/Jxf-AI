@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext } from "@/lib/db/user-context";
 import { decideToolApproval } from "@/lib/mcp/approvals";
+import { decideOutboundApproval } from "@/lib/mcp/outbound-approvals";
 import {
   callMcpServerTool,
   createMcpServer,
@@ -166,6 +167,20 @@ export async function decideMcpToolApprovalAction(
     const result = await decideToolApproval(await contextOf(), approvalId, decision);
     revalidatePath("/settings/mcp");
     return { ok: result.status !== "failed", message: result.message };
+  } catch (error) {
+    revalidatePath("/settings/mcp");
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+export async function decideOutboundApprovalAction(
+  approvalId: string,
+  decision: "approve" | "reject",
+): Promise<McpActionResult> {
+  try {
+    const result = await decideOutboundApproval(await contextOf(), approvalId, decision);
+    revalidatePath("/settings/mcp");
+    return { ok: true, message: result.message };
   } catch (error) {
     revalidatePath("/settings/mcp");
     return { ok: false, message: toPermissionMessage(error) };

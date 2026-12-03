@@ -232,6 +232,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "mcp.tool_approved": "批准 MCP 工具",
   "mcp.tool_rejected": "驳回 MCP 工具",
   "mcp.tool_approval_failed": "MCP 工具审批失败",
+  "mcp.outbound_tool_approved": "授权出站破坏性工具",
+  "mcp.outbound_tool_rejected": "驳回出站破坏性工具",
   "mcp.connector_unhealthy": "MCP 连接异常",
   "mcp.connector_recovered": "MCP 连接恢复",
   "mcp.channel_denied": "拒绝 MCP 通道",

@@ -27,6 +27,7 @@ import { toast } from "@/components/ui/toast";
 
 import type { McpToolApprovalView } from "@/lib/mcp/approvals";
 import type { McpToolCatalogEntry } from "@/lib/mcp/catalog";
+import type { OutboundApprovalView } from "@/lib/mcp/outbound-approvals";
 import type {
   McpServerCallView,
   McpServerView,
@@ -39,6 +40,7 @@ import type { PipelineEventBridgeView } from "@/lib/pipeline-events";
 
 import {
   decideMcpToolApprovalAction,
+  decideOutboundApprovalAction,
   issueMcpTokenAction,
   type McpActionResult,
 } from "./actions";
@@ -60,6 +62,18 @@ const APPROVAL_STATUS_TONE: Record<McpToolApprovalView["status"], "ok" | "muted"
   approved: "ok",
   rejected: "muted",
   failed: "error",
+};
+
+const OUTBOUND_STATUS_LABEL: Record<OutboundApprovalView["status"], string> = {
+  pending: "待授权",
+  approved: "已授权",
+  rejected: "已驳回",
+};
+
+const OUTBOUND_STATUS_TONE: Record<OutboundApprovalView["status"], "ok" | "muted" | "warn"> = {
+  pending: "warn",
+  approved: "ok",
+  rejected: "muted",
 };
 
 const TOKEN_STATUS_LABEL: Record<McpTokenView["status"], string> = {
@@ -112,6 +126,7 @@ interface McpClientProps {
   servers: McpServerView[];
   calls: McpServerCallView[];
   approvals: McpToolApprovalView[];
+  outboundApprovals: OutboundApprovalView[];
   toolsByServer: Record<string, McpToolSummary[]>;
   catalog: McpToolCatalogEntry[];
   stdioCommands: string[];
@@ -137,6 +152,7 @@ export function McpClient({
   servers,
   calls,
   approvals,
+  outboundApprovals,
   toolsByServer,
   catalog,
   stdioCommands,
@@ -202,6 +218,9 @@ export function McpClient({
   const visibleApprovals = approvals.filter((approval) =>
     matches(approval.toolName, approval.userName, approval.departmentName, approval.tokenName),
   );
+  const visibleOutboundApprovals = outboundApprovals.filter((approval) =>
+    matches(approval.toolName, approval.employeeName, approval.serverName, approval.requestedByName),
+  );
   const inboundServers = servers.filter(
     (server) => server.direction === "inbound" && matches(server.name, server.nodeKey, server.target),
   );
@@ -212,7 +231,9 @@ export function McpClient({
     webhooks: bridge.webhooks.filter((item) => matches(item.name)),
   };
 
-  const pendingApprovals = approvals.filter((item) => item.status === "pending").length;
+  const pendingApprovals =
+    approvals.filter((item) => item.status === "pending").length +
+    outboundApprovals.filter((item) => item.status === "pending").length;
   const inboundOnline = inboundServers.filter(
     (server) => server.enabled && server.healthStatus === "healthy",
   ).length;
@@ -349,7 +370,7 @@ export function McpClient({
                 className={btnGhost}
                 onClick={() => setDrawer("approvals")}
               >
-                写工具审批{pendingApprovals > 0 ? ` ${pendingApprovals}` : ""}
+                工具审批{pendingApprovals > 0 ? ` ${pendingApprovals}` : ""}
               </button>
               <button type="button" className={btnBlue} onClick={() => setDrawer("token")}>
                 签发令牌
@@ -613,12 +634,13 @@ export function McpClient({
       ) : null}
 
       {drawer === "approvals" ? (
-        <Drawer title="写工具审批" onClose={() => setDrawer(null)} size="xl">
-          <p className={`${meta} mb-3`}>
+        <Drawer title="工具审批" onClose={() => setDrawer(null)} size="xl">
+          <h3 className="text-[12px] font-semibold text-zinc-700">入站 · 写工具</h3>
+          <p className={`${meta} mb-3 mt-1`}>
             带审批要求的写类工具不会直接执行；批准后按令牌绑定的任用身份执行，结果留档。
           </p>
           {visibleApprovals.length === 0 ? (
-            <EmptyState>还没有审批单。</EmptyState>
+            <EmptyState>还没有入站审批单。</EmptyState>
           ) : (
             <ul className="grid list-none gap-2 p-0">
               {visibleApprovals.map((approval) => (
@@ -662,6 +684,57 @@ export function McpClient({
                         驳回
                       </button>
                     </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h3 className="mt-5 text-[12px] font-semibold text-zinc-700">出站 · 破坏性工具</h3>
+          <p className={`${meta} mb-3 mt-1`}>
+            AI 员工调用破坏性工具前需 L1 授权；授权按员工与工具生效，不保存调用参数，驳回后不能调用。
+          </p>
+          {visibleOutboundApprovals.length === 0 ? (
+            <EmptyState>还没有出站授权申请。</EmptyState>
+          ) : (
+            <ul className="grid list-none gap-2 p-0">
+              {visibleOutboundApprovals.map((approval) => (
+                <li key={approval.id} className="rounded-xl border border-hairline bg-white px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[13px] text-zinc-900">{approval.toolName}</span>
+                    <span className={badge(OUTBOUND_STATUS_TONE[approval.status])}>
+                      {OUTBOUND_STATUS_LABEL[approval.status]}
+                    </span>
+                    <span className={`${meta} ml-auto`}>提交 {formatTime(approval.createdAt)}</span>
+                  </div>
+                  <p className={`${meta} mt-1`}>
+                    {approval.employeeName ?? "已移除员工"} · {approval.serverName ?? "已移除连接器"}
+                    {approval.requestedByName ? ` · 发起 ${approval.requestedByName}` : ""}
+                  </p>
+                  {approval.note ? <p className={`${meta} mt-1`}>{approval.note}</p> : null}
+                  {approval.status === "pending" ? (
+                    <div className={actions}>
+                      <button
+                        type="button"
+                        className={btnBlue}
+                        disabled={pending}
+                        onClick={() => run(() => decideOutboundApprovalAction(approval.id, "approve"))}
+                      >
+                        授权
+                      </button>
+                      <button
+                        type="button"
+                        className={btnGhost}
+                        disabled={pending}
+                        onClick={() => run(() => decideOutboundApprovalAction(approval.id, "reject"))}
+                      >
+                        驳回
+                      </button>
+                    </div>
+                  ) : approval.decidedAt ? (
+                    <p className={`${meta} mt-1`}>
+                      已由 {approval.decidedByName ?? "—"} 于 {formatTime(approval.decidedAt)} 处理
+                    </p>
                   ) : null}
                 </li>
               ))}

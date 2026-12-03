@@ -19,6 +19,7 @@ import {
   type WorkerKnowledgeScope,
 } from "@/lib/mcp/builtin-knowledge-tools";
 import { executeConnectorTool, resolveHeadersFrom, toTransport, type ConnectorCallConfig } from "@/lib/mcp/connectors";
+import { riskFromAnnotations } from "@/lib/mcp/risk";
 import { errorMessage, log } from "@/lib/logger";
 
 export interface PlannedTool {
@@ -30,6 +31,8 @@ export interface PlannedTool {
   rateLimitPerMin: number;
   /** 0 = 不设每日上限 */
   dailyQuota: number;
+  /** 破坏性工具：调用前必须有 L1 的出站授权 */
+  destructive: boolean;
 }
 
 /** 内置工具：只记录工具名，执行时由 worker 用受限连接完成 */
@@ -63,6 +66,7 @@ interface CachedTool {
   name: string;
   description: string;
   inputSchema: unknown;
+  annotations: Record<string, unknown> | null;
 }
 
 /** 工具别名必须满足 OpenAI function name 规则：字母数字下划线，单段 */
@@ -102,6 +106,10 @@ function cachedTools(raw: unknown): CachedTool[] {
         name,
         description: typeof record.description === "string" ? record.description : "",
         inputSchema: record.inputSchema ?? null,
+        annotations:
+          record.annotations && typeof record.annotations === "object" && !Array.isArray(record.annotations)
+            ? (record.annotations as Record<string, unknown>)
+            : null,
       },
     ];
   });
@@ -172,6 +180,7 @@ export async function loadWorkerToolPlan(
       toolName: tool.name,
       rateLimitPerMin: server.rate_limit_per_min,
       dailyQuota: server.daily_quota,
+      destructive: riskFromAnnotations(tool.annotations) === "destructive",
       config: {
         transport: toTransport(server.transport),
         url: server.url,
@@ -214,6 +223,9 @@ export interface ToolExecutionMeta {
   departmentId: string;
   runId: string;
   stepId: string | null;
+  /** 发起本次运行的员工与用户；破坏性工具授权按员工维度判定 */
+  employeeId: string | null;
+  principalId: string | null;
   /** 内置知识工具（只读）的作用域快照；缺失时拒绝执行 */
   knowledgeScope?: WorkerKnowledgeScope | null;
 }
@@ -253,6 +265,63 @@ function recordToolCall(
         log("warn", "tool_call_record_failed", { error: errorMessage(caught) });
       },
     );
+}
+
+/**
+ * 破坏性工具的出站授权闸门。
+ *
+ * - 已有 approved 授权 -> 放行；
+ * - 否则落一条待审批单（同一员工同一工具只保留一条 pending），本次调用阻塞；
+ * - 不保存调用参数，授权是「员工 + 连接器 + 工具」维度的长期许可，避免密钥落库。
+ */
+export async function ensureOutboundApproval(
+  pool: Pool,
+  tool: PlannedTool,
+  meta: ToolExecutionMeta,
+): Promise<string | null> {
+  if (!tool.destructive) {
+    return null;
+  }
+  if (!meta.employeeId) {
+    return "该工具属于破坏性操作，缺少员工上下文，已拒绝执行";
+  }
+
+  const approved = await pool.query<{ id: string }>(
+    `select id from mcp_outbound_approvals
+      where tenant_id = $1 and employee_id = $2 and server_id = $3 and tool_name = $4
+        and status = 'approved'
+      limit 1`,
+    [meta.tenantId, meta.employeeId, tool.serverId, tool.toolName],
+  );
+  if ((approved.rowCount ?? 0) > 0) {
+    return null;
+  }
+
+  try {
+    const inserted = await pool.query<{ id: string }>(
+      `insert into mcp_outbound_approvals
+         (tenant_id, department_id, employee_id, server_id, tool_name, requested_by)
+       select $1, $2, $3, $4, $5, $6
+        where not exists (
+          select 1 from mcp_outbound_approvals
+           where tenant_id = $1 and employee_id = $3 and server_id = $4 and tool_name = $5
+             and status = 'pending'
+        )
+       returning id`,
+      [meta.tenantId, meta.departmentId, meta.employeeId, tool.serverId, tool.toolName, meta.principalId],
+    );
+    const id = inserted.rows[0]?.id;
+    return id
+      ? `该工具属于破坏性操作，已提交人工授权（单号 ${id}），本次未执行；授权通过后重试即可。`
+      : "该工具属于破坏性操作，授权申请已存在，等待人工处理；本次未执行。";
+  } catch (error) {
+    log("warn", "mcp_outbound_approval_request_failed", {
+      run_id: meta.runId,
+      tool: tool.toolName,
+      error: errorMessage(error),
+    });
+    return "该工具属于破坏性操作，授权申请提交失败，本次未执行。";
+  }
 }
 
 /** 执行一次模型请求的工具调用，返回给模型看的文本 */
@@ -308,6 +377,14 @@ export async function executePlannedTool(
 
   if (!tool) {
     return `工具不可用：${alias}`;
+  }
+
+  const blocked = await ensureOutboundApproval(pool, tool, meta);
+  if (blocked) {
+    status = "denied";
+    error = "pending_outbound_approval";
+    await recordToolCall(pool, meta, tool.toolName, args, status, text, Date.now() - startedAt, error);
+    return blocked;
   }
 
   try {

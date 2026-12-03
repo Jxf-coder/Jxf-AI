@@ -16,7 +16,10 @@ import {
   type McpHealthStatus,
   type McpToolSummary,
 } from "@/lib/mcp/connectors";
+import { riskFromAnnotations } from "@/lib/mcp/risk";
 import { requireContextPermission } from "@/lib/permissions/server";
+
+export { riskFromAnnotations } from "@/lib/mcp/risk";
 
 /** 界面沿用的命名；类型真源在 contracts/tools.ts */
 export type McpToolRisk = ToolRisk;
@@ -77,18 +80,6 @@ const RISK_ORDER: Record<McpToolRisk, number> = {
 
 function toHealthStatus(raw: string): McpHealthStatus {
   return raw === "healthy" || raw === "degraded" || raw === "down" ? raw : "unknown";
-}
-
-export function riskFromAnnotations(
-  annotations: Record<string, unknown> | null | undefined,
-): McpToolRisk {
-  if (annotations?.destructiveHint === true) {
-    return "destructive";
-  }
-  if (annotations?.readOnlyHint === true) {
-    return "read";
-  }
-  return "write";
 }
 
 export function buildToolCatalogEntries(

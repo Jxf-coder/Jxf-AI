@@ -39,6 +39,7 @@
     "test:mcp-catalog": "node --import tsx scripts/test-mcp-catalog.mjs",
     "test:mcp-budget": "node --import tsx scripts/test-mcp-budget.mjs",
     "test:mcp-policy": "node --import tsx scripts/test-mcp-policy.mjs",
+    "test:mcp-outbound": "node --env-file=.env --import tsx scripts/test-mcp-outbound-approval.mjs",
     "test:pipelines": "node --env-file=.env --import tsx scripts/test-pipelines.mjs",
     "test:evolution": "node --env-file=.env --import tsx scripts/test-evolution.mjs",
     "test:notifications": "node --env-file=.env --import tsx scripts/test-notifications.mjs",

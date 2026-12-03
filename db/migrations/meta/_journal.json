@@ -855,6 +855,13 @@
       "when": 1798401600000,
       "tag": "0121_employee_capture_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1798488000000,
+      "tag": "0122_mcp_outbound_approvals",
+      "breakpoints": true
     }
   ]
 }

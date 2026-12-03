@@ -370,6 +370,8 @@ async function runToolConversation(
         departmentId: run.departmentId,
         runId: run.id,
         stepId,
+        employeeId: run.aiEmployeeId,
+        principalId: run.principalId,
         knowledgeScope,
       });
       conversation.push({ role: "tool", tool_call_id: call.id, content: text.slice(0, 8000) });
