@@ -14,6 +14,7 @@ import { putMailAttachment } from "@/lib/mail/attachments";
 import { testMailboxConnections } from "@/lib/mail/connection";
 import { assertPublicMailHost, assertSecureMailEndpoint, GMAIL_IMAP_HOST, GMAIL_IMAP_PORT, GMAIL_SMTP_HOST, GMAIL_SMTP_PORT } from "@/lib/mail/security";
 import { normalizeSignatureImageUrl } from "@/lib/mail/signature";
+import { sanitizeRichMailHtml } from "@/lib/mail/sanitize";
 import type { MailProvider, MailShareCapability, MailVisibility } from "@/lib/mail/types";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -854,7 +855,7 @@ export async function unshareMailAccount(input: {
 /* ------------------------------------------------------------------------- */
 
 const MAX_TEMPLATE_BODY = 20_000;
-const MAX_SIGNATURE_LENGTH = 4_000;
+const MAX_SIGNATURE_LENGTH = 20_000;
 const MAX_QUICK_REPLY_LENGTH = 4_000;
 /** 签名图片只用于内嵌展示，2MB 足够且避免撑大外发邮件 */
 const MAX_SIGNATURE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -1010,8 +1011,9 @@ export async function deleteMailTemplate(input: { id: string }): Promise<ActionR
 }
 
 /**
- * 新建或更新个人签名（可绑定发件邮箱、设为该邮箱默认签名、附带一张图片）。
- * 图片先落存储，再在事务内写元数据；事务失败会清掉刚落盘的文件。
+ * 新建或更新个人签名（可绑定发件邮箱、设为该邮箱默认签名）。
+ * 正文是富文本编辑器产出的 HTML，落库前统一白名单清洗；
+ * 兼容旧版独立签名图：正文里没有图片时保留原图片与位置。
  */
 export async function saveMailSignature(formData: FormData): Promise<ActionResult> {
   try {
@@ -1024,12 +1026,13 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
     if (!name || name.length > 60) {
       throw new Error("签名名称必填且不超过 60 字");
     }
-    const content = typeof formData.get("content") === "string"
+    const rawContent = typeof formData.get("content") === "string"
       ? String(formData.get("content")).trim()
       : "";
-    if (content.length > MAX_SIGNATURE_LENGTH) {
-      throw new Error("签名文本过长");
+    if (rawContent.length > MAX_SIGNATURE_LENGTH) {
+      throw new Error("签名内容过长");
     }
+    const content = rawContent ? sanitizeRichMailHtml(rawContent).trim() : "";
     const rawAccountId = text(formData.get("accountId"));
     if (rawAccountId && !SIGNATURE_UUID.test(rawAccountId)) {
       throw new Error("绑定的发信邮箱不合法");
@@ -1178,7 +1181,7 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
           [savedId, context.tenantId, context.userId],
         );
         if (!filled.rows[0]?.has_image && !filled.rows[0]?.has_text) {
-          throw new Error("签名文本或签名图片至少填写一项");
+          throw new Error("签名内容不能为空");
         }
 
         await auditInTx(client, context, {
@@ -1187,7 +1190,12 @@ export async function saveMailSignature(formData: FormData): Promise<ActionResul
           action: "mail.signature_saved",
           targetType: "mail_signature",
           targetId: savedId,
-          payload: { name, accountId, isDefault, hasImage: Boolean(upload) || Boolean(imageUrl) },
+          payload: {
+            name,
+            accountId,
+            isDefault,
+            hasImage: Boolean(upload) || Boolean(imageUrl) || /<img\b/i.test(content),
+          },
         });
       });
     } catch (error) {

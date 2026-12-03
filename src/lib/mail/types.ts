@@ -210,6 +210,7 @@ export interface MailQuickReplyItem {
 export interface MailSignatureItem {
   id: string;
   name: string;
+  /** 签名正文：富文本编辑器产出的 HTML；历史数据为纯文本，读取时自动转段落 */
   text: string;
   /** 绑定的发件邮箱；null 表示通用签名 */
   accountId: string | null;

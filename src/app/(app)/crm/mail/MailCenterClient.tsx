@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
@@ -1824,7 +1825,7 @@ export function MailCenterClient({
                                   aria-label="未读"
                                 />
                               ) : null}
-                              {counterparty(message)}
+                              {message.crmAccountName || counterparty(message)}
                             </p>
                             <span
                               className={`shrink-0 text-[10px] tabular-nums ${
@@ -1840,7 +1841,7 @@ export function MailCenterClient({
                                 message.isRead ? "text-zinc-700" : "font-semibold text-zinc-900"
                               }`}
                             >
-                              {message.subject}
+                              {message.snippet || message.subject}
                             </p>
                             {message.hasAttachments ? (
                               <Paperclip
@@ -1975,7 +1976,24 @@ export function MailCenterClient({
                     {detail.crmAccountName ? (
                       <span className="inline-flex max-w-full rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-zinc-600">
                         <span className="truncate">
-                          {detail.crmAccountCode ? `${detail.crmAccountCode} · ` : ""}
+                          {detail.crmAccountCode ? (
+                            <>
+                              {detail.crmAccountId ? (
+                                <Link
+                                  href={`/crm/archives/${detail.crmAccountId}?tab=interactions`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="在新标签页打开客户档案的联系记录"
+                                  className="rounded-sm underline-offset-2 transition-colors hover:text-apple-blue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-apple-blue"
+                                >
+                                  {detail.crmAccountCode}
+                                </Link>
+                              ) : (
+                                detail.crmAccountCode
+                              )}
+                              {" · "}
+                            </>
+                          ) : null}
                           {detail.crmAccountName}
                           {detail.crmContactName ? ` / ${detail.crmContactName}` : ""}
                         </span>

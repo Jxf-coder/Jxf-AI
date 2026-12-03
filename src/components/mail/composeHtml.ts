@@ -1,8 +1,8 @@
 /**
  * 写邮件 / 邮件群发共用的正文与签名 HTML 拼装（客户端安全，无服务端依赖）。
  *
- * - 签名按「文本 + 可选图片」渲染为独立区块，图片位置可配置（文字上方 / 下方）；
- * - 站内签名图用站内读取地址预览，发信时由发信服务按 signatureId 转成 cid 内嵌；
+ * - 签名内容由富文本编辑器写入（历史纯文本自动转段落），站内图片用站内读取地址预览，
+ *   发信时由发信服务按 signatureId 或正文图片地址转成 cid 内嵌；
  * - 正文与签名最终都交给服务端 sanitizeRichMailHtml 清洗。
  */
 
@@ -24,6 +24,20 @@ export function plainTextToParagraphs(text: string): string {
     .join("");
 }
 
+const HTML_TAG_HINT = /<\/?[a-zA-Z][^>]*>/;
+
+/**
+ * 签名正文统一成 HTML：新数据由富文本编辑器写入，已是 HTML；
+ * 历史数据是纯文本，按行转成段落，避免在编辑器里丢失换行。
+ */
+export function signatureContentHtml(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return HTML_TAG_HINT.test(trimmed) ? trimmed : plainTextToParagraphs(trimmed);
+}
+
 /**
  * 由签名配置生成编辑器内展示的签名区块。
  *
@@ -36,19 +50,22 @@ export function buildSignatureBlock(item: MailSignatureItem): {
   previewHtml: string;
   embedId: string;
 } {
-  const textPart = item.text.trim() ? plainTextToParagraphs(item.text.trim()) : "";
-  const publicImage = item.hostedImageUrl
-    ? `<p><img src="${escapeAttribute(item.hostedImageUrl)}" alt="${escapeAttribute(item.name)}" style="max-width:480px" /></p>`
-    : "";
+  // 新签名内容由富文本编辑器写入，可能已经包含图片；此时不再追加旧版独立签名图
+  const content = signatureContentHtml(item.text);
+  const hasInlineImage = /<img\b/i.test(content);
+  const publicImage =
+    !hasInlineImage && item.hostedImageUrl
+      ? `<p><img src="${escapeAttribute(item.hostedImageUrl)}" alt="${escapeAttribute(item.name)}" style="max-width:480px" /></p>`
+      : "";
   const internalImage =
-    !item.hostedImageUrl && item.imageUrl
+    !hasInlineImage && !item.hostedImageUrl && item.imageUrl
       ? `<p><img src="${escapeAttribute(item.imageUrl)}" alt="${escapeAttribute(item.name)}" style="max-width:480px" /></p>`
       : "";
   const above = item.imagePosition === "above";
   const previewImage = publicImage || internalImage;
   return {
-    html: above ? `${publicImage}${textPart}` : `${textPart}${publicImage}`,
-    previewHtml: above ? `${previewImage}${textPart}` : `${textPart}${previewImage}`,
+    html: above ? `${publicImage}${content}` : `${content}${publicImage}`,
+    previewHtml: above ? `${previewImage}${content}` : `${content}${previewImage}`,
     embedId: internalImage ? item.id : "",
   };
 }

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type DragEvent,
+} from "react";
 import { useRouter } from "next/navigation";
 
 import { FileText, Loader2, Mail, Paperclip, Send, X } from "lucide-react";
@@ -119,6 +126,7 @@ export function ComposeClient({
   quoteId = "",
   initialAttachments = [],
   noticeToast,
+  allCustomers = false,
 }: {
   accounts: MailAccountOption[];
   library: MailComposeLibrary;
@@ -130,6 +138,8 @@ export function ComposeClient({
   initialAttachments?: ComposeAttachment[];
   /** 进入页面时的一次性非阻塞提示（无绑定发件箱、PDF 生成失败等） */
   noticeToast?: { message: string; tone?: "info" | "error" };
+  /** L1：客户联系方式侧边栏可检索租户全部客户 */
+  allCustomers?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -269,6 +279,11 @@ export function ComposeClient({
     if (accepted.length === 0) {
       return;
     }
+    toast(
+      accepted.length === 1
+        ? `已添加附件：${accepted[0].name}（发送时一并上传）`
+        : `已添加 ${accepted.length} 个附件，发送时一并上传`,
+    );
     setFiles((current) => {
       // 已保存的草稿/报价附件也占用附件名额
       const limit = Math.max(0, MAX_ATTACHMENTS - savedAttachments.length);
@@ -278,6 +293,44 @@ export function ComposeClient({
       }
       return next.slice(0, limit);
     });
+  }
+
+  /** 只有拖入文件时才启用拖拽反馈，避免正文拖动/选区误触 */
+  function isFileDrag(event: DragEvent<HTMLElement>): boolean {
+    return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  }
+
+  function handleFormDragOver(event: DragEvent<HTMLDivElement>): void {
+    if (!isFileDrag(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragActive(true);
+  }
+
+  function handleFormDragLeave(event: DragEvent<HTMLDivElement>): void {
+    if (!isFileDrag(event)) {
+      return;
+    }
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) {
+      return;
+    }
+    setDragActive(false);
+  }
+
+  function handleFormDrop(event: DragEvent<HTMLDivElement>): void {
+    if (!isFileDrag(event)) {
+      return;
+    }
+    setDragActive(false);
+    // 编辑器或附件区已经处理过的 drop 不再重复添加
+    if (event.defaultPrevented) {
+      return;
+    }
+    event.preventDefault();
+    addFiles(Array.from(event.dataTransfer.files ?? []));
   }
 
   /** 与群发共用同一套占位符解析器：收件人名字/客户名字/邮箱/主题/日期 */
@@ -540,7 +593,22 @@ export function ComposeClient({
       ) : null}
 
       <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
-        <div className="rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6">
+        <div
+          className="relative rounded-2xl border border-hairline bg-white p-4 shadow-card sm:p-6"
+          onDragEnter={handleFormDragOver}
+          onDragOver={handleFormDragOver}
+          onDragLeave={handleFormDragLeave}
+          onDrop={handleFormDrop}
+        >
+          {dragActive ? (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-apple-blue/60 bg-apple-blue-soft/70 backdrop-blur-[1px]">
+              <div className="flex flex-col items-center gap-1.5 rounded-2xl bg-white/95 px-6 py-4 text-center shadow-lg">
+                <Paperclip className="h-5 w-5 text-apple-blue" />
+                <p className="text-[13px] font-semibold text-apple-blue">松开即可添加附件</p>
+                <p className="text-[11px] text-zinc-500">单文件 25MB · 最多 10 个</p>
+              </div>
+            </div>
+          ) : null}
         <div className="grid gap-3.5 sm:grid-cols-2">
           <label>
             <span className={fieldLabel}>发件邮箱 *</span>
@@ -679,23 +747,18 @@ export function ComposeClient({
           </div>
 
           <div className="sm:col-span-2">
-            <span className={fieldLabel}>附件</span>
+            <span className={fieldLabel}>
+              附件
+              {files.length + savedAttachments.length > 0
+                ? `（${files.length + savedAttachments.length}）`
+                : ""}
+            </span>
             <div
               className={`mt-1 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2.5 text-[12px] transition-colors ${
                 dragActive
                   ? "border-apple-blue/50 bg-apple-blue-soft/40 text-apple-blue"
                   : "border-black/[0.08] bg-apple-canvas text-zinc-600"
               }`}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragActive(false);
-                addFiles(Array.from(event.dataTransfer.files ?? []));
-              }}
             >
               <span className="inline-flex items-center gap-1.5">
                 <Paperclip className="h-3.5 w-3.5" />
@@ -714,7 +777,7 @@ export function ComposeClient({
                 </label>
                 （单文件 25MB，最多 10 个）
               </span>
-              {dragActive ? <span className="text-[11px] font-medium">松开即可上传</span> : null}
+              {dragActive ? <span className="text-[11px] font-medium">松开即可添加附件</span> : null}
             </div>
             {files.length > 0 ? (
               <ul className="mt-2 divide-y divide-black/[0.04] rounded-xl border border-black/[0.05]">
@@ -829,6 +892,7 @@ export function ComposeClient({
           initialAccountId={initial.crmAccountId}
           selectedEmails={recipients.map((item) => item.email)}
           selectedCcEmails={parseCcEmails(cc)}
+          allCustomers={allCustomers}
           onAddRecipient={addRecipient}
           onAddCc={addCc}
         />

@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
-import { privateAccountScopeSql } from "@/lib/crm/account-scope";
+import { composeAccountScopeSql } from "@/lib/crm/account-scope";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 
 export interface RecipientSuggestion {
@@ -109,7 +109,8 @@ export async function searchMailRecipients(input: {
 /**
  * 写邮件侧边栏：按客户名称 / 邮箱 / 客户编号检索客户档案。
  *
- * 仅返回本人私海与共享客户；公海未领用、他人未授权私海不会出现在结果里。
+ * L1 可检索当前租户全部在用客户（含公海与同事私海）；
+ * 其他等级仅返回本人私海与共享客户，公海未领用、他人未授权私海不会出现。
  */
 export async function searchComposeAccounts(input: {
   keyword: string;
@@ -134,7 +135,7 @@ export async function searchComposeAccounts(input: {
       }>(
         `select a.id, a.code, a.name, a.email
            from crm_accounts a
-          where ${privateAccountScopeSql("a", "$1")}
+          where ${composeAccountScopeSql("a", "$1", context.accessLevel)}
             and (
               a.name ilike $2
               or a.code ilike $2
@@ -204,7 +205,7 @@ export async function searchComposeAccounts(input: {
 /**
  * 写邮件侧边栏：按 accountId 读取客户档案下的全部联系方式。
  *
- * 无权限（公海未领用 / 他人私海未共享 / 不存在 / 已归档）时返回 data=null，
+ * 无权限（L1 之外访问公海未领用 / 他人私海未共享 / 不存在 / 已归档）时返回 data=null，
  * 前端降级为「该客户不在可操作范围」，不报错也不泄露信息。
  */
 export async function loadComposeAccountMethods(input: {
@@ -231,7 +232,7 @@ export async function loadComposeAccountMethods(input: {
         `select a.id, a.code, a.name, a.email, a.phone
            from crm_accounts a
           where a.id = $2
-            and ${privateAccountScopeSql("a", "$1")}`,
+            and ${composeAccountScopeSql("a", "$1", context.accessLevel)}`,
         [context.tenantId, accountId],
       );
       const accountRow = account.rows[0];

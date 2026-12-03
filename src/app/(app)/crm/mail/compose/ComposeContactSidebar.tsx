@@ -22,6 +22,8 @@ interface ComposeContactSidebarProps {
   selectedEmails: string[];
   /** 当前抄送邮箱（小写），用于双向高亮 */
   selectedCcEmails: string[];
+  /** L1：可检索租户全部客户；否则只显示本人私海与共享客户 */
+  allCustomers: boolean;
   /** 追加收件人：不覆盖已有收件人，重复邮箱由父组件去重 */
   onAddRecipient: (email: string, name?: string) => void;
   /** 追加抄送：不覆盖已有抄送，重复邮箱由父组件去重 */
@@ -126,12 +128,13 @@ function ContactRow({
  * - 有 accountId：直接加载该客户的全部已建档联系方式；
  * - 无 accountId：顶部搜索框，按客户名称 / 邮箱 / 客户编号检索后带出联系方式；
  * - 点击邮箱只追加收件人并回写高亮，不影响主题、正文、签名与附件；
- * - 数据范围由服务端强制过滤为「本人私海 + 共享客户」。
+ * - 数据范围由服务端强制过滤：L1 为租户全部客户，其他等级为「本人私海 + 共享客户」。
  */
 export function ComposeContactSidebar({
   initialAccountId,
   selectedEmails,
   selectedCcEmails,
+  allCustomers,
   onAddRecipient,
   onAddCc,
 }: ComposeContactSidebarProps) {
@@ -160,7 +163,11 @@ export function ComposeContactSidebar({
     if (!result.data) {
       setAccount(null);
       setContacts([]);
-      setHint("该客户不在你的私海或共享范围内，无法带出联系方式。");
+      setHint(
+        allCustomers
+          ? "该客户不存在、已归档或无权访问，无法带出联系方式。"
+          : "该客户不在你的私海或共享范围内，无法带出联系方式。",
+      );
       return;
     }
     setAccount(result.data.account);
@@ -188,7 +195,11 @@ export function ComposeContactSidebar({
         return;
       }
       if (!result.data) {
-        setHint("该客户不在你的私海或共享范围内，无法带出联系方式。");
+        setHint(
+          allCustomers
+            ? "该客户不存在、已归档或无权访问，无法带出联系方式。"
+            : "该客户不在你的私海或共享范围内，无法带出联系方式。",
+        );
         return;
       }
       setAccount(result.data.account);
@@ -233,7 +244,11 @@ export function ComposeContactSidebar({
     <aside className="flex flex-col gap-3 rounded-2xl border border-hairline bg-white p-4 shadow-card xl:sticky xl:top-4">
       <div>
         <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">客户联系方式</h2>
-        <p className="mt-0.5 text-[11px] text-zinc-400">仅显示本人负责的私海客户与共享给我的客户</p>
+        <p className="mt-0.5 text-[11px] text-zinc-400">
+          {allCustomers
+            ? "显示当前租户全部客户"
+            : "仅显示本人负责的私海客户与共享给我的客户"}
+        </p>
       </div>
 
       <div className="relative">
@@ -289,7 +304,9 @@ export function ComposeContactSidebar({
 
       {query.trim() && !searching && results.length === 0 ? (
         <p className="text-[11.5px] leading-relaxed text-zinc-400">
-          没有匹配的客户。公海未领用或其他同事私海不会出现在结果中；可直接在收件人栏手动输入邮箱。
+          {allCustomers
+            ? "没有匹配的客户，可直接在收件人栏手动输入邮箱。"
+            : "没有匹配的客户。公海未领用或其他同事私海不会出现在结果中；可直接在收件人栏手动输入邮箱。"}
         </p>
       ) : null}
 

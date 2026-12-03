@@ -12,20 +12,15 @@ export interface MailKeywordOption {
 }
 
 /**
- * 单发 / 群发统一的关键词：中文与英文两套 token 指向同一字段，
- * 英文写作时可直接选英文关键词，替换规则完全一致。
+ * 单发 / 群发统一的关键词：下拉只展示中文名称，
+ * 插入编辑器的是稳定的英文 token；中英文历史 token 仍由同一别名表解析。
  */
 export const MAIL_KEYWORD_OPTIONS: MailKeywordOption[] = [
-  { token: "{{收件人名字}}", label: "收件人名字" },
-  { token: "{{客户名字}}", label: "客户名字" },
-  { token: "{{收件人邮箱}}", label: "收件人邮箱" },
-  { token: "{{邮件主题}}", label: "邮件主题" },
-  { token: "{{当前日期}}", label: "当前日期" },
-  { token: "{{recipient_name}}", label: "Recipient name（英文）" },
-  { token: "{{customer_name}}", label: "Customer name（英文）" },
-  { token: "{{email}}", label: "Recipient email（英文）" },
-  { token: "{{subject}}", label: "Subject（英文）" },
-  { token: "{{date}}", label: "Date（英文）" },
+  { token: "{{recipient_name}}", label: "收件人名字" },
+  { token: "{{customer_name}}", label: "客户名字" },
+  { token: "{{email}}", label: "收件人邮箱" },
+  { token: "{{subject}}", label: "邮件主题" },
+  { token: "{{date}}", label: "当前日期" },
 ];
 
 export interface MailVariableContext {
@@ -85,9 +80,42 @@ export function replaceMailVariables(
   });
 }
 
-/** 统一的「当前日期」文本，单发与群发保持一致 */
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** 英文序数后缀：1st / 2nd / 3rd / 4th，11–13 统一 th */
+function ordinalSuffix(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return "th";
+  }
+  switch (day % 10) {
+    case 1:
+      return "st";
+    case 2:
+      return "nd";
+    case 3:
+      return "rd";
+    default:
+      return "th";
+  }
+}
+
+/** 统一的「当前日期」文本：英文序数格式，如 December 3rd, 2026 */
 export function mailDateText(date = new Date()): string {
-  const month = `${date.getMonth() + 1}`.padStart(2, "0");
-  const day = `${date.getDate()}`.padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
+  const day = date.getDate();
+  const month = MONTH_NAMES[date.getMonth()] ?? "";
+  return `${month} ${day}${ordinalSuffix(day)}, ${date.getFullYear()}`;
 }

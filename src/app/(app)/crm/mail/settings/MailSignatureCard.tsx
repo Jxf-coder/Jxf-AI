@@ -1,23 +1,32 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { ImagePlus, Search, Signature, Trash2, X } from "lucide-react";
+import { Search, Signature, Trash2 } from "lucide-react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { btnBlue, btnGhost, cardSurface, fieldLabel, input } from "@/components/knowledge/tokens";
+import { UnifiedEmailEditor, type UnifiedEmailEditorHandle } from "@/components/mail/UnifiedEmailEditor";
+import { signatureContentHtml } from "@/components/mail/composeHtml";
 import type { MailSignatureItem } from "@/lib/mail/types";
 
 import { deleteMailSignature, saveMailSignature } from "./mail-actions";
 
 const panel = `flex flex-col ${cardSurface} p-4`;
 const searchInput = "ui-control ui-search w-full pr-3";
-const SIGNATURE_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-const SIGNATURE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+
+/** 列表搜索与摘要用：签名正文去掉标签只留文字 */
+function signaturePlainText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /** 发件邮箱选项：只用于签名绑定 */
 export interface MailSignatureAccountOption {
@@ -44,14 +53,9 @@ export function MailSignatureCard({
   const [accountId, setAccountId] = useState("");
   const [isDefault, setIsDefault] = useState(false);
   const [content, setContent] = useState("");
-  const [imageUrl, setImageUrl] = useState("");
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [imagePosition, setImagePosition] = useState<"above" | "below">("below");
-  const [dragImage, setDragImage] = useState(false);
-  const [removeImage, setRemoveImage] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<MailSignatureItem | null>(null);
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<UnifiedEmailEditorHandle | null>(null);
 
   const editing = signatures.find((item) => item.id === editingId) ?? null;
 
@@ -63,27 +67,18 @@ export function MailSignatureCard({
     return signatures.filter(
       (item) =>
         item.name.toLowerCase().includes(keyword) ||
-        item.text.toLowerCase().includes(keyword) ||
+        signaturePlainText(item.text).toLowerCase().includes(keyword) ||
         item.accountEmail.toLowerCase().includes(keyword),
     );
   }, [signatures, search]);
 
-  // 本地预览用 object URL，切换文件或卸载时释放
-  useEffect(() => {
-    if (!imageFile) {
-      setImagePreview(null);
-      return;
+  /** 富文本正文是否非空：有文字或有图片都算 */
+  function hasSignatureContent(html: string): boolean {
+    if (/<img\b/i.test(html)) {
+      return true;
     }
-    const url = URL.createObjectURL(imageFile);
-    setImagePreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [imageFile]);
-
-  /** 当前应当展示的图片：新选文件 > 公网地址 > 已有图片（未标记移除） */
-  const previewUrl =
-    imagePreview ?? (imageUrl.trim() || (!removeImage && editing?.imageUrl ? editing.imageUrl : null));
-  const previewLabel =
-    imageFile?.name || (imageUrl.trim() ? "公网图片" : editing?.imageName || "签名图片");
+    return html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim() !== "";
+  }
 
   function resetForm() {
     setEditingId("");
@@ -91,30 +86,6 @@ export function MailSignatureCard({
     setAccountId("");
     setIsDefault(false);
     setContent("");
-    setImageUrl("");
-    setImageFile(null);
-    setImagePosition("below");
-    setRemoveImage(false);
-    if (fileRef.current) {
-      fileRef.current.value = "";
-    }
-  }
-
-  /** 拖拽 / 粘贴 / 选择文件共用的图片校验与落库前预览 */
-  function acceptImageFile(file: File | null | undefined): void {
-    if (!file) {
-      return;
-    }
-    if (!SIGNATURE_IMAGE_MIME.has(file.type)) {
-      toast("签名图片只支持 PNG、JPG、GIF、WEBP", "error");
-      return;
-    }
-    if (file.size > SIGNATURE_IMAGE_MAX_BYTES) {
-      toast("签名图片不能超过 2MB", "error");
-      return;
-    }
-    setImageFile(file);
-    setRemoveImage(false);
   }
 
   function openEdit(item: MailSignatureItem) {
@@ -122,14 +93,8 @@ export function MailSignatureCard({
     setName(item.name);
     setAccountId(item.accountId ?? "");
     setIsDefault(item.isDefault);
-    setContent(item.text);
-    setImageUrl(item.hostedImageUrl ?? "");
-    setImageFile(null);
-    setImagePosition(item.imagePosition === "above" ? "above" : "below");
-    setRemoveImage(false);
-    if (fileRef.current) {
-      fileRef.current.value = "";
-    }
+    // 历史签名是纯文本，转成段落再放进编辑器，避免换行丢失
+    setContent(signatureContentHtml(item.text));
   }
 
   function handleSave() {
@@ -141,12 +106,11 @@ export function MailSignatureCard({
     formData.set("content", content);
     formData.set("accountId", accountId);
     formData.set("isDefault", isDefault ? "1" : "0");
-    formData.set("removeImage", removeImage ? "1" : "0");
-    formData.set("imageUrl", imageUrl.trim());
-    formData.set("imagePosition", imagePosition);
-    if (imageFile) {
-      formData.set("image", imageFile);
-    }
+    // 旧版独立签名图：正文里已插入图片时清掉旧图，否则原样保留图片与位置
+    const hasInlineImage = /<img\b/i.test(content);
+    formData.set("removeImage", hasInlineImage ? "1" : "0");
+    formData.set("imageUrl", hasInlineImage ? "" : editing?.hostedImageUrl ?? "");
+    formData.set("imagePosition", editing?.imagePosition ?? "below");
 
     startTransition(async () => {
       const result = await saveMailSignature(formData);
@@ -176,13 +140,12 @@ export function MailSignatureCard({
     });
   }
 
-  const canSave =
-    Boolean(name.trim()) && Boolean(content.trim() || imageUrl.trim() || imageFile || previewUrl);
+  const canSave = Boolean(name.trim()) && hasSignatureContent(content);
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-stretch">
       {/* 左：已有签名 */}
-      <div className={`${panel} lg:col-span-7`}>
+      <div className={`${panel} lg:col-span-5`}>
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">已有邮件签名</h2>
           <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
@@ -238,7 +201,7 @@ export function MailSignatureCard({
                           默认
                         </span>
                       ) : null}
-                      {item.imageUrl ? (
+                      {item.imageUrl || /<img\b/i.test(item.text) ? (
                         <span className="shrink-0 rounded-full bg-apple-canvas px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
                           含图片
                         </span>
@@ -246,7 +209,9 @@ export function MailSignatureCard({
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-zinc-500">
                       {item.accountId ? `绑定 ${item.accountEmail || "邮箱已解绑"}` : "通用签名"}
-                      {item.text ? ` · ${item.text.replace(/\s+/g, " ").slice(0, 40)}` : ""}
+                      {signaturePlainText(item.text)
+                        ? ` · ${signaturePlainText(item.text).slice(0, 40)}`
+                        : ""}
                     </p>
                   </div>
                   <button
@@ -269,7 +234,7 @@ export function MailSignatureCard({
       </div>
 
       {/* 右：新增/编辑表单 */}
-      <div className={`${panel} lg:col-span-5`}>
+      <div className={`${panel} lg:col-span-7`}>
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-[13px] font-semibold tracking-tight text-zinc-900">
             {editingId ? "编辑邮件签名" : "新增邮件签名"}
@@ -333,144 +298,51 @@ export function MailSignatureCard({
             </span>
           </label>
 
-          <label>
-            <span className={fieldLabel}>签名文本</span>
-            <textarea
-              className={`${input} min-h-[120px] resize-y`}
-              value={content}
-              onChange={(event) => setContent(event.target.value)}
-              maxLength={4000}
-              placeholder={"例如：\n张三 · 销售部\nname@example.com"}
-            />
-          </label>
-
-          <div
-            tabIndex={0}
-            role="group"
-            aria-label="签名图片：可拖拽或粘贴图片"
-            onDragOver={(event) => {
-              if (Array.from(event.dataTransfer.types).includes("Files")) {
-                event.preventDefault();
-                setDragImage(true);
-              }
-            }}
-            onDragLeave={() => setDragImage(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragImage(false);
-              acceptImageFile(event.dataTransfer.files?.[0]);
-            }}
-            onPaste={(event) => {
-              const pasted = Array.from(event.clipboardData.files ?? []).find((item) =>
-                item.type.startsWith("image/"),
-              );
-              if (pasted) {
-                event.preventDefault();
-                acceptImageFile(pasted);
-              }
-            }}
-            className={`rounded-xl outline-none transition-colors ${
-              dragImage ? "bg-apple-blue-soft/40 ring-1 ring-apple-blue/40" : ""
-            }`}
-          >
-            <span className={fieldLabel}>签名图片（支持拖拽 / 粘贴）</span>
-            <label className="mt-1 block">
-              <input
-                className={input}
-                value={imageUrl}
-                onChange={(event) => setImageUrl(event.target.value)}
-                maxLength={2048}
-                placeholder="https://example.com/logo.png"
-                aria-label="签名图片公网地址"
-              />
-              <span className="mt-1 block text-[11px] leading-relaxed text-zinc-400">
-                填公网图片地址最省事：发信按远程图片引用，Gmail / Outlook 不会把签名图列进附件栏；
-                留空才用下面上传的图片内嵌。
-              </span>
-            </label>
-            {previewUrl ? (
-              <div className="mt-1 flex items-center gap-3 rounded-xl border border-black/[0.06] bg-apple-canvas p-2">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={previewUrl}
-                  alt={previewLabel}
-                  className="h-14 w-auto max-w-[160px] rounded-lg bg-white object-contain p-1 ring-1 ring-black/5"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12px] font-medium text-zinc-700">{previewLabel}</p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">
-                    {imageUrl.trim()
-                      ? "按公网地址引用，不进附件栏"
-                      : "未填公网地址时内嵌在正文，部分客户端会列进附件栏"}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    className={btnGhost}
-                    onClick={() => fileRef.current?.click()}
-                    disabled={pending}
-                  >
-                    更换
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
-                    aria-label="移除签名图片"
-                    onClick={() => {
-                      setImageFile(null);
-                      setRemoveImage(true);
-                      if (fileRef.current) {
-                        fileRef.current.value = "";
-                      }
-                    }}
-                    disabled={pending}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border border-dashed border-black/[0.08] bg-apple-canvas px-3 py-2.5 text-[12px] text-zinc-600 transition-colors hover:bg-apple-canvas disabled:opacity-60"
-                onClick={() => fileRef.current?.click()}
-                disabled={pending}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  拖拽 / 粘贴 / 选择签名图片（PNG / JPG / GIF / WEBP，≤ 2MB）
-                </span>
-                <span className="shrink-0 text-[11px] text-zinc-400">选择文件</span>
-              </button>
-            )}
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              className="hidden"
-              onChange={(event) => {
-                acceptImageFile(event.target.files?.[0]);
-                event.target.value = "";
+          <div>
+            <span className={fieldLabel}>签名内容</span>
+            <div
+              className={`mt-1 rounded-xl transition-shadow ${
+                dragActive ? "ring-2 ring-apple-blue/40" : ""
+              }`}
+              onDragOver={(event) => {
+                if (Array.from(event.dataTransfer.types).includes("Files")) {
+                  event.preventDefault();
+                  setDragActive(true);
+                }
               }}
-            />
-          </div>
-
-          {previewUrl || imageUrl.trim() ? (
-            <label>
-              <span className={fieldLabel}>图片位置</span>
-              <Select
-                field
-                className="w-full"
-                value={imagePosition}
-                onValueChange={(value) => setImagePosition(value === "above" ? "above" : "below")}
-                options={[
-                  { value: "below", label: "图片在签名文字下方（默认）" },
-                  { value: "above", label: "图片在签名文字上方" },
-                ]}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDragActive(false);
+                }
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragActive(false);
+                const images = Array.from(event.dataTransfer.files ?? []).filter((file) =>
+                  file.type.startsWith("image/"),
+                );
+                if (images.length === 0) {
+                  toast("签名里只支持拖入图片", "error");
+                  return;
+                }
+                editorRef.current?.insertImages(images);
+              }}
+            >
+              <UnifiedEmailEditor
+                ref={editorRef}
+                value={content}
+                onChange={setContent}
+                placeholder="例如：张三 · 销售部 / 电话 / 邮箱"
+                minHeightClassName="min-h-[150px]"
+                disabled={pending}
+                hideBusinessTools
+                hideTable
               />
-            </label>
-          ) : null}
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+              支持字体、字号、颜色与图片；图片可拖入或粘贴，点击图片可调整尺寸。
+            </p>
+          </div>
         </div>
 
         <div className="mt-3 flex justify-end gap-2">

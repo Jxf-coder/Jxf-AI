@@ -178,8 +178,12 @@ function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): str
     align: ["text-align", "font-size", "font-weight", "color"],
     table: [
       "border-collapse",
+      "table-layout",
+      "border-spacing",
       "width",
       "text-align",
+      "word-break",
+      "overflow-wrap",
       "border",
       "border-width",
       "border-style",
@@ -189,16 +193,19 @@ function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): str
       "text-align",
       "vertical-align",
       "width",
+      "height",
       "background-color",
       "color",
       "font-weight",
+      "word-break",
+      "overflow-wrap",
       "border",
       "border-width",
       "border-style",
       "border-color",
       "padding",
     ],
-    image: ["width", "height"],
+    image: ["width", "height", "max-width"],
   };
   const props = allowed[kind] ?? [];
   const kept: string[] = [];
@@ -224,7 +231,19 @@ function safeStyle(kind: "align" | "table" | "cell" | "image", raw: string): str
     if (prop === "vertical-align" && !/^(top|middle|bottom)$/i.test(value)) {
       continue;
     }
-    if ((prop === "width" || prop === "height") && !/^\d{1,4}(px|%)?$/i.test(value)) {
+    if ((prop === "width" || prop === "height" || prop === "max-width") && !/^\d{1,4}(px|%)?$/i.test(value)) {
+      continue;
+    }
+    if (prop === "table-layout" && !/^(fixed|auto)$/i.test(value)) {
+      continue;
+    }
+    if (prop === "border-spacing" && !/^0(?:px)?$/i.test(value)) {
+      continue;
+    }
+    if (prop === "word-break" && !/^(normal|break-all|keep-all)$/i.test(value)) {
+      continue;
+    }
+    if (prop === "overflow-wrap" && !/^(normal|break-word|anywhere)$/i.test(value)) {
       continue;
     }
     if (prop === "padding" && !/^\d{1,2}px(\s+\d{1,2}px){0,3}$/i.test(value)) {

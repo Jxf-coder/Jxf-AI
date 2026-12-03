@@ -4,7 +4,7 @@ import Link from "next/link";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { buildSignatureBlock } from "@/components/mail/composeHtml";
 import { requireSession } from "@/lib/auth/session";
-import { privateAccountScopeSql } from "@/lib/crm/account-scope";
+import { composeAccountScopeSql } from "@/lib/crm/account-scope";
 import {
   loadQuoteDocumentData,
   quotePdfFilename,
@@ -481,7 +481,7 @@ export default async function MailComposePage({
               where c.tenant_id = $1
                 and c.email is not null
                 and lower(c.email) = any($2::text[])
-                and ${privateAccountScopeSql("a", "$1")}
+                and ${composeAccountScopeSql("a", "$1", context.accessLevel)}
               order by c.created_at desc`,
             [context.tenantId, to],
           )
@@ -492,7 +492,7 @@ export default async function MailComposePage({
         const linked = await client.query<{ name: string | null }>(
           `select a.name from crm_accounts a
             where a.id = $1
-              and ${privateAccountScopeSql("a", "$2")}`,
+              and ${composeAccountScopeSql("a", "$2", context.accessLevel)}`,
           [crmAccountId, context.tenantId],
         );
         customer = linked.rows[0]?.name?.trim() ?? "";
@@ -501,7 +501,7 @@ export default async function MailComposePage({
         const matched = await client.query<{ name: string | null }>(
           `select a.name
              from crm_accounts a
-            where ${privateAccountScopeSql("a", "$1")}
+            where ${composeAccountScopeSql("a", "$1", context.accessLevel)}
               and a.email is not null and a.email <> ''
               and lower(a.email) = any($2::text[])
             order by a.created_at desc
@@ -599,6 +599,7 @@ export default async function MailComposePage({
       quoteId={quoteDocument?.id ?? ""}
       initialAttachments={initialAttachments}
       noticeToast={noticeToast}
+      allCustomers={context.accessLevel === "L1"}
     />
   );
 }
