@@ -395,6 +395,73 @@ export async function listPipelines(context: UserContext): Promise<PipelineView[
   });
 }
 
+/** 读取单条产线；不存在或无权访问时返回 null */
+export async function getPipeline(
+  context: UserContext,
+  pipelineId: string,
+): Promise<PipelineView | null> {
+  return withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "pipeline:use", departmentResource(context));
+    const { rows } = await client.query<PipelineRow>(
+      `select p.id, p.name, p.description, p.steps, p.enabled,
+              p.schedule_interval_minutes, p.last_scheduled_at,
+              p.webhook_enabled, p.webhook_token_hint, p.archive_folder,
+              p.params, p.config, p.published_at, p.archived_at, p.definition_version,
+              p.created_at,
+              coalesce(
+                array_agg(s.event_type) filter (where s.enabled),
+                '{}'::text[]
+              ) as event_types
+         from pipelines p
+         left join pipeline_event_subscriptions s on s.pipeline_id = p.id
+        where p.tenant_id = $1 and p.id = $2
+        group by p.id
+        limit 1`,
+      [context.tenantId, pipelineId],
+    );
+    return rows.length > 0 ? toPipelineView(rows[0]) : null;
+  });
+}
+
+export interface EmployeePipelineView {
+  id: string;
+  name: string;
+  status: PipelineStatus;
+}
+
+/** 员工被哪些产线步骤引用；用于员工详情反查产线 */
+export async function listEmployeePipelines(
+  context: UserContext,
+  employeeId: string,
+): Promise<EmployeePipelineView[]> {
+  return withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "pipeline:use", departmentResource(context));
+    const { rows } = await client.query<{
+      id: string;
+      name: string;
+      published_at: Date | null;
+      archived_at: Date | null;
+    }>(
+      `select distinct p.id, p.name, p.published_at, p.archived_at
+         from pipelines p
+         join lateral jsonb_array_elements(coalesce(p.steps, '[]'::jsonb)) as step on true
+        where p.tenant_id = $1
+          and step->>'aiEmployeeId' = $2
+        order by p.name
+        limit 20`,
+      [context.tenantId, employeeId],
+    );
+    return rows.map((row) => {
+      const status: PipelineStatus = row.archived_at
+        ? "archived"
+        : row.published_at
+          ? "published"
+          : "draft";
+      return { id: row.id, name: row.name, status };
+    });
+  });
+}
+
 export async function createPipeline(
   context: UserContext,
   input: CreatePipelineInput,
@@ -987,6 +1054,7 @@ export async function getPipelineRunDetail(
 export async function listPipelineRuns(
   context: UserContext,
   limit = 10,
+  pipelineId: string | null = null,
 ): Promise<PipelineRunView[]> {
   const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 50);
   return withUserContext(context, async (client) => {
@@ -1010,10 +1078,11 @@ export async function listPipelineRuns(
          join pipelines p on p.id = r.pipeline_id
          left join work_items wi on wi.id = any(r.work_item_ids)
         where r.tenant_id = $1
+          and ($3::uuid is null or r.pipeline_id = $3)
         group by r.id, p.name, p.steps
         order by r.created_at desc
         limit $2`,
-      [context.tenantId, safeLimit],
+      [context.tenantId, safeLimit, pipelineId],
     );
     return rows.map((row) => ({
       id: row.id,

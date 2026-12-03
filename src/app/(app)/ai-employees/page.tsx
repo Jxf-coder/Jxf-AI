@@ -19,6 +19,7 @@ import { listMcpToolOptions } from "@/lib/mcp/connectors";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import { listSkillOptions } from "@/lib/skills";
 import { listPendingHandoffs } from "@/lib/team/delegation";
+import { listEmployeePipelines } from "@/lib/pipelines";
 import { getAiEmployeeOrganization, listTeamTree } from "@/lib/team/org";
 import { canAssignWork, listWorkItems } from "@/lib/work-items";
 
@@ -27,7 +28,7 @@ import { AiEmployeesClient } from "./AiEmployeesClient";
 export default async function AiEmployeesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ ai?: string }>;
+  searchParams: Promise<{ ai?: string; new?: string }>;
 }) {
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -52,6 +53,9 @@ export default async function AiEmployeesPage({
   const organization = selectedId
     ? await getAiEmployeeOrganization(context, selectedId).catch(() => null)
     : null;
+  const employeePipelines = selectedId
+    ? await listEmployeePipelines(context, selectedId).catch(() => [])
+    : [];
   const teamTree = await listTeamTree(context).catch(() => []);
   const pendingHandoffs = await listPendingHandoffs(context, 50).catch(() => []);
   const canPromoteAsset = await withUserContext(context, async (client) => {
@@ -85,6 +89,8 @@ export default async function AiEmployeesPage({
         employeeReports={employeeReports}
         organization={organization}
         departmentOptions={candidates?.departments ?? []}
+        employeePipelines={employeePipelines}
+        initialCreate={params.new === "1"}
         teamTree={teamTree}
         pendingHandoffs={pendingHandoffs}
         canPromoteAsset={canPromoteAsset}

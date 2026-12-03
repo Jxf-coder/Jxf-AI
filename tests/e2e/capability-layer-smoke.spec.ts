@@ -41,7 +41,16 @@ test.describe("自研智能体能力层页面验收", () => {
   test("自动化中心流程应用与定时任务双 Tab", async ({ page }) => {
     await page.goto("/pipelines");
     await expect(page.getByRole("heading", { name: "自动化产线" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "产线", exact: true })).toBeVisible();
     await shot(page, "05-pipelines-apps");
+
+    const openLink = page.getByRole("link", { name: "打开", exact: true }).first();
+    if (await openLink.isVisible()) {
+      await openLink.click();
+      await expect(page.getByRole("heading", { name: "步骤", exact: true })).toBeVisible();
+      await shot(page, "05a-pipeline-detail");
+      await page.goBack();
+    }
 
     await page.getByRole("button", { name: /定时任务/ }).click();
     await expect(page.getByText("定时任务").first()).toBeVisible();

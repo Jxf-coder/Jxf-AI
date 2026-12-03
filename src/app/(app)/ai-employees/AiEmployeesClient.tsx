@@ -30,6 +30,7 @@ import type { McpToolOptionView } from "@/lib/mcp/connectors";
 import type { SkillOptionView } from "@/lib/skills";
 import type { HandoffApprovalView, HandoffCandidate } from "@/lib/team/delegation";
 import type { AiEmployeeOrganization, TeamTreeNode } from "@/lib/team/org";
+import type { EmployeePipelineView } from "@/lib/pipelines";
 import type { WorkItemView, WorkPriority } from "@/lib/work-items";
 import { Tabs } from "@/components/ui/tabs";
 
@@ -249,6 +250,8 @@ interface AiEmployeesClientProps {
   employeeReports: EmployeeReportView[];
   organization: AiEmployeeOrganization | null;
   departmentOptions: Array<{ id: string; name: string }>;
+  employeePipelines: EmployeePipelineView[];
+  initialCreate?: boolean;
   teamTree: TeamTreeNode[];
   pendingHandoffs: HandoffApprovalView[];
   canPromoteAsset: boolean;
@@ -274,6 +277,8 @@ export function AiEmployeesClient({
   employeeReports,
   organization,
   departmentOptions,
+  employeePipelines,
+  initialCreate = false,
   teamTree,
   pendingHandoffs,
   canPromoteAsset,
@@ -288,7 +293,7 @@ export function AiEmployeesClient({
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
 
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initialCreate && canManage);
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -608,6 +613,46 @@ export function AiEmployeesClient({
                 canManage={canManage}
               />
             ) : null}
+
+            <section className="mb-3 rounded-2xl bg-apple-canvas px-3 py-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="text-[12px] font-semibold text-zinc-700">参与的产线</h3>
+                <Link className={`${linkBtn} text-[11px]`} href="/pipelines">
+                  全部产线
+                </Link>
+              </div>
+              {employeePipelines.length === 0 ? (
+                <p className={`${meta} mt-1`}>这位员工还没有被任何产线步骤引用。</p>
+              ) : (
+                <ul className="mt-2 flex list-none flex-col gap-1.5 p-0">
+                  {employeePipelines.map((item) => (
+                    <li key={item.id} className="flex items-center justify-between gap-2">
+                      <Link
+                        className="min-w-0 truncate text-[12px] text-zinc-800 hover:underline"
+                        href={`/pipelines/${item.id}`}
+                      >
+                        {item.name}
+                      </Link>
+                      <span
+                        className={badge(
+                          item.status === "published"
+                            ? "ok"
+                            : item.status === "draft"
+                              ? "warn"
+                              : "muted",
+                        )}
+                      >
+                        {item.status === "published"
+                          ? "已发布"
+                          : item.status === "draft"
+                            ? "草稿"
+                            : "已归档"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
 
             {detail.skillDetails.length > 0 ? (
               <div className="mb-3 rounded-2xl bg-apple-canvas px-3 py-2">

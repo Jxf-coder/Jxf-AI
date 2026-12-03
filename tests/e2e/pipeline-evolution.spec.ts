@@ -30,9 +30,9 @@ test.describe("产线：双 Tab 与关键表单", () => {
       await expect(page.getByRole("heading", { name: "新建定时任务" })).toHaveCount(0);
     }
 
-    // 切回流程应用页签：定义区出现，展开新建产线表单
+    // 切回流程应用页签：卡片区出现，展开新建产线表单
     await pipelineTab.click();
-    await expect(page.getByRole("heading", { name: "产线定义" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "产线", exact: true })).toBeVisible();
 
     const createPipeline = page.getByRole("button", { name: "新建产线", exact: true });
     if (await createPipeline.isVisible()) {
@@ -46,12 +46,33 @@ test.describe("产线：双 Tab 与关键表单", () => {
   });
 });
 
+test.describe("产线：卡片与详情页", () => {
+  test("从卡片进入产线详情，步骤与按产线运行记录分区可见", async ({ page }) => {
+    await login(page);
+    await page.goto("/pipelines");
+
+    await expect(page.getByRole("heading", { name: "全部运行", exact: true })).toBeVisible();
+
+    const openLink = page.getByRole("link", { name: "打开", exact: true }).first();
+    if (!(await openLink.isVisible())) {
+      test.skip(true, "当前环境没有产线");
+    }
+    await openLink.click();
+
+    await expect(page).toHaveURL(/\/pipelines\/[0-9a-f-]{36}/);
+    await expect(page.getByRole("heading", { name: "步骤", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "触发与收口", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "这条产线的运行记录", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /← 自动化产线/ })).toBeVisible();
+  });
+});
+
 test.describe("产线：运行记录详情", () => {
   test("打开运行详情弹窗并关闭（无运行记录时跳过）", async ({ page }) => {
     await login(page);
     await page.goto("/pipelines");
 
-    await expect(page.getByRole("heading", { name: "运行记录" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "全部运行", exact: true })).toBeVisible();
 
     const detailButton = page.getByRole("button", { name: "详情", exact: true }).first();
     if (!(await detailButton.isVisible())) {

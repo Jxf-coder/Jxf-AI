@@ -68,7 +68,8 @@ export default async function PipelinesPage() {
 
   // 取数保持顺序 await，不在同一上下文连接内并发
   const pipelines = await listPipelines(context);
-  const runs = await listPipelineRuns(context);
+  // 列表页卡片需要「最近一次运行」与「在跑数」，一次取 50 条聚合
+  const runs = await listPipelineRuns(context, 50);
   const employees = await listAiEmployees(context);
   const automationTasks = await listAutomationTasks(context);
 

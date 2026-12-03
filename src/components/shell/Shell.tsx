@@ -203,9 +203,6 @@ export function Shell({
         {knowledgeLink}
         {skillsLink}
         {pipelinesLink}
-      </div>
-      <div className="nav-section">
-        <p className="nav-section-label">AI Employees</p>
         {aiEmployeesLink}
       </div>
     </>
