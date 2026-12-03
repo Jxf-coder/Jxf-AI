@@ -49,6 +49,15 @@ export interface WorkItemView {
   createdAt: string;
   reviewedAt: string | null;
   canReview: boolean;
+  parentWorkItemId: string | null;
+  parentTitle: string | null;
+  origin: "manual" | "pipeline" | "automation" | "delegation" | "handoff";
+  handoffStatus: "none" | "pending" | "approved" | "rejected";
+  handoffNote: string | null;
+  handoffTargetEmployeeId: string | null;
+  handoffTargetName: string | null;
+  canHandoff: boolean;
+  canDecideHandoff: boolean;
 }
 
 export interface AssignWorkInput {
@@ -96,6 +105,14 @@ export async function listWorkItems(
       due_at: Date | null;
       created_at: Date;
       reviewed_at: Date | null;
+      assigned_by: string;
+      parent_work_item_id: string | null;
+      parent_title: string | null;
+      origin: string;
+      handoff_status: string;
+      handoff_note: string | null;
+      handoff_target_employee_id: string | null;
+      handoff_target_name: string | null;
     }>(
       `select w.id, w.title, w.brief, w.ai_employee_id,
               e.name as ai_employee_name,
@@ -104,9 +121,14 @@ export async function listWorkItems(
               w.priority, w.status, w.current_run_id,
               w.deliverable->>'text' as deliverable_text,
               w.deliverable->>'model' as deliverable_model,
-              w.review_note, w.due_at, w.created_at, w.reviewed_at
+              w.review_note, w.due_at, w.created_at, w.reviewed_at,
+              w.assigned_by, w.parent_work_item_id, p.title as parent_title,
+              w.origin, w.handoff_status, w.handoff_note,
+              w.handoff_target_employee_id, t.name as handoff_target_name
          from work_items w
          left join ai_employees e on e.id = w.ai_employee_id
+         left join ai_employees t on t.id = w.handoff_target_employee_id
+         left join work_items p on p.id = w.parent_work_item_id
          left join users u on u.id = w.assigned_by
          left join users r on r.id = w.reviewer_id
         where ($1::uuid is null or w.ai_employee_id = $1)
@@ -115,25 +137,53 @@ export async function listWorkItems(
       [aiEmployeeId ?? null],
     );
 
-    return rows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      brief: row.brief,
-      aiEmployeeId: row.ai_employee_id,
-      aiEmployeeName: row.ai_employee_name,
-      assignedByName: row.assigned_by_name,
-      reviewerName: row.reviewer_name,
-      priority: isPriority(row.priority) ? row.priority : "normal",
-      status: row.status,
-      currentRunId: row.current_run_id,
-      deliverableText: row.deliverable_text ?? "",
-      deliverableModel: row.deliverable_model,
-      reviewNote: row.review_note,
-      dueAt: toIso(row.due_at),
-      createdAt: row.created_at.toISOString(),
-      reviewedAt: toIso(row.reviewed_at),
-      canReview: row.status === "waiting_review",
-    }));
+    const isHandoffAuthority =
+      context.accessLevel === "L1" || context.accessLevel === "L2";
+
+    return rows.map((row) => {
+      const handoffStatus = (["none", "pending", "approved", "rejected"] as const).includes(
+        row.handoff_status as "none" | "pending" | "approved" | "rejected",
+      )
+        ? (row.handoff_status as "none" | "pending" | "approved" | "rejected")
+        : "none";
+      const origin = (["manual", "pipeline", "automation", "delegation", "handoff"] as const).includes(
+        row.origin as "manual" | "pipeline" | "automation" | "delegation" | "handoff",
+      )
+        ? (row.origin as "manual" | "pipeline" | "automation" | "delegation" | "handoff")
+        : "manual";
+      const authority = isHandoffAuthority || row.assigned_by === context.userId;
+      return {
+        id: row.id,
+        title: row.title,
+        brief: row.brief,
+        aiEmployeeId: row.ai_employee_id,
+        aiEmployeeName: row.ai_employee_name,
+        assignedByName: row.assigned_by_name,
+        reviewerName: row.reviewer_name,
+        priority: isPriority(row.priority) ? row.priority : "normal",
+        status: row.status,
+        currentRunId: row.current_run_id,
+        deliverableText: row.deliverable_text ?? "",
+        deliverableModel: row.deliverable_model,
+        reviewNote: row.review_note,
+        dueAt: toIso(row.due_at),
+        createdAt: row.created_at.toISOString(),
+        reviewedAt: toIso(row.reviewed_at),
+        canReview: row.status === "waiting_review",
+        parentWorkItemId: row.parent_work_item_id,
+        parentTitle: row.parent_title,
+        origin,
+        handoffStatus,
+        handoffNote: row.handoff_note,
+        handoffTargetEmployeeId: row.handoff_target_employee_id,
+        handoffTargetName: row.handoff_target_name,
+        canHandoff:
+          authority &&
+          row.status === "done" &&
+          (handoffStatus === "none" || handoffStatus === "rejected"),
+        canDecideHandoff: authority && handoffStatus === "pending",
+      };
+    });
   });
 }
 

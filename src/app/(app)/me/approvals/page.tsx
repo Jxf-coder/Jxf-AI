@@ -5,12 +5,15 @@ import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { authorize } from "@/lib/permissions/authorize";
 import { resolveContextPermissions } from "@/lib/permissions/server";
+import { listPendingHandoffs } from "@/lib/team/delegation";
 import type { ResolvedPermissions } from "@/types/permission";
 
 import { ApprovalsClient, type PendingApproval, type DecidedApproval } from "./ApprovalsClient";
 import { ClaimApprovals, type ClaimApprovalItem } from "./ClaimApprovals";
 import { ContractApprovals, type ContractApprovalItem } from "./ContractApprovals";
 import { MergeApprovals, type MergeApprovalItem } from "./MergeApprovals";
+
+import { HandoffApprovals } from "./HandoffApprovals";
 import { PipelineApprovals, type PipelineGateApprovalItem } from "./PipelineApprovals";
 import { QuoteApprovals, type QuoteApprovalItem } from "./QuoteApprovals";
 import { SampleApprovals, type SampleApprovalItem } from "./SampleApprovals";
@@ -129,6 +132,7 @@ export default async function ApprovalsPage() {
   const requestId = (await headers()).get("x-request-id") ?? undefined;
   const context = await resolveUserContext(session.userId, requestId);
 
+  const handoffs = await listPendingHandoffs(context, 50).catch(() => []);
   const data = await withUserContext(context, async (client) => {
     let actor: ResolvedPermissions | null = null;
     let permissionError = false;
@@ -488,6 +492,7 @@ export default async function ApprovalsPage() {
           <ContractApprovals contracts={data.contracts} />
           <SampleApprovals shipments={data.samples} />
           <PipelineApprovals gates={data.gates} />
+          <HandoffApprovals items={handoffs} />
 
           {!data.canApprove ? (
             data.claims.length === 0 &&
@@ -495,7 +500,8 @@ export default async function ApprovalsPage() {
             data.quotes.length === 0 &&
             data.contracts.length === 0 &&
             data.samples.length === 0 &&
-            data.gates.length === 0 ? (
+            data.gates.length === 0 &&
+            handoffs.length === 0 ? (
               <p className="hint">当前没有待处理的审批。</p>
             ) : null
           ) : (

@@ -28,14 +28,23 @@ import type { EmployeeAssetView } from "@/lib/employee-assets";
 import type { EmployeeReportView } from "@/lib/employee-reports";
 import type { McpToolOptionView } from "@/lib/mcp/connectors";
 import type { SkillOptionView } from "@/lib/skills";
+import type { HandoffApprovalView, HandoffCandidate } from "@/lib/team/delegation";
+import type { AiEmployeeOrganization, TeamTreeNode } from "@/lib/team/org";
 import type { WorkItemView, WorkPriority } from "@/lib/work-items";
+import { Tabs } from "@/components/ui/tabs";
 
 import { EmployeeEvolutionPanel } from "./EmployeeEvolutionPanel";
+import { EmployeeOrgPanel } from "./EmployeeOrgPanel";
+import { HandoffInbox } from "./HandoffInbox";
+import { TeamView } from "./TeamView";
 import {
   assignWorkAction,
   createAiEmployeeAction,
+  decideHandoffAction,
   grantDepartmentAction,
   grantUserAction,
+  listHandoffCandidatesAction,
+  requestHandoffAction,
   rerunWorkAction,
   revokeGrantAction,
   reviewWorkAction,
@@ -82,6 +91,23 @@ const PRIORITY_LABEL: Record<WorkPriority, string> = {
   normal: "普通",
   high: "高",
   urgent: "紧急",
+};
+
+const HANDOFF_STATUS_LABEL: Record<WorkItemView["handoffStatus"], string> = {
+  none: "未交接",
+  pending: "待交接审批",
+  approved: "已交接",
+  rejected: "交接已驳回",
+};
+
+const HANDOFF_STATUS_TONE: Record<
+  WorkItemView["handoffStatus"],
+  "muted" | "ok" | "warn" | "error"
+> = {
+  none: "muted",
+  pending: "warn",
+  approved: "ok",
+  rejected: "error",
 };
 
 const TIME_FORMAT = new Intl.DateTimeFormat("zh-CN", {
@@ -221,6 +247,10 @@ interface AiEmployeesClientProps {
   workItems: WorkItemView[];
   employeeAssets: EmployeeAssetView[];
   employeeReports: EmployeeReportView[];
+  organization: AiEmployeeOrganization | null;
+  departmentOptions: Array<{ id: string; name: string }>;
+  teamTree: TeamTreeNode[];
+  pendingHandoffs: HandoffApprovalView[];
   canPromoteAsset: boolean;
   mcpTools: McpToolOptionView[];
   skillOptions: SkillOptionView[];
@@ -242,6 +272,10 @@ export function AiEmployeesClient({
   workItems,
   employeeAssets,
   employeeReports,
+  organization,
+  departmentOptions,
+  teamTree,
+  pendingHandoffs,
   canPromoteAsset,
   mcpTools,
   skillOptions,
@@ -285,6 +319,12 @@ export function AiEmployeesClient({
   const [openWorkId, setOpenWorkId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
+  const [view, setView] = useState<"directory" | "team" | "handoff">("directory");
+  const [handoffOpenId, setHandoffOpenId] = useState<string | null>(null);
+  const [handoffCandidates, setHandoffCandidates] = useState<HandoffCandidate[]>([]);
+  const [handoffTarget, setHandoffTarget] = useState("");
+  const [handoffNote, setHandoffNote] = useState("");
+
   // 有排队 / 执行中的工作时自动刷新，状态推进无需手动操作
   useEffect(() => {
     const active = workItems.some((item) => item.status === "queued" || item.status === "running");
@@ -321,8 +361,50 @@ export function AiEmployeesClient({
     });
   }
 
+  function openHandoff(itemId: string) {
+    startTransition(async () => {
+      const result = await listHandoffCandidatesAction(itemId);
+      setFailed(!result.ok);
+      setMessage(result.message);
+      if (result.ok) {
+        setHandoffCandidates(result.candidates ?? []);
+        setHandoffTarget(result.candidates?.[0]?.id ?? "");
+        setHandoffNote("");
+        setHandoffOpenId(itemId);
+      }
+    });
+  }
+
   return (
-    <div className="mt-5 grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
+    <div className="mt-5">
+      <Tabs
+        items={[
+          { key: "directory" as const, label: "员工目录" },
+          { key: "team" as const, label: "团队视图" },
+          {
+            key: "handoff" as const,
+            label: "待交接",
+            hint: pendingHandoffs.length > 0 ? String(pendingHandoffs.length) : undefined,
+          },
+        ]}
+        value={view}
+        onValueChange={setView}
+        ariaLabel="AI 员工视图"
+      />
+
+      <div className="mt-4">
+        {view === "team" ? (
+          <TeamView
+            tree={teamTree}
+            onOpenEmployee={(id) => {
+              setView("directory");
+              router.push(`/ai-employees?ai=${id}`);
+            }}
+          />
+        ) : view === "handoff" ? (
+          <HandoffInbox items={pendingHandoffs} />
+        ) : (
+          <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
       <aside
         aria-label="AI 员工目录"
         className="rounded-2xl border border-hairline bg-[#f7f8fa] p-2"
@@ -517,6 +599,15 @@ export function AiEmployeesClient({
                 : " · 人工验收"}
               {detail.autoCaptureSuccess ? " · 成功沉淀已开启" : ""}
             </p>
+
+            {organization ? (
+              <EmployeeOrgPanel
+                organization={organization}
+                employees={employees}
+                departmentOptions={departmentOptions}
+                canManage={canManage}
+              />
+            ) : null}
 
             {detail.skillDetails.length > 0 ? (
               <div className="mb-3 rounded-2xl bg-apple-canvas px-3 py-2">
@@ -930,8 +1021,123 @@ export function AiEmployeesClient({
                             </p>
                           )}
 
+                          {item.parentTitle ? (
+                            <p className={`${meta} mt-2`}>交接来源：{item.parentTitle}</p>
+                          ) : null}
+
                           {item.reviewNote ? (
                             <p className={`${meta} mt-2`}>验收备注：{item.reviewNote}</p>
+                          ) : null}
+
+                          {item.handoffStatus !== "none" ? (
+                            <p className={`${meta} mt-2 flex flex-wrap items-center gap-1.5`}>
+                              <span className={badge(HANDOFF_STATUS_TONE[item.handoffStatus])}>
+                                {HANDOFF_STATUS_LABEL[item.handoffStatus]}
+                              </span>
+                              {item.handoffTargetName ? <span>→ {item.handoffTargetName}</span> : null}
+                              {item.handoffNote ? <span>· {item.handoffNote}</span> : null}
+                            </p>
+                          ) : null}
+
+                          {item.canHandoff ? (
+                            <div className="mt-2">
+                              {handoffOpenId === item.id ? (
+                                <div className="grid gap-2 rounded-xl bg-apple-canvas p-3">
+                                  {handoffCandidates.length === 0 ? (
+                                    <p className={meta}>
+                                      没有可交接的目标：需要先维护下级或同上级平级，且必须同部门。
+                                    </p>
+                                  ) : (
+                                    <>
+                                      <label className="block">
+                                        <span className={fieldLabel}>交接给</span>
+                                        <Select
+                                          value={handoffTarget}
+                                          onValueChange={setHandoffTarget}
+                                          aria-label="交接目标"
+                                          options={handoffCandidates.map((candidate) => ({
+                                            value: candidate.id,
+                                            label: `${candidate.name}（${
+                                              candidate.relation === "subordinate"
+                                                ? "直属下级"
+                                                : "同上级平级"
+                                            }）`,
+                                          }))}
+                                        />
+                                      </label>
+                                      <label className="block">
+                                        <span className={fieldLabel}>交接说明</span>
+                                        <input
+                                          className={input}
+                                          value={handoffNote}
+                                          maxLength={500}
+                                          placeholder="可选：说明下一步要做什么"
+                                          onChange={(event) => setHandoffNote(event.target.value)}
+                                        />
+                                      </label>
+                                      <div className="flex flex-wrap gap-2">
+                                        <button
+                                          type="button"
+                                          className={btnBlue}
+                                          disabled={pending || !handoffTarget}
+                                          onClick={() =>
+                                            run(
+                                              () =>
+                                                requestHandoffAction(
+                                                  item.id,
+                                                  handoffTarget,
+                                                  handoffNote,
+                                                ),
+                                              () => setHandoffOpenId(null),
+                                            )
+                                          }
+                                        >
+                                          提交交接
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className={btnGhost}
+                                          disabled={pending}
+                                          onClick={() => setHandoffOpenId(null)}
+                                        >
+                                          取消
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={`${linkBtn} text-[11px]`}
+                                  disabled={pending}
+                                  onClick={() => openHandoff(item.id)}
+                                >
+                                  发起交接
+                                </button>
+                              )}
+                            </div>
+                          ) : null}
+
+                          {item.canDecideHandoff ? (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                className={btnBlue}
+                                disabled={pending}
+                                onClick={() => run(() => decideHandoffAction(item.id, "approve"))}
+                              >
+                                批准交接
+                              </button>
+                              <button
+                                type="button"
+                                className={btnGhost}
+                                disabled={pending}
+                                onClick={() => run(() => decideHandoffAction(item.id, "reject"))}
+                              >
+                                驳回交接
+                              </button>
+                            </div>
                           ) : null}
 
                           {["returned", "failed", "cancelled"].includes(item.status) && canAssign ? (
@@ -1120,6 +1326,9 @@ export function AiEmployeesClient({
               AI 员工自身不携带数据权限，运行时继承派发者的部门上下文；交付物必须人工验收后才算完成。
             </p>
           </section>
+        )}
+          </div>
+        </div>
         )}
       </div>
     </div>

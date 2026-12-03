@@ -13,6 +13,16 @@ import {
 import { requireSession } from "@/lib/auth/session";
 import { resolveUserContext } from "@/lib/db/user-context";
 import { toPermissionMessage } from "@/lib/permissions/guard";
+import {
+  decideHandoff,
+  listHandoffCandidates,
+  requestHandoff,
+  type HandoffCandidate,
+} from "@/lib/team/delegation";
+import {
+  updateAiEmployeeOrganization,
+  type OrganizationInput,
+} from "@/lib/team/org";
 import { assignWork, rerunWorkItem, reviewWorkItem, type WorkPriority } from "@/lib/work-items";
 
 export interface ActionResult {
@@ -157,6 +167,90 @@ export async function reviewWorkAction(
     await reviewWorkItem(await contextOf(), workItemId, decision, note);
     revalidateAiEmployees();
     return { ok: true, message: decision === "approve" ? "已验收通过" : "已退回" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 组织与岗位：仅 L1 可维护部门 / 上级 / 值班 / 交接策略 */
+export async function updateOrganizationAction(
+  aiEmployeeId: string,
+  input: OrganizationInput,
+): Promise<ActionResult> {
+  try {
+    await updateAiEmployeeOrganization(await contextOf(), aiEmployeeId, input);
+    revalidateAiEmployees();
+    return { ok: true, message: "组织关系已保存" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+export interface HandoffCandidatesResult extends ActionResult {
+  candidates?: HandoffCandidate[];
+}
+
+/** 读取某工作项的可交接目标（直属下级 / 同上级平级，同部门） */
+export async function listHandoffCandidatesAction(
+  workItemId: string,
+): Promise<HandoffCandidatesResult> {
+  try {
+    const candidates = await listHandoffCandidates(await contextOf(), workItemId);
+    return { ok: true, message: "", candidates };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 发起交接：always / risk_based 进入待审批，never 直接建子项 */
+export async function requestHandoffAction(
+  workItemId: string,
+  targetEmployeeId: string,
+  note?: string,
+): Promise<ActionResult> {
+  try {
+    const result = await requestHandoff(
+      await contextOf(),
+      workItemId,
+      targetEmployeeId,
+      note ?? "",
+    );
+    revalidateAiEmployees();
+    revalidatePath("/me/approvals");
+    return {
+      ok: true,
+      message:
+        result.status === "pending"
+          ? "已提交交接审批，等待 L1 / L2 或原派发人处理"
+          : "已交接并派发给目标员工",
+    };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 审批交接：批准建子项并派发，驳回只记录状态 */
+export async function decideHandoffAction(
+  workItemId: string,
+  decision: "approve" | "reject",
+  note?: string,
+): Promise<ActionResult> {
+  try {
+    const result = await decideHandoff(
+      await contextOf(),
+      workItemId,
+      decision,
+      note ?? "",
+    );
+    revalidateAiEmployees();
+    revalidatePath("/me/approvals");
+    return {
+      ok: true,
+      message:
+        result.status === "approved"
+          ? "已批准交接并派发给目标员工"
+          : "已驳回交接",
+    };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }

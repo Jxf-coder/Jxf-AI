@@ -18,6 +18,8 @@ import { listEmployeeReports } from "@/lib/employee-reports";
 import { listMcpToolOptions } from "@/lib/mcp/connectors";
 import { resolveContextPermissions } from "@/lib/permissions/server";
 import { listSkillOptions } from "@/lib/skills";
+import { listPendingHandoffs } from "@/lib/team/delegation";
+import { getAiEmployeeOrganization, listTeamTree } from "@/lib/team/org";
 import { canAssignWork, listWorkItems } from "@/lib/work-items";
 
 import { AiEmployeesClient } from "./AiEmployeesClient";
@@ -47,6 +49,11 @@ export default async function AiEmployeesPage({
 
   const employeeAssets = selectedId ? await listEmployeeAssets(context, selectedId) : [];
   const employeeReports = selectedId ? await listEmployeeReports(context, selectedId) : [];
+  const organization = selectedId
+    ? await getAiEmployeeOrganization(context, selectedId).catch(() => null)
+    : null;
+  const teamTree = await listTeamTree(context).catch(() => []);
+  const pendingHandoffs = await listPendingHandoffs(context, 50).catch(() => []);
   const canPromoteAsset = await withUserContext(context, async (client) => {
     try {
       const permissions = await resolveContextPermissions(client, context);
@@ -76,6 +83,10 @@ export default async function AiEmployeesPage({
         workItems={workItems}
         employeeAssets={employeeAssets}
         employeeReports={employeeReports}
+        organization={organization}
+        departmentOptions={candidates?.departments ?? []}
+        teamTree={teamTree}
+        pendingHandoffs={pendingHandoffs}
         canPromoteAsset={canPromoteAsset}
         mcpTools={mcpTools}
         skillOptions={skillOptions}

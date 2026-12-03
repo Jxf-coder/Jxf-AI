@@ -355,6 +355,68 @@ export async function listHandoffCandidates(
   });
 }
 
+export interface HandoffApprovalView {
+  workItemId: string;
+  title: string;
+  departmentId: string;
+  departmentName: string | null;
+  sourceEmployeeName: string | null;
+  targetEmployeeName: string | null;
+  assignedByName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+/**
+ * 待审批交接列表：RLS 先限定可见工作项，再按审批权限收窄。
+ * L1 / L2 看本部门可读范围，其他成员只看自己发起的工作项。
+ */
+export async function listPendingHandoffs(
+  context: UserContext,
+  limit = 50,
+): Promise<HandoffApprovalView[]> {
+  const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 200);
+  const isAuthority = context.accessLevel === "L1" || context.accessLevel === "L2";
+  return withUserContext(context, async (client) => {
+    const { rows } = await client.query<{
+      id: string;
+      title: string;
+      department_id: string;
+      department_name: string | null;
+      source_employee_name: string | null;
+      target_employee_name: string | null;
+      assigned_by_name: string | null;
+      handoff_note: string | null;
+      created_at: Date;
+    }>(
+      `select w.id, w.title, w.department_id, d.name as department_name,
+              se.name as source_employee_name, te.name as target_employee_name,
+              u.name as assigned_by_name, w.handoff_note, w.created_at
+         from work_items w
+         left join ai_employees se on se.id = w.ai_employee_id
+         left join ai_employees te on te.id = w.handoff_target_employee_id
+         left join departments d on d.id = w.department_id
+         left join users u on u.id = w.assigned_by
+        where w.handoff_status = 'pending'
+          and ($1::boolean or w.assigned_by = $2)
+        order by w.created_at asc
+        limit $3`,
+      [isAuthority, context.userId, safeLimit],
+    );
+    return rows.map((row) => ({
+      workItemId: row.id,
+      title: row.title,
+      departmentId: row.department_id,
+      departmentName: row.department_name,
+      sourceEmployeeName: row.source_employee_name,
+      targetEmployeeName: row.target_employee_name,
+      assignedByName: row.assigned_by_name,
+      note: row.handoff_note,
+      createdAt: row.created_at.toISOString(),
+    }));
+  });
+}
+
 /** 发起交接：always / risk_based 落待审批，never 直接建子项并执行 */
 export async function requestHandoff(
   context: UserContext,

@@ -48,10 +48,24 @@ test.describe("自研智能体能力层页面验收", () => {
     await shot(page, "06-automation-tasks");
   });
 
-  test("AI 员工页面可打开", async ({ page }) => {
+  test("AI 员工目录、团队视图与待交接", async ({ page }) => {
     await page.goto("/ai-employees");
     await expect(page.getByRole("heading", { name: "AI 员工" })).toBeVisible();
     await shot(page, "07-ai-employees");
+
+    await page.getByRole("tab", { name: "团队视图" }).click();
+    await expect(page.getByText("团队视图").first()).toBeVisible();
+    await shot(page, "07a-team-view");
+
+    await page.getByRole("tab", { name: /待交接/ }).click();
+    await expect(page.getByText("待交接").first()).toBeVisible();
+    await shot(page, "07b-handoff-inbox");
+  });
+
+  test("审批中心可打开（含交接待审批入口）", async ({ page }) => {
+    await page.goto("/me/approvals");
+    await expect(page.getByRole("heading", { name: "审批中心" })).toBeVisible();
+    await shot(page, "10-approvals");
   });
 
   test("MCP 工具目录与工具审批抽屉", async ({ page }) => {
