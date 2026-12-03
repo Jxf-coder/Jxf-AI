@@ -862,6 +862,13 @@
       "when": 1798488000000,
       "tag": "0122_mcp_outbound_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1798574400000,
+      "tag": "0123_team",
+      "breakpoints": true
     }
   ]
 }

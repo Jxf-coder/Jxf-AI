@@ -10,7 +10,7 @@ drizzle.config.ts[XD4T]: F:drizzle-kit 配置，从 db/schema 生成迁移到 db
 next-env.d.ts[XV2T]: F:Next.js 自动生成的 TypeScript 类型引用 | R:code:next.config.ts | A:构建配置 | S:文件不应手工编辑，由 Next 生成
 next.config.ts[XV6T]: F:Next.js 配置：standalone 产物、严格模式、关闭 poweredBy、pg/imapflow/mailparser 外部化，以及 Server Action 与中间件请求体上限 | R:code:docker/Dockerfile.web,code:src/middleware.ts | A:构建配置 | S:standalone 是容器镜像的前提；pg/imapflow/mailparser 必须在 serverExternalPackages 中避免被打包；middlewareClientMaxBodySize(50mb) 必须高于 serverActions.bodySizeLimit(45mb)，否则带附件发信时中间件按默认 10MB 截断请求体并报 Unexpected end of form
 package-lock.json[XV5L]: F:npm 依赖锁定文件，固定全部直接与传递依赖版本 | R:code:package.json | A:构建配置 | S:由 npm 生成，不手工编辑；web-dev 容器按 lock_sha 决定是否 npm ci，新增依赖必须同步锁文件，否则容器内解析不到
-package.json[XV8S]: F:项目清单与脚本入口，声明依赖，以及测试、UI 守卫、验收、运维与回填脚本 | R:code:scripts/ops-runner.mjs,code:scripts/verify-delivery.mjs,code:scripts/ui-audit.mjs,code:scripts/test-crm-reminders.mjs,code:scripts/test-evolution.mjs,code:scripts/test-mcp-outbound-approval.mjs | A:构建配置 | S:Node 版本 >=22；验收脚本统一 test:/verify:/audit: 前缀；UI 守卫为 verify:ui 系列且基线只能由 verify:ui:baseline 人工更新；CRM 提醒、技能、产线、进化与 MCP 出站授权各自独立回归；新增依赖后必须重启 web-dev 触发 npm ci 或重建镜像
+package.json[XV8S]: F:项目清单与脚本入口，声明依赖，以及测试、UI 守卫、验收、运维与回填脚本 | R:code:scripts/ops-runner.mjs,code:scripts/verify-delivery.mjs,code:scripts/ui-audit.mjs,code:scripts/test-evolution.mjs,code:scripts/test-mcp-outbound-approval.mjs,code:scripts/test-team-handoff.mjs | A:构建配置 | S:Node 版本 >=22；验收脚本统一 test:/verify:/audit: 前缀；UI 守卫为 verify:ui 系列且基线只能由 verify:ui:baseline 人工更新；CRM 提醒、技能、产线、进化、MCP 出站授权与团队交接各自独立回归；新增依赖后必须重启 web-dev 触发 npm ci 或重建镜像
 postcss.config.mjs[XV4T]: F:PostCSS 配置，启用 Tailwind CSS 与 autoprefixer | R:code:tailwind.config.ts | A:构建配置 | S:-
 tailwind.config.ts[XU6T]: F:Tailwind 配置：扫描范围限定 src，并把 tokens.css 的语义令牌映射为 apple 色板、hairline 描边、语义圆角与字号、层级、阴影与抽屉/进度条动画 | R:code:src/styles/tokens.css,code:src/app/globals.css,code:src/components/knowledge/tokens.ts | A:构建配置 | S:原始颜色、尺寸、圆角、字号与层级只在 src/styles/tokens.css，本文件只做 var(--...) 映射；apple-* 必须写成 rgb(var(--…-rgb) / <alpha-value>)，纯 var() 会让带透明度修饰符的类整类丢失；只新增语义键，不改写 xl/lg/md/sm 与既有 z-30；配置无 safelist，动态拼出的类名不会被扫描
 tsconfig.json[XV7T]: F:TypeScript 配置，开启 strict 与 bundler 模块解析并声明 @/* 与 @db/* 路径别名 | R:code:next.config.ts,code:drizzle.config.ts | A:构建配置 | S:strict 必须开启；allowJs 为 false；exclude 掉 node_modules 与 docker
@@ -168,6 +168,7 @@ SRC-TRANSCRIPT.md[SU6L]: F:2026-10-14 多场课程合并转写，覆盖企业 AI
 0120_evolution.sql[PB8S]: F:模块四迁移：创建员工资产（画像/反思/经验）与员工汇报两张表，含类型/状态白名单、来源指针、期间唯一与部门索引 | R:code:db/migrations/meta/_journal.json,code:db/policies/093_evolution.sql,code:src/lib/employee-assets.ts,code:src/lib/employee-reports.ts | A:数据库迁移 | S:资产 evidence 必须是 jsonb 数组、正文≤8000、标题 1–120；汇报 period_end 必须≥period_start 且跨度≤366 天，同一员工同一 period_start 唯一；两表都不存交付物正文，只存统计与指针；迁移需登记 journal 且可重复执行
 0121_employee_capture_switch.sql[PB8T]: F:模块四补充迁移：为 ai_employees 增加员工级 auto_capture_success 开关，默认关闭且不改租户策略默认值 | R:code:db/migrations/0120_evolution.sql,code:db/schema/ai-employees.ts,code:src/lib/knowledge/experience/collectors.ts | A:迁移 0121 | S:只加列且默认 false；租户开关为开时全员沉淀，为关时才看员工列；员工开关只影响该员工参与的产线成功运行，失败与驳回采集不受影响；新增列随表级 DML 授权生效，无需补列级 grant；未登记 journal 会被迁移器静默跳过
 0122_mcp_outbound_approvals.sql[PS7T]: F:创建出站破坏性工具授权表，按员工+连接器+工具记录待授权/已授权/已驳回，并限制同员工同工具同时只有一条待审批与一条已授权 | R:code:db/policies/094_mcp_outbound_approvals.sql,code:src/lib/mcp/outbound-approvals.ts,code:src/lib/mcp/worker-tools.ts | A:迁移 0122 | S:employee_id/server_id 级联删除，部门也级联，但租户不设外键；不保存调用参数；status 仅 pending/approved/rejected；两个部分唯一索引避免重复申请与重复授权
+0123_team.sql[PW7S]: F:团队模块迁移：为 AI 员工增加部门/上级/值班/交接策略，为工作项增加父子链、来源与交接状态字段 | R:code:src/lib/team/org.ts,code:src/lib/team/delegation.ts,code:db/migrations/meta/_journal.json | A:迁移 0123 | S:只加列与索引，不改 RLS；manager_employee_id 禁止自指；origin/handoff_status 有枚举校验；跨部门交接由应用层拒绝，不靠数据库约束
 
 ===E:/JXF-AI/db/migrations/meta/===
 0001_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0001 应用后的完整表、列、索引与外键元数据 | R:code:db/migrations/0001_p1_org_departments.sql | A:迁移工具 | S:-
@@ -186,7 +187,7 @@ SRC-TRANSCRIPT.md[SU6L]: F:2026-10-14 多场课程合并转写，覆盖企业 AI
 0014_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0014 入库文件 OCR 模型字段结构元数据 | R:code:db/migrations/0014_ingest_files_ocr_model.sql | A:迁移工具 | S:-
 0015_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0015 共享审批字段结构元数据 | R:code:db/migrations/0015_knowledge_share_approval.sql | A:迁移工具 | S:-
 0016_snapshot.json[XD2L]: F:Drizzle 迁移快照，记录 0016 运行时表结构元数据 | R:code:db/migrations/0016_runtime_tables.sql | A:迁移工具 | S:-
-_journal.json[XV5L]: F:Drizzle 迁移日志：按顺序登记迁移 idx、tag、when 与 breakpoints | R:code:docker/migrate/entrypoint.mjs,code:db/migrations/0121_employee_capture_switch.sql,code:db/migrations/0122_mcp_outbound_approvals.sql | A:迁移工具 | S:未登记 journal 的 SQL 会被迁移器静默跳过；新迁移必须按序追加且 breakpoints=true；when 必须大于已应用记录，否则静默跳过；当前最新为 idx 122 的 0122_mcp_outbound_approvals
+_journal.json[XV5L]: F:Drizzle 迁移日志：按顺序登记迁移 idx、tag、when 与 breakpoints | R:code:docker/migrate/entrypoint.mjs,code:db/migrations/0122_mcp_outbound_approvals.sql,code:db/migrations/0123_team.sql | A:迁移工具 | S:未登记 journal 的 SQL 会被迁移器静默跳过；新迁移必须按序追加且 breakpoints=true；when 必须大于已应用记录，否则静默跳过；当前最新为 idx 123 的 0123_team
 
 ===E:/JXF-AI/db/policies/===
 001_app_functions.sql[PI9S]: F:定义 app schema 下的身份上下文函数、权限判定函数与离岗函数，并显式授予业务角色执行权限 | R:code:src/lib/db/user-context.ts,code:db/policies/002_rls_policies.sql | A:策略重放 | S:未注入 GUC 时返回空指针或空数组，fail-closed；can_read 看子树、can_write 仅本部门；离岗必须保留至少一个 L1；所有函数 revoke public 后逐个授予 jxf_app
@@ -404,6 +405,7 @@ test-skill-contracts.mjs[TG6S]: F:技能契约纯函数回归：归一与上限�
 test-skill-package.mjs[TB5S]: F:技能包纯函数回归：canonical 序列化与 checksum、包体校验、密钥/绝对路径/脚本拒绝与 JSON 往返 | R:code:src/lib/skills/package.ts | A:测试验证 | S:不连库、不发网络；篡改与非法用例先重算 checksum，确保失败来自目标规则；覆盖未知顶层字段与 promptBody 12000 字符上限
 test-evolution.mjs[TB7M]: F:模块四验收：员工资产创建/编辑/转正/归档、直接写 active 被拒、汇报聚合/提交/重复区间拒绝与审计 | R:code:src/lib/employee-assets.ts,code:src/lib/employee-reports.ts,code:src/lib/db/user-context.ts | A:进化验收 | S:使用开发租户真实 L1/L2；owner 播种、断言走 jxf_app+RLS；转正断言同时覆盖 L1 允许与无 knowledge:confirm 的 L2 拒绝；结束后按 id 清理资产、汇报、工作项与员工
 test-mcp-outbound-approval.mjs[TS7M]: F:出站破坏性工具授权回归：验证 worker 闸门落 pending 单、重复申请去重、L1 授权/驳回、授权后放行、审计与 worker 角色只读 | R:code:src/lib/mcp/worker-tools.ts,code:src/lib/mcp/outbound-approvals.ts,code:db/migrations/0122_mcp_outbound_approvals.sql | A:模块一验收 | S:依赖真实库与 L1/L2 账号；员工需先有 ai_employee_grants 才能被 L1 读取；连接器必须有 node_key；清理按 approval→employee→server 顺序删除
+test-team-handoff.mjs[TW7M]: F:团队模块领域回归：组织关系、成环拒绝、同部门交接、待审批/驳回/批准、never 直接建子项、团队树与审计 | R:code:src/lib/team/org.ts,code:src/lib/team/delegation.ts,code:db/migrations/0123_team.sql | A:团队模块验收 | S:依赖真实库与 L1 账号；L1 的 RLS 根必须注入全租户部门，否则看不到跨部门工作项；员工需同时授权到 L1 部门；清理按子项→来源→运行→员工顺序
 
 ===E:/JXF-AI/scripts/lib/===
 delivery.mjs[OR8M]: F:备份/恢复/升级/回滚共用工具，统一封装 docker compose 调用、产物路径、校验和与版本信息 | R:code:scripts/backup.mjs,code:scripts/restore.mjs,code:scripts/rollback.mjs,code:scripts/smoke.mjs,code:docker/docker-compose.yml | A:交付运维 | S:容器操作一律走 docker compose --env-file .env，不硬编码容器名；恢复默认只做影子库演练，覆盖生产必须显式 --yes；升级失败不拉起新 web/worker，回滚依赖升级前备份与旧镜像标签
@@ -1259,7 +1261,7 @@ loading.tsx[EU3T]: F:已合并档案核对路由级加载占位：页头说明�
 page.tsx[EB5T]: F:已合并档案核对路由入口：白名单守卫、筛选与分页，并用递归 CTE 跟随 merged_into_id 解析最终目标 | R:code:src/app/(app)/crm/accounts/merged/MergedArchivesClient.tsx,code:src/lib/crm/merge-archive.ts,code:src/lib/crm/merge-archive-access.ts | A:客户界面 | S:非白名单直接 notFound，不暴露页面存在；force-dynamic；withUserContext 内单连接串行取数
 
 ===E:/JXF-AI/src/lib/audit/===
-actions.ts[CG7M]: F:审计动作中文标签字典：把 audit_events.action 的英文标识映射为中文展示名，按业务域分段维护 | R:code:src/lib/audit/labels.ts,code:src/app/(app)/admin/permissions/AuditTab.tsx,code:src/app/api/audit/export/route.ts | A:审计展示 | S:只用于展示层，不改变存储值；新增动作必须补条目，否则 labels.ts 兜底为「其他操作」；已补技能、产线、定时任务、员工资产/汇报与出站工具授权 approved/rejected 标签
+actions.ts[CG7M]: F:审计动作中文标签字典：把 audit_events.action 的英文标识映射为中文展示名，按业务域分段维护 | R:code:src/lib/audit/labels.ts,code:src/app/(app)/admin/permissions/AuditTab.tsx,code:src/app/api/audit/export/route.ts | A:审计展示 | S:只用于展示层，不改变存储值；新增动作必须补条目，否则 labels.ts 兜底为「其他操作」；已补技能、产线、定时任务、员工资产/汇报、出站工具授权与团队组织/交接标签
 labels.ts[CG7T]: F:审计展示层翻译函数：动作与目标类型查字典兜底，并把能力、授权域与范围类型转成中文 | R:code:src/lib/audit/actions.ts,code:src/lib/audit/targets.ts,code:src/app/(app)/admin/permissions/AuditTab.tsx | A:审计展示 | S:字典未命中时动作返回「其他操作」、目标类型返回「其他对象」，target_type 为空返回「—」；原始英文标识由调用方放进 title，界面不再直接暴露
 targets.ts[CG7T]: F:审计目标类型中文标签字典：覆盖 audit_events.target_type 的实际取值 | R:code:src/lib/audit/labels.ts | A:审计展示 | S:只影响展示，target_type 仍保存英文标识；仅收录数据库实际出现的值，新增对象类型需同步补条目，否则界面回落「其他对象」
 
@@ -1290,3 +1292,7 @@ page.tsx[EU5T]: F:我的通知页：读取本人最近 50 条站内通知与未�
 ===E:/JXF-AI/src/lib/contracts/===
 tools.ts[CG6T]: F:MCP 对外工具契约：定义 ToolRef、风险/健康枚举与 allow/deny/require_approval 策略类型，供 Skill 与自动化只读消费 | R:code:src/lib/mcp/catalog.ts,code:src/lib/mcp/policy.ts | A:模块契约 | S:只放类型与函数签名，不落实现；实现分别在 catalog.ts 与 policy.ts；require_approval 仅为出站审批预留，当前执行路径不会返回
 skills.ts[CG6T]: F:技能对外执行契约：定义 SkillResult、错误码与 executeSkill 签名，供自动化与 CRM 消费 | R:code:src/lib/skills/contract.ts | A:模块契约 | S:只放类型与函数签名，不落实现；错误码固定为 input_invalid/output_invalid/timeout/model_error/tool_denied；实现后续落在 executor.ts
+
+===E:/JXF-AI/src/lib/team/===
+delegation.ts[DW7L]: F:团队交接领域服务：校验同部门与上下级/平级关系，按 review_policy 落待审批或直接建子项，并复用运行时入队 | R:code:src/lib/team/org.ts,code:src/lib/work-items.ts,code:src/lib/runtime/accept.ts,code:db/migrations/0123_team.sql | A:团队模块 | S:第一版只允许同部门；risk_based 无风险元数据时保守按 always；权限为 L1/L2/原派发人；子项 department 必须继承来源部门，工作项 RLS 才会放行；创建子项不走 assignWork，避免原派发人是 L3 时被 L1/L2 限制挡住
+org.ts[DW7M]: F:团队组织领域服务：维护 AI 员工部门/上级/值班/交接策略，做自指与成环校验，并输出按授权过滤的只读团队树 | R:code:db/migrations/0123_team.sql,code:src/lib/ai-employees.ts,code:src/lib/permissions/guard.ts,code:db/policies/020_ai_employee_visibility.sql | A:团队模块 | S:组织维护仅 L1；团队树只含 RLS 可见员工，上级不可见时节点成为根，不做权限放大；部门与上级必须对当前用户可见；值班时段必须成对且格式 HH:MM

@@ -42,6 +42,7 @@
     "test:mcp-outbound": "node --env-file=.env --import tsx scripts/test-mcp-outbound-approval.mjs",
     "test:pipelines": "node --env-file=.env --import tsx scripts/test-pipelines.mjs",
     "test:evolution": "node --env-file=.env --import tsx scripts/test-evolution.mjs",
+    "test:team-handoff": "node --env-file=.env --import tsx scripts/test-team-handoff.mjs",
     "test:notifications": "node --env-file=.env --import tsx scripts/test-notifications.mjs",
     "test:metrics": "node --env-file=.env scripts/test-metrics.mjs",
     "test:skills": "node --env-file=.env --import tsx scripts/test-skills.mjs",

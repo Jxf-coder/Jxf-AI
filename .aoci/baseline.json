@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-03T02:27:02Z",
+  "updated_at": "2026-12-03T03:07:47Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "34fa58eae0a1167a2c2ecbb50e9bfd94a04b0f553d30a60bf8f47b22972fe2fc",
-      "size": 462265,
-      "normalized_sha256": "34fa58eae0a1167a2c2ecbb50e9bfd94a04b0f553d30a60bf8f47b22972fe2fc"
+      "sha256": "3cb36cf3b72f0d974ca24b6d8296ef228e660a1fa6dda56749c75e940464579f",
+      "size": 464322,
+      "normalized_sha256": "3cb36cf3b72f0d974ca24b6d8296ef228e660a1fa6dda56749c75e940464579f"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -962,6 +962,12 @@
       "size": 2343,
       "normalized_sha256": "d34363d55c5656f593f9c9ec9d0a452cbe828ae8ab8ab40c17b34c6598a97535"
     },
+    "db/migrations/0123_team.sql": {
+      "role": "index",
+      "sha256": "f96e7fd0d356c36d03c23bbc2bff9dd5048b4c642805a5323c29adace4039d8a",
+      "size": 4431,
+      "normalized_sha256": "f96e7fd0d356c36d03c23bbc2bff9dd5048b4c642805a5323c29adace4039d8a"
+    },
     "db/migrations/meta/0001_snapshot.json": {
       "role": "index",
       "sha256": "b43b8b347200a1fd70721cd4718b8cdbd08217428b186389ba78cec50d96a7df",
@@ -1060,9 +1066,9 @@
     },
     "db/migrations/meta/_journal.json": {
       "role": "index",
-      "sha256": "a812633c5d36dca9d567f1666548fbebab2f399f38a0a13bd56635feab331704",
-      "size": 18095,
-      "normalized_sha256": "a812633c5d36dca9d567f1666548fbebab2f399f38a0a13bd56635feab331704"
+      "sha256": "603535a59adac78316c041dd4260fca62396a361e57db1e1018af01868ea5a83",
+      "size": 18229,
+      "normalized_sha256": "603535a59adac78316c041dd4260fca62396a361e57db1e1018af01868ea5a83"
     },
     "db/ops/aoci-evidence-visibility.sql": {
       "role": "index",
@@ -1894,9 +1900,9 @@
     },
     "package.json": {
       "role": "index",
-      "sha256": "b9093e1ae9308fce7490bcb0a81de4191baa891fb432349a44944c56dda0b7a1",
-      "size": 6421,
-      "normalized_sha256": "b9093e1ae9308fce7490bcb0a81de4191baa891fb432349a44944c56dda0b7a1"
+      "sha256": "16b0c3069c2c01cbaac262943557e59b52577b05b3a135cde47fd7644171521b",
+      "size": 6513,
+      "normalized_sha256": "16b0c3069c2c01cbaac262943557e59b52577b05b3a135cde47fd7644171521b"
     },
     "playwright.config.ts": {
       "role": "index",
@@ -2209,6 +2215,12 @@
       "sha256": "acca03795c2a4132f1ea463202d7ae46e1dd9076d04a38d9b4f0b28aca195db5",
       "size": 20126,
       "normalized_sha256": "acca03795c2a4132f1ea463202d7ae46e1dd9076d04a38d9b4f0b28aca195db5"
+    },
+    "scripts/test-team-handoff.mjs": {
+      "role": "index",
+      "sha256": "e0c869349bb1d38ed3d6b4d8d194d876cb37002f29d19ccc499ebfd06ba342e2",
+      "size": 14511,
+      "normalized_sha256": "e0c869349bb1d38ed3d6b4d8d194d876cb37002f29d19ccc499ebfd06ba342e2"
     },
     "scripts/test-team-permission-view.mjs": {
       "role": "index",
@@ -4714,9 +4726,9 @@
     },
     "src/lib/audit/actions.ts": {
       "role": "index",
-      "sha256": "e091b18675cbada4a7226e20c2064d2620c948e49b534e73bd350c674acc5b4f",
-      "size": 16973,
-      "normalized_sha256": "e091b18675cbada4a7226e20c2064d2620c948e49b534e73bd350c674acc5b4f"
+      "sha256": "73491e0141bd92b7ea035618dd21580777fb32850e7a673303a9c3d62bd3a909",
+      "size": 17184,
+      "normalized_sha256": "73491e0141bd92b7ea035618dd21580777fb32850e7a673303a9c3d62bd3a909"
     },
     "src/lib/audit/labels.ts": {
       "role": "index",
@@ -5875,6 +5887,18 @@
       "sha256": "a1b9b06e988753823e45d1f0a2f4b4e71d3829dcbad741c2f7417483c844c58c",
       "size": 4630,
       "normalized_sha256": "a1b9b06e988753823e45d1f0a2f4b4e71d3829dcbad741c2f7417483c844c58c"
+    },
+    "src/lib/team/delegation.ts": {
+      "role": "index",
+      "sha256": "8951a795197a94ae7f078a920fd4f05b35380af85400f86317ba0c42f92a75d1",
+      "size": 16165,
+      "normalized_sha256": "8951a795197a94ae7f078a920fd4f05b35380af85400f86317ba0c42f92a75d1"
+    },
+    "src/lib/team/org.ts": {
+      "role": "index",
+      "sha256": "4774c8dbfd7bfc86b995f9c421b6778ad169c21af1e3ef8ad184b85783f5c387",
+      "size": 11194,
+      "normalized_sha256": "4774c8dbfd7bfc86b995f9c421b6778ad169c21af1e3ef8ad184b85783f5c387"
     },
     "src/lib/work-items.ts": {
       "role": "index",
