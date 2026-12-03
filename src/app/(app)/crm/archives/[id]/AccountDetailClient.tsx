@@ -24,6 +24,7 @@ import { normalizeSocialLinks, type SocialLink } from "@/lib/crm/social-links";
 import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton, SkeletonGroup } from "@/components/ui/skeleton";
 import { Tabs } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
@@ -102,6 +103,8 @@ import type { DedupField, DedupWarning } from "@/lib/crm/dedup";
 import type { MailAccountOption, MailMessageDetail } from "@/lib/mail/types";
 
 import {
+  checkAccountDedup,
+  checkContactDedup,
   claimAccount,
   createContact,
   createInteraction,
@@ -117,7 +120,7 @@ import {
 import { deleteAccountDocument } from "./documents-actions";
 import { extractInquiryFromMails } from "./inquiry-actions";
 import { loadAccountInteractions, type InteractionLogRow } from "./interaction-actions";
-import { loadMergePreview } from "./merge-actions";
+import { loadMergePreview, searchMergeCandidates } from "./merge-actions";
 import { shareAccountRead, unshareAccountRead } from "./share-actions";
 import { openMailMessage } from "../../mail/actions";
 
@@ -851,12 +854,32 @@ export function AccountDetailClient({
   const [mergeLoading, setMergeLoading] = useState(false);
   const [mergeError, setMergeError] = useState("");
   const [mergeReason, setMergeReason] = useState("");
+  /** 对比客户远程检索：null 表示沿用页面初始候选，数组表示服务端搜索结果 */
+  const [mergeSearchResults, setMergeSearchResults] = useState<MergeCandidate[] | null>(null);
+  const [mergeSearching, setMergeSearching] = useState(false);
+  /** 已选中的对比客户：远程结果替换候选后仍能正确回显名称与编号 */
+  const [mergeSelectedCandidate, setMergeSelectedCandidate] = useState<MergeCandidate | null>(null);
+  const mergeSearchSeq = useRef(0);
+  const mergeSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 卸载时清掉对比客户搜索的防抖定时器
+  useEffect(
+    () => () => {
+      if (mergeSearchTimer.current) {
+        clearTimeout(mergeSearchTimer.current);
+      }
+    },
+    [],
+  );
   /** 编辑抽屉内的保存校验提示（抽屉盖住页面级提示，需就地提示） */
   const [editError, setEditError] = useState("");
   /** 查重硬拦截：命中的字段与文案，字段标红并阻断保存 */
   const [editBlocked, setEditBlocked] = useState<{ field: DedupField; message: string } | null>(
     null,
   );
+  /** 失焦早检：正在校验的字段与已校验值，避免同值重复请求 */
+  const [editChecking, setEditChecking] = useState<"email" | "phone" | null>(null);
+  const editCheckSeq = useRef(0);
+  const editCheckedRef = useRef<Record<string, string>>({});
   /** 查重强提醒：确认后带 confirmWarnings 重新提交 */
   const [editWarning, setEditWarning] = useState<{
     fields: Record<string, string>;
@@ -868,6 +891,10 @@ export function AccountDetailClient({
     field: DedupField;
     message: string;
   } | null>(null);
+  /** 联系人失焦早检：正在校验的字段与已校验值 */
+  const [contactChecking, setContactChecking] = useState<DedupField | null>(null);
+  const contactCheckSeq = useRef(0);
+  const contactCheckedRef = useRef<Record<string, string>>({});
   const [contactWarning, setContactWarning] = useState<{
     payload: Parameters<typeof createContact>[0];
     contactId: string | null;
@@ -898,6 +925,16 @@ export function AccountDetailClient({
   const mergeAutoFilledCount = mergeRows.filter(
     (row) => defaultMergeChoice(row.mainValue, row.mergedValue) === "source",
   ).length;
+  // 远程搜索结果替换候选后，把已选客户补回列表，避免触发器回退成显示 UUID
+  const mergeCandidatesForSelect = (() => {
+    const base = (mergeSearchResults ?? mergeCandidates).filter(
+      (candidate) => candidate.id !== account.id,
+    );
+    if (mergeSelectedCandidate && !base.some((item) => item.id === mergeSelectedCandidate.id)) {
+      return [mergeSelectedCandidate, ...base];
+    }
+    return base;
+  })();
 
   /** 合并对比里把字典编码翻成中文，避免业务员看到 rg_us 这类编码 */
   function mergeValueLabel(key: string, value: string): string {
@@ -1124,6 +1161,49 @@ export function AccountDetailClient({
     }
   }
 
+  /** 失焦早检：只提前发现档案邮箱 / 电话的硬拦截，保存时仍会走完整查重 */
+  function checkEditField(field: "email" | "phone", value: string, valid: boolean) {
+    const trimmed = value.trim();
+    const currentValue = (field === "email" ? account.email : account.phone) ?? "";
+    if (
+      !valid ||
+      !trimmed ||
+      trimmed === currentValue ||
+      editCheckedRef.current[field] === trimmed
+    ) {
+      return;
+    }
+    if (field === "phone" && trimmed.replace(/[^0-9]/g, "").length < 5) {
+      return;
+    }
+    const seq = ++editCheckSeq.current;
+    setEditChecking(field);
+    void (async () => {
+      const result = await checkAccountDedup(
+        field === "email"
+          ? { accountId: account.id, email: trimmed }
+          : { accountId: account.id, phone: trimmed },
+      );
+      if (seq !== editCheckSeq.current) {
+        return;
+      }
+      setEditChecking(null);
+      // 值在请求返回前已改掉时丢弃结果，避免旧值命中覆盖新输入
+      const inputElement = document.getElementById(`account-edit-${field}`);
+      if (inputElement instanceof HTMLInputElement && inputElement.value.trim() !== trimmed) {
+        return;
+      }
+      if (!result.ok) {
+        return;
+      }
+      editCheckedRef.current[field] = trimmed;
+      if (result.block) {
+        setEditBlocked({ field: result.block.field, message: result.block.message });
+        setEditError(result.block.message);
+      }
+    })();
+  }
+
   function submitEdit(
     fields: Record<string, string>,
     socialLinks: SocialLink[],
@@ -1213,6 +1293,61 @@ export function AccountDetailClient({
       setContactBlocked(null);
       setContactError("");
     }
+  }
+
+  /** 联系人失焦早检：邮箱 / 电话 / 手机 / WhatsApp 硬拦截，含同档案邮箱重复 */
+  function checkContactField(field: DedupField, value: string, valid: boolean) {
+    const trimmed = value.trim();
+    if (!valid || !trimmed) {
+      return;
+    }
+    if (field !== "email" && trimmed.replace(/[^0-9]/g, "").length < 5) {
+      return;
+    }
+    const currentValue =
+      (field === "email"
+        ? contactEditing?.email
+        : field === "phone"
+          ? contactEditing?.phone
+          : field === "mobile"
+            ? contactEditing?.mobile
+            : contactEditing?.whatsapp) ?? "";
+    if (trimmed === currentValue) {
+      return;
+    }
+    const cacheKey = `${contactEditing?.id ?? "new"}:${field}`;
+    if (contactCheckedRef.current[cacheKey] === trimmed) {
+      return;
+    }
+    const seq = ++contactCheckSeq.current;
+    setContactChecking(field);
+    void (async () => {
+      const result = await checkContactDedup({
+        accountId: account.id,
+        contactId: contactEditing?.id,
+        ...(field === "email" ? { email: trimmed } : {}),
+        ...(field === "phone" ? { phone: trimmed } : {}),
+        ...(field === "mobile" ? { mobile: trimmed } : {}),
+        ...(field === "whatsapp" ? { whatsapp: trimmed } : {}),
+      });
+      if (seq !== contactCheckSeq.current) {
+        return;
+      }
+      setContactChecking(null);
+      // 值在请求返回前已改掉时丢弃结果，避免旧值命中覆盖新输入
+      const inputElement = document.getElementById(`contact-${field}`);
+      if (inputElement instanceof HTMLInputElement && inputElement.value.trim() !== trimmed) {
+        return;
+      }
+      if (!result.ok) {
+        return;
+      }
+      contactCheckedRef.current[cacheKey] = trimmed;
+      if (result.block) {
+        setContactBlocked({ field: result.block.field, message: result.block.message });
+        setContactError(result.block.message);
+      }
+    })();
   }
 
   function submitContact(
@@ -1552,12 +1687,62 @@ export function AccountDetailClient({
     setMergeError("");
     setMergeReason("");
     setMergeLoading(false);
+    if (mergeSearchTimer.current) {
+      clearTimeout(mergeSearchTimer.current);
+      mergeSearchTimer.current = null;
+    }
+    mergeSearchSeq.current += 1;
+    setMergeSearchResults(null);
+    setMergeSearching(false);
+    setMergeSelectedCandidate(null);
     setMergeOpen(true);
+  }
+
+  /** 对比客户远程检索：输入后防抖查服务端，不再受页面初始 100 条候选限制 */
+  function handleMergeSearch(keyword: string) {
+    if (mergeSearchTimer.current) {
+      clearTimeout(mergeSearchTimer.current);
+      mergeSearchTimer.current = null;
+    }
+    const query = keyword.trim();
+    if (!query) {
+      mergeSearchSeq.current += 1;
+      setMergeSearching(false);
+      setMergeSearchResults(null);
+      return;
+    }
+    setMergeSearching(true);
+    const seq = ++mergeSearchSeq.current;
+    mergeSearchTimer.current = setTimeout(() => {
+      void (async () => {
+        const result = await searchMergeCandidates({ accountId: account.id, keyword: query });
+        if (seq !== mergeSearchSeq.current) {
+          return;
+        }
+        setMergeSearching(false);
+        if (!result.ok) {
+          setMergeSearchResults([]);
+          setMergeError(result.message);
+          return;
+        }
+        setMergeError("");
+        setMergeSearchResults(
+          result.candidates.map((candidate) => ({
+            id: candidate.id,
+            code: candidate.code,
+            name: candidate.name,
+          })),
+        );
+      })();
+    }, 250);
   }
 
   /** 选择对比客户后拉取双方字段快照，并按「主档案为空则自动采用被合并档案」生成默认选择 */
   async function handleMergeCandidateChange(value: string) {
     setMergeCandidateId(value);
+    setMergeSelectedCandidate(
+      value ? mergeCandidatesForSelect.find((candidate) => candidate.id === value) ?? null : null,
+    );
     setMergeSwapped(false);
     setMergeComparison(null);
     setMergeChoices({});
@@ -1758,6 +1943,8 @@ export function AccountDetailClient({
               onClick={() => {
                 setEditing(true);
                 setEditError("");
+                setEditChecking(null);
+                editCheckedRef.current = {};
               }}
               disabled={pending}
             >
@@ -1925,7 +2112,13 @@ export function AccountDetailClient({
 
                   return (
                     <label key={field.name} className={field.wide ? "sm:col-span-2" : undefined}>
-                      <span className={fieldLabel}>{field.label}</span>
+                      <span className={fieldLabel}>
+                        {field.label}
+                        {(field.name === "email" || field.name === "phone") &&
+                        editChecking === field.name ? (
+                          <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+                        ) : null}
+                      </span>
                       {field.name === "grade" ? (
                         <Select
                           name="grade"
@@ -1977,7 +2170,20 @@ export function AccountDetailClient({
                           }
                           className={editFieldInvalid ? `${input} ${inputInvalid}` : input}
                           aria-invalid={editFieldInvalid || undefined}
-                          onInput={() => clearEditBlock(String(field.name))}
+                          onInput={() => {
+                            clearEditBlock(String(field.name));
+                            editCheckedRef.current[String(field.name)] = "";
+                          }}
+                          onBlur={
+                            field.name === "email" || field.name === "phone"
+                              ? (event) =>
+                                  checkEditField(
+                                    field.name as "email" | "phone",
+                                    event.currentTarget.value,
+                                    event.currentTarget.checkValidity(),
+                                  )
+                              : undefined
+                          }
                         />
                       )}
                     </label>
@@ -2083,6 +2289,8 @@ export function AccountDetailClient({
                           className={btnGhost}
                           onClick={() => {
                             setContactEditing(null);
+                            setContactChecking(null);
+                            contactCheckedRef.current = {};
                             setContactOpen(true);
                           }}
                         >
@@ -2131,6 +2339,8 @@ export function AccountDetailClient({
                                 className="text-[12px] text-zinc-500 transition-colors hover:text-apple-blue hover:underline disabled:opacity-40"
                                 onClick={() => {
                                   setContactEditing(contact);
+                                  setContactChecking(null);
+                                  contactCheckedRef.current = {};
                                   setContactOpen(true);
                                 }}
                                 disabled={pending}
@@ -2360,7 +2570,12 @@ export function AccountDetailClient({
                 />
               </label>
               <label>
-                <span className={fieldLabel}>手机</span>
+                <span className={fieldLabel}>
+                  手机
+                  {contactChecking === "mobile" ? (
+                    <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+                  ) : null}
+                </span>
                 <input
                   id="contact-mobile"
                   name="mobile"
@@ -2368,11 +2583,20 @@ export function AccountDetailClient({
                   defaultValue={contactEditing?.mobile ?? ""}
                   className={contactBlocked?.field === "mobile" ? `${input} ${inputInvalid}` : input}
                   aria-invalid={contactBlocked?.field === "mobile" || undefined}
-                  onInput={() => clearContactBlock("mobile")}
+                  onInput={() => {
+                    clearContactBlock("mobile");
+                    contactCheckedRef.current = {};
+                  }}
+                  onBlur={(event) => checkContactField("mobile", event.currentTarget.value, true)}
                 />
               </label>
               <label>
-                <span className={fieldLabel}>邮箱</span>
+                <span className={fieldLabel}>
+                  邮箱
+                  {contactChecking === "email" ? (
+                    <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+                  ) : null}
+                </span>
                 <input
                   id="contact-email"
                   name="contactEmail"
@@ -2381,11 +2605,22 @@ export function AccountDetailClient({
                   defaultValue={contactEditing?.email ?? ""}
                   className={contactBlocked?.field === "email" ? `${input} ${inputInvalid}` : input}
                   aria-invalid={contactBlocked?.field === "email" || undefined}
-                  onInput={() => clearContactBlock("email")}
+                  onInput={() => {
+                    clearContactBlock("email");
+                    contactCheckedRef.current = {};
+                  }}
+                  onBlur={(event) =>
+                    checkContactField("email", event.currentTarget.value, event.currentTarget.checkValidity())
+                  }
                 />
               </label>
               <label>
-                <span className={fieldLabel}>电话</span>
+                <span className={fieldLabel}>
+                  电话
+                  {contactChecking === "phone" ? (
+                    <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+                  ) : null}
+                </span>
                 <input
                   id="contact-phone"
                   name="phone"
@@ -2393,7 +2628,11 @@ export function AccountDetailClient({
                   defaultValue={contactEditing?.phone ?? ""}
                   className={contactBlocked?.field === "phone" ? `${input} ${inputInvalid}` : input}
                   aria-invalid={contactBlocked?.field === "phone" || undefined}
-                  onInput={() => clearContactBlock("phone")}
+                  onInput={() => {
+                    clearContactBlock("phone");
+                    contactCheckedRef.current = {};
+                  }}
+                  onBlur={(event) => checkContactField("phone", event.currentTarget.value, true)}
                 />
               </label>
               <label>
@@ -2406,7 +2645,12 @@ export function AccountDetailClient({
                 />
               </label>
               <label>
-                <span className={fieldLabel}>WhatsApp</span>
+                <span className={fieldLabel}>
+                  WhatsApp
+                  {contactChecking === "whatsapp" ? (
+                    <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+                  ) : null}
+                </span>
                 <input
                   id="contact-whatsapp"
                   name="whatsapp"
@@ -2416,7 +2660,11 @@ export function AccountDetailClient({
                     contactBlocked?.field === "whatsapp" ? `${input} ${inputInvalid}` : input
                   }
                   aria-invalid={contactBlocked?.field === "whatsapp" || undefined}
-                  onInput={() => clearContactBlock("whatsapp")}
+                  onInput={() => {
+                    clearContactBlock("whatsapp");
+                    contactCheckedRef.current = {};
+                  }}
+                  onBlur={(event) => checkContactField("whatsapp", event.currentTarget.value, true)}
                 />
               </label>
               <label className="flex items-start gap-2 sm:col-span-2">
@@ -3819,21 +4067,26 @@ export function AccountDetailClient({
         <div className="space-y-4">
           <label className="block">
             <span className={fieldLabel}>对比客户 *</span>
-            <Select
+            <SearchableSelect
               className="w-full"
+              ariaLabel="对比客户"
+              placeholder="请选择另一个客户"
+              searchPlaceholder="搜索客户名称或编号"
+              emptyOptionLabel="请选择另一个客户"
+              emptyText="没有匹配的客户"
+              emptyOptionsText="暂无可合并的客户"
               value={mergeCandidateId}
               onValueChange={(value) => {
                 void handleMergeCandidateChange(value);
               }}
-              options={[
-                { value: "", label: "请选择另一个客户" },
-                ...mergeCandidates
-                  .filter((candidate) => candidate.id !== account.id)
-                  .map((candidate) => ({
-                    value: candidate.id,
-                    label: `${candidate.name}（${candidate.code}）`,
-                  })),
-              ]}
+              onSearchChange={handleMergeSearch}
+              loading={mergeSearching}
+              filterLocally={mergeSearchResults === null}
+              options={mergeCandidatesForSelect.map((candidate) => ({
+                value: candidate.id,
+                label: `${candidate.name}（${candidate.code}）`,
+                keywords: [candidate.code],
+              }))}
             />
             <span className={meta}>
               选中后会读取双方档案做字段对比；此时尚未写入任何数据。

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { useEffect, useState, useTransition, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type ChangeEvent } from "react";
 
 import { ChevronDown, SlidersHorizontal } from "lucide-react";
 
@@ -48,6 +48,7 @@ import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
 import { normalizeSocialLinks } from "@/lib/crm/social-links";
 
 import {
+  checkAccountDedup,
   commitAccountImport,
   createAccount,
   previewAccountImport,
@@ -231,6 +232,10 @@ export function ArchivesClient({
     input: Parameters<typeof createAccount>[0];
     warnings: DedupWarning[];
   } | null>(null);
+  /** 失焦早检：正在校验的字段与已校验值，避免同值重复请求 */
+  const [createChecking, setCreateChecking] = useState<"email" | "phone" | null>(null);
+  const createCheckSeq = useRef(0);
+  const createCheckedRef = useRef<{ email: string; phone: string }>({ email: "", phone: "" });
   /** 导入前确认：列出将被跳过的重复行 */
   const [importConfirm, setImportConfirm] = useState<ImportPreview | null>(null);
 
@@ -446,6 +451,41 @@ export function ArchivesClient({
     }
   }
 
+  /** 失焦早检：只提前发现硬拦截，保存时仍会走完整查重 */
+  function checkCreateField(field: "email" | "phone", value: string, valid: boolean) {
+    const trimmed = value.trim();
+    if (!valid || !trimmed || createCheckedRef.current[field] === trimmed) {
+      return;
+    }
+    if (field === "phone" && trimmed.replace(/[^0-9]/g, "").length < 5) {
+      return;
+    }
+    const seq = ++createCheckSeq.current;
+    setCreateChecking(field);
+    void (async () => {
+      const result = await checkAccountDedup(
+        field === "email" ? { email: trimmed } : { phone: trimmed },
+      );
+      if (seq !== createCheckSeq.current) {
+        return;
+      }
+      setCreateChecking(null);
+      // 值在请求返回前已改掉时丢弃结果，避免旧值命中覆盖新输入
+      const inputElement = document.getElementById(`archive-create-${field}`);
+      if (inputElement instanceof HTMLInputElement && inputElement.value.trim() !== trimmed) {
+        return;
+      }
+      if (!result.ok) {
+        return;
+      }
+      createCheckedRef.current[field] = trimmed;
+      if (result.block) {
+        setCreateBlocked({ field: result.block.field, message: result.block.message });
+        setCreateError(result.block.message);
+      }
+    })();
+  }
+
   function submitCreate(payload: Parameters<typeof createAccount>[0], confirmWarnings: boolean) {
     startTransition(async () => {
       const result = await createAccount({ ...payload, confirmWarnings });
@@ -586,6 +626,8 @@ export function ArchivesClient({
               className={btnBlue}
               onClick={() => {
                 setCreateError("");
+                setCreateChecking(null);
+                createCheckedRef.current = { email: "", phone: "" };
                 setCreateOpen(true);
               }}
             >
@@ -1067,7 +1109,12 @@ export function ArchivesClient({
             )}
           </label>
           <label>
-            <span className={fieldLabel}>电子邮箱 *</span>
+            <span className={fieldLabel}>
+              电子邮箱 *
+              {createChecking === "email" ? (
+                <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+              ) : null}
+            </span>
             <input
               id="archive-create-email"
               name="email"
@@ -1076,7 +1123,13 @@ export function ArchivesClient({
               maxLength={120}
               className={createBlocked?.field === "email" ? `${input} ${inputInvalid}` : input}
               aria-invalid={createBlocked?.field === "email" || undefined}
-              onInput={() => clearCreateBlock("email")}
+              onInput={() => {
+                clearCreateBlock("email");
+                createCheckedRef.current.email = "";
+              }}
+              onBlur={(event) =>
+                checkCreateField("email", event.currentTarget.value, event.currentTarget.checkValidity())
+              }
             />
           </label>
           <label>
@@ -1130,7 +1183,12 @@ export function ArchivesClient({
             />
           </div>
           <label>
-            <span className={fieldLabel}>电话</span>
+            <span className={fieldLabel}>
+              电话
+              {createChecking === "phone" ? (
+                <span className="ml-1 font-normal text-zinc-400">校验中…</span>
+              ) : null}
+            </span>
             <input
               id="archive-create-phone"
               name="phone"
@@ -1138,7 +1196,11 @@ export function ArchivesClient({
               maxLength={60}
               className={createBlocked?.field === "phone" ? `${input} ${inputInvalid}` : input}
               aria-invalid={createBlocked?.field === "phone" || undefined}
-              onInput={() => clearCreateBlock("phone")}
+              onInput={() => {
+                clearCreateBlock("phone");
+                createCheckedRef.current.phone = "";
+              }}
+              onBlur={(event) => checkCreateField("phone", event.currentTarget.value, true)}
               placeholder="座机 / 手机，可含区号、分机、空格或短横线"
             />
           </label>

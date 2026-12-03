@@ -31,3 +31,25 @@ export function privateAccountScopeSql(alias: string, tenantParam: string): stri
           )
         )`;
 }
+
+/**
+ * 写邮件侧边栏的客户范围：
+ *
+ * - L1 是租户根角色，可检索当前租户全部在用客户（含公海与同事私海），
+ *   仍由 crm_accounts 的 RLS 与 crm:read 权限键收口；
+ * - 其他等级沿用 privateAccountScopeSql（本人私海 + 明确共享）。
+ *
+ * 与 privateAccountScopeSql 分开，避免影响其他调用点对隐私范围的既有约定。
+ */
+export function composeAccountScopeSql(
+  alias: string,
+  tenantParam: string,
+  accessLevel: string | null | undefined,
+): string {
+  if (accessLevel === "L1") {
+    return `${alias}.tenant_id = ${tenantParam}
+        and ${alias}.archived_at is null
+        and ${alias}.merged_into_id is null`;
+  }
+  return privateAccountScopeSql(alias, tenantParam);
+}

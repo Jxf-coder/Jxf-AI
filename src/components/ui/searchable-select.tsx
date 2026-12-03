@@ -25,6 +25,12 @@ interface SearchableSelectBaseProps {
   searchPlaceholder?: string;
   className?: string;
   disabled?: boolean;
+  /** 远程检索回调：传入后输入变化会回调关键词，由调用方替换 options */
+  onSearchChange?: (keyword: string) => void;
+  /** 远程检索中：浮层顶部显示加载提示 */
+  loading?: boolean;
+  /** 是否在本地再过滤一次；远程模式通常传 false，避免对服务端结果二次裁剪 */
+  filterLocally?: boolean;
   /**
    * 兼容旧调用点保留的字段：控件规格统一（36px / 白底 / 描边 / 12px 圆角）后
    * 三种外观已合并为同一实现，取值不再影响尺寸与配色。
@@ -82,6 +88,8 @@ export function SearchableSelect(props: SearchableSelectProps) {
     searchPlaceholder = "搜索…",
     className,
     disabled = false,
+    loading = false,
+    filterLocally = true,
   } = props;
   const multiple = props.multiple === true;
   const accessibleName = ariaLabel ?? label ?? placeholder;
@@ -119,6 +127,9 @@ export function SearchableSelect(props: SearchableSelectProps) {
   const optionValues = useMemo(() => new Set(options.map((option) => option.value)), [options]);
 
   const filtered = useMemo(() => {
+    if (!filterLocally) {
+      return options;
+    }
     const query = keyword.trim().toLowerCase();
     if (!query) {
       return options;
@@ -132,7 +143,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
       }
       return (option.keywords ?? []).some((word) => word.toLowerCase().includes(query));
     });
-  }, [options, keyword]);
+  }, [options, keyword, filterLocally]);
 
   function setValues(next: string[]) {
     setInnerValues(next);
@@ -165,6 +176,7 @@ export function SearchableSelect(props: SearchableSelectProps) {
 
   function openPanel() {
     setKeyword("");
+    props.onSearchChange?.("");
     openPanelBase();
   }
 
@@ -188,7 +200,11 @@ export function SearchableSelect(props: SearchableSelectProps) {
             <div className="p-1">
               <input
                 value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setKeyword(next);
+                  props.onSearchChange?.(next);
+                }}
                 maxLength={40}
                 autoFocus
                 placeholder={searchPlaceholder}
@@ -209,10 +225,15 @@ export function SearchableSelect(props: SearchableSelectProps) {
                   <span className="min-w-0 flex-1 truncate">{props.emptyOptionLabel}</span>
                 </button>
               ) : null}
+              {loading ? (
+                <p className="px-2 py-2 text-[11.5px] text-zinc-400">正在搜索…</p>
+              ) : null}
               {filtered.length === 0 ? (
-                <p className="px-2 py-3 text-[11.5px] text-zinc-400">
-                  {options.length === 0 ? emptyOptionsText : emptyText}
-                </p>
+                loading ? null : (
+                  <p className="px-2 py-3 text-[11.5px] text-zinc-400">
+                    {options.length === 0 ? emptyOptionsText : emptyText}
+                  </p>
+                )
               ) : (
                 filtered.map((option) => {
                   const checked = multiple ? values.includes(option.value) : option.value === current;

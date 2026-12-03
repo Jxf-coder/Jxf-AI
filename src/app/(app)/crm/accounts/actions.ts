@@ -52,6 +52,10 @@ export interface DedupAwareFailure {
 export type AccountActionResult =
   | { ok: true; message: string }
   | ({ ok: false; message: string } & DedupAwareFailure);
+/** 表单失焦早检结果：只回硬拦截，强提醒仍由保存时的完整校验负责 */
+export type DedupCheckResult =
+  | { ok: true; block: { field: DedupField; message: string } | null }
+  | { ok: false; message: string };
 /** 新建联系人会回传 id，供邮件认领等场景直接选中新联系人 */
 export type ContactActionResult =
   | { ok: true; message: string; contactId: string }
@@ -88,6 +92,54 @@ function normalizeName(value: string): string {
     .toLowerCase()
     .replace(/[\s\u3000]+/g, "")
     .replace(/[()（）【】\[\]·.,，。\-_/\\]/g, "");
+}
+
+/**
+ * 档案邮箱变更时，若主联系人邮箱仍是档案旧邮箱（由档案带出），需要同步；
+ * 同步前按联系人作用域再查一次，命中硬拦截则整次保存中止。
+ * 编辑提交与表单早检共用，避免两处规则分叉。
+ */
+async function probePrimaryContactEmail(
+  client: PoolClient,
+  input: { accountId: string; oldEmail: string; newEmail: string },
+): Promise<{
+  block: { field: DedupField; message: string } | null;
+  warnings: DedupWarning[];
+  primary: { id: string; from: string; to: string } | null;
+}> {
+  const oldEmailNorm = normalizeDedupEmail(input.oldEmail);
+  const newEmailNorm = normalizeDedupEmail(input.newEmail);
+  if (!newEmailNorm || newEmailNorm === oldEmailNorm) {
+    return { block: null, warnings: [], primary: null };
+  }
+
+  const primary = await client.query<{ id: string; email: string | null }>(
+    `select id, email
+       from crm_contacts
+      where account_id = $1 and is_primary
+      order by created_at asc, id asc
+      limit 1`,
+    [input.accountId],
+  );
+  const primaryRow = primary.rows[0];
+  if (!primaryRow || normalizeDedupEmail(primaryRow.email) !== oldEmailNorm) {
+    return { block: null, warnings: [], primary: null };
+  }
+
+  const contactProbe = await probeDedup(client, {
+    scope: "contact",
+    email: input.newEmail,
+    excludeAccountId: input.accountId,
+    excludeContactId: primaryRow.id,
+  });
+  const contactBlocked = dedupBlockOf(contactProbe);
+  return {
+    block: contactBlocked
+      ? { field: "email" as DedupField, message: `同步到主联系人时：${contactBlocked.message}` }
+      : null,
+    warnings: toDedupWarnings(contactProbe),
+    primary: { id: primaryRow.id, from: input.oldEmail, to: input.newEmail },
+  };
 }
 
 const CONTACT_STATUS = ["untouched", "mailed", "wechat", "replied", "no_reply", "unreachable"];
@@ -503,33 +555,16 @@ export async function updateAccount(input: {
 
         // 档案邮箱变更同步主联系人：仅当主联系人邮箱仍等于档案旧邮箱（由档案带出）时同步；
         // 同步后的新邮箱若命中硬拦截，整个保存中止，档案邮箱也不改，避免静默写脏
-        const oldEmailNorm = normalizeDedupEmail(currentOf("email"));
-        const newEmailNorm = normalizeDedupEmail(nextEmail);
-        if (newEmailNorm && newEmailNorm !== oldEmailNorm) {
-          const primary = await client.query<{ id: string; email: string | null }>(
-            `select id, email
-               from crm_contacts
-              where account_id = $1 and is_primary
-              order by created_at asc, id asc
-              limit 1`,
-            [accountId],
-          );
-          const primaryRow = primary.rows[0];
-          if (primaryRow && normalizeDedupEmail(primaryRow.email) === oldEmailNorm) {
-            const contactProbe = await probeDedup(client, {
-              scope: "contact",
-              email: nextEmail,
-              excludeAccountId: accountId,
-              excludeContactId: primaryRow.id,
-            });
-            const contactBlocked = dedupBlockOf(contactProbe);
-            if (contactBlocked) {
-              throw new DedupBlockedError("email", `同步到主联系人时：${contactBlocked.message}`);
-            }
-            warnings = mergeDedupWarnings(warnings, toDedupWarnings(contactProbe));
-            syncedPrimaryEmail = { id: primaryRow.id, from: currentOf("email"), to: nextEmail };
-          }
+        const primarySync = await probePrimaryContactEmail(client, {
+          accountId,
+          oldEmail: currentOf("email"),
+          newEmail: nextEmail,
+        });
+        if (primarySync.block) {
+          throw new DedupBlockedError(primarySync.block.field, primarySync.block.message);
         }
+        warnings = mergeDedupWarnings(warnings, primarySync.warnings);
+        syncedPrimaryEmail = primarySync.primary;
 
         if (warnings.length > 0 && !input.confirmWarnings) {
           throw new DedupWarningError(warnings);
@@ -970,6 +1005,175 @@ export async function deleteContact(input: {
 
     revalidatePath(`/crm/archives/${accountId}`);
     return { ok: true, message: "已删除联系人" };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/** 早检电话的最小有效位数：太短多为输入中的半截号码，不查 */
+const DEDUP_CHECK_MIN_PHONE_DIGITS = 5;
+
+function dedupCheckPhone(value: string): string {
+  return value.replace(/[^0-9]/g, "").length >= DEDUP_CHECK_MIN_PHONE_DIGITS ? value : "";
+}
+
+/**
+ * 表单失焦早检：客户档案的邮箱 / 电话跨档案硬拦截。
+ * 只做精确探针，不跑模糊相似，也不写库；保存时的完整校验仍是权威。
+ * 编辑时只查真正变化的字段，并复用主联系人邮箱联动检查。
+ */
+export async function checkAccountDedup(input: {
+  accountId?: string;
+  email?: string;
+  phone?: string;
+}): Promise<DedupCheckResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const accountId = text(input.accountId);
+    const rawEmail = text(input.email);
+    const rawPhone = text(input.phone);
+
+    return await withUserContext(context, async (client) => {
+      const departmentId = context.activeDepartmentId;
+      if (!departmentId) {
+        return { ok: false, message: "当前账号没有有效任用" };
+      }
+
+      let currentEmail = "";
+      let currentPhone = "";
+      if (accountId) {
+        const account = await client.query<{
+          department_id: string;
+          owner_user_id: string | null;
+          email: string | null;
+          phone: string | null;
+        }>(
+          `select department_id, owner_user_id, email, phone
+             from crm_accounts
+            where id = $1 and archived_at is null`,
+          [accountId],
+        );
+        const row = account.rows[0];
+        if (!row) {
+          return { ok: false, message: "客户不存在或你无权修改" };
+        }
+        await requireContextPermission(client, context, "crm:write", {
+          kind: "crm_account",
+          id: accountId,
+          departmentId: row.department_id,
+          ownerUserId: row.owner_user_id,
+        });
+        currentEmail = row.email ?? "";
+        currentPhone = row.phone ?? "";
+      } else {
+        await requireContextPermission(client, context, "crm:write", {
+          kind: "department",
+          id: departmentId,
+          departmentId,
+        });
+      }
+
+      // 只查真正变化的字段：新建没有当前值，等同全查；编辑改回原值不重复拦截
+      const email =
+        EMAIL_PATTERN.test(rawEmail) &&
+        normalizeDedupEmail(rawEmail) !== normalizeDedupEmail(currentEmail)
+          ? rawEmail
+          : "";
+      const phoneCandidate = dedupCheckPhone(rawPhone);
+      const phone =
+        phoneCandidate && normalizeDedupPhone(rawPhone) !== normalizeDedupPhone(currentPhone)
+          ? phoneCandidate
+          : "";
+      if (!email && !phone) {
+        return { ok: true, block: null };
+      }
+
+      const probe = await probeDedup(client, {
+        scope: "account",
+        email: email || null,
+        phone: phone || null,
+        excludeAccountId: accountId || null,
+      });
+      let block = dedupBlockOf(probe);
+
+      // 编辑档案邮箱时主联系人可能同步成同一邮箱，与提交路径走同一分支
+      if (!block && accountId && email) {
+        const primarySync = await probePrimaryContactEmail(client, {
+          accountId,
+          oldEmail: currentEmail,
+          newEmail: email,
+        });
+        block = primarySync.block;
+      }
+
+      return { ok: true, block };
+    });
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+/**
+ * 表单失焦早检：联系人邮箱 / 电话硬拦截，含同一档案内联系人邮箱重复。
+ * 只做精确探针，不写库；保存时的完整校验仍是权威。
+ */
+export async function checkContactDedup(input: {
+  accountId: string;
+  contactId?: string;
+  email?: string;
+  phone?: string;
+  mobile?: string;
+  whatsapp?: string;
+}): Promise<DedupCheckResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const accountId = text(input.accountId);
+    if (!accountId) {
+      return { ok: false, message: "缺少客户标识" };
+    }
+
+    return await withUserContext(context, async (client) => {
+      const account = await client.query<{ department_id: string; owner_user_id: string | null }>(
+        "select department_id, owner_user_id from crm_accounts where id = $1 and archived_at is null",
+        [accountId],
+      );
+      const row = account.rows[0];
+      if (!row) {
+        return { ok: false, message: "客户不存在或你无权修改" };
+      }
+      await requireContextPermission(client, context, "crm:write", {
+        kind: "crm_account",
+        id: accountId,
+        departmentId: row.department_id,
+        ownerUserId: row.owner_user_id,
+      });
+
+      const rawEmail = text(input.email);
+      const email = EMAIL_PATTERN.test(rawEmail) ? rawEmail : "";
+      const phone = dedupCheckPhone(text(input.phone));
+      const mobile = dedupCheckPhone(text(input.mobile));
+      const whatsapp = dedupCheckPhone(text(input.whatsapp));
+      if (!email && !phone && !mobile && !whatsapp) {
+        return { ok: true, block: null };
+      }
+
+      const probe = await probeDedup(client, {
+        scope: "contact",
+        email: email || null,
+        phone: phone || null,
+        mobile: mobile || null,
+        whatsapp: whatsapp || null,
+        excludeAccountId: accountId,
+        excludeContactId: text(input.contactId) || null,
+      });
+      return { ok: true, block: dedupBlockOf(probe) };
+    });
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
