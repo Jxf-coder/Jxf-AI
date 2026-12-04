@@ -152,6 +152,129 @@ export const crmAccountAdapter: AssetAdapter = {
   },
 };
 
+/** 合同：交接只改业务员归属，审批状态、金额与版本快照保持不变 */
+export const contractAdapter: AssetAdapter = {
+  assetType: "contract",
+  label: "合同",
+  async listBlocking(client, userId) {
+    if (
+      !(await hasTable(client, "contracts")) ||
+      !(await hasColumn(client, "contracts", "sales_user_id"))
+    ) {
+      return [];
+    }
+    const { rows } = await client.query<{ id: string; code: string | null }>(
+      `select id::text as id, code
+         from contracts
+        where sales_user_id = $1
+          and status <> 'archived'
+        order by code`,
+      [userId],
+    );
+    return rows.map((row) => ({
+      assetType: contractAdapter.assetType,
+      assetId: row.id,
+      label: row.code?.trim() || `合同 ${row.id.slice(0, 8)}`,
+    }));
+  },
+  async transfer(client, assetId, fromUserId, toUserId) {
+    if (!(await hasTable(client, "contracts"))) {
+      return;
+    }
+    await client.query(
+      `update contracts
+          set sales_user_id = $2,
+              updated_at = now()
+        where id = $1::uuid
+          and sales_user_id = $3
+          and status <> 'archived'`,
+      [assetId, toUserId, fromUserId],
+    );
+  },
+};
+
+/** 寄样单：业务员与创建人两列都参与可见性，交接时把指向原成员的那一列改派 */
+export const sampleShipmentAdapter: AssetAdapter = {
+  assetType: "sample_shipment",
+  label: "寄样单",
+  async listBlocking(client, userId) {
+    if (
+      !(await hasTable(client, "sample_shipments")) ||
+      !(await hasColumn(client, "sample_shipments", "sales_user_id"))
+    ) {
+      return [];
+    }
+    const { rows } = await client.query<{ id: string; code: string | null }>(
+      `select id::text as id, code
+         from sample_shipments
+        where sales_user_id = $1 or created_by = $1
+        order by code`,
+      [userId],
+    );
+    return rows.map((row) => ({
+      assetType: sampleShipmentAdapter.assetType,
+      assetId: row.id,
+      label: row.code?.trim() || `寄样单 ${row.id.slice(0, 8)}`,
+    }));
+  },
+  async transfer(client, assetId, fromUserId, toUserId) {
+    if (!(await hasTable(client, "sample_shipments"))) {
+      return;
+    }
+    await client.query(
+      `update sample_shipments
+          set sales_user_id = case when sales_user_id = $3 then $2::uuid else sales_user_id end,
+              created_by = case when created_by = $3 then $2::uuid else created_by end,
+              updated_at = now()
+        where id = $1::uuid
+          and (sales_user_id = $3 or created_by = $3)`,
+      [assetId, toUserId, fromUserId],
+    );
+  },
+};
+
+/** 提醒：只交接未处理的提醒，已办历史保留原负责人 */
+export const reminderAdapter: AssetAdapter = {
+  assetType: "reminder",
+  label: "提醒",
+  async listBlocking(client, userId) {
+    if (
+      !(await hasTable(client, "reminders")) ||
+      !(await hasColumn(client, "reminders", "assignee_user_id"))
+    ) {
+      return [];
+    }
+    const { rows } = await client.query<{ id: string; summary: string | null }>(
+      `select id::text as id, summary
+         from reminders
+        where assignee_user_id = $1
+          and status in ('open', 'snoozed')
+          and department_id is not null
+        order by due_at nulls last, id`,
+      [userId],
+    );
+    return rows.map((row) => ({
+      assetType: reminderAdapter.assetType,
+      assetId: row.id,
+      label: row.summary?.trim() || `提醒 ${row.id.slice(0, 8)}`,
+    }));
+  },
+  async transfer(client, assetId, fromUserId, toUserId) {
+    if (!(await hasTable(client, "reminders"))) {
+      return;
+    }
+    await client.query(
+      `update reminders
+          set assignee_user_id = $2,
+              updated_at = now()
+        where id = $1::uuid
+          and assignee_user_id = $3
+          and status in ('open', 'snoozed')
+          and department_id is not null`,
+      [assetId, toUserId, fromUserId],
+    );
+  },
+};
 /** 报价单：交接只改业务员归属，金额、审批与版本快照保持不变 */
 export const quoteAdapter: AssetAdapter = {
   assetType: "quote",

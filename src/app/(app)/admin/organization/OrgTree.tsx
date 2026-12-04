@@ -63,8 +63,14 @@ interface PendingHandover {
   groups: Array<{ assetType: string; label: string; count: number }>;
 }
 
-/** 客户与报价只能交接给同部门成员；与服务端校验保持一致，仅用于收窄下拉候选 */
-const DEPARTMENT_BOUND_ASSET_TYPES = new Set(["crm_account", "quote"]);
+/** 客户、报价、合同、寄样与提醒只能交接给同部门成员；与服务端校验保持一致，仅用于收窄下拉候选 */
+const DEPARTMENT_BOUND_ASSET_TYPES = new Set([
+  "crm_account",
+  "quote",
+  "contract",
+  "sample_shipment",
+  "reminder",
+]);
 
 interface PendingDepartmentDelete {
   departmentId: string;
@@ -777,7 +783,7 @@ export function OrgTree({
         <ConfirmDialog
           open
           title={`离职交接 · ${pendingHandover.memberName}`}
-          description="提交后该成员立即冻结、无法登录；客户、报价与资产按类别整批转移，L1 在「审批中心」通过后完成交接并正式停用。"
+          description="提交后该成员立即冻结、无法登录；客户、报价、合同、寄样、提醒与资产按类别整批转移，L1 在「审批中心」通过后完成交接并正式停用。"
           cardClassName="handover-card"
           confirmLabel="提交交接审批"
           pending={isPending}
@@ -819,7 +825,7 @@ export function OrgTree({
               DEPARTMENT_BOUND_ASSET_TYPES.has(group.assetType),
             ) && handoverRecipientOptions.sameDepartment.length === 0 ? (
               <p className="hint">
-                客户与报价只能交接给同部门成员，当前部门没有可选接收人。
+                客户、报价、合同、寄样与提醒只能交接给同部门成员，当前部门没有可选接收人。
               </p>
             ) : null}
           </div>

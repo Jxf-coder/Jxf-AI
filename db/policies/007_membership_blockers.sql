@@ -20,6 +20,9 @@ declare
   v_assets bigint := 0;
   v_crm_accounts bigint := 0;
   v_quotes bigint := 0;
+  v_contracts bigint := 0;
+  v_samples bigint := 0;
+  v_reminders bigint := 0;
 begin
   if coalesce(app.current_access_level(), '') <> 'L1' then
     raise exception 'permission denied' using errcode = '42501';
@@ -90,11 +93,53 @@ begin
     $q$ into v_quotes using v_user_id;
   end if;
 
+  -- 合同：该成员作为业务员的合同（归档合同不再占用业务归属）
+  if to_regclass('public.contracts') is not null
+     and exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'contracts' and column_name = 'sales_user_id'
+     ) then
+    execute $q$
+      select count(*) from contracts
+       where sales_user_id = $1
+         and status <> 'archived'
+    $q$ into v_contracts using v_user_id;
+  end if;
+
+  -- 寄样单：业务员或创建人是该成员的寄样单
+  if to_regclass('public.sample_shipments') is not null
+     and exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'sample_shipments' and column_name = 'sales_user_id'
+     ) then
+    execute $q$
+      select count(*) from sample_shipments
+       where sales_user_id = $1 or created_by = $1
+    $q$ into v_samples using v_user_id;
+  end if;
+
+  -- 提醒：只交接未处理且部门可判定的提醒，避免已办历史与孤儿行被改派
+  if to_regclass('public.reminders') is not null
+     and exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'reminders' and column_name = 'assignee_user_id'
+     ) then
+    execute $q$
+      select count(*) from reminders
+       where assignee_user_id = $1
+         and status in ('open', 'snoozed')
+         and department_id is not null
+    $q$ into v_reminders using v_user_id;
+  end if;
+
   return jsonb_build_object(
     'open_work', v_open_work,
     'assets', v_assets,
     'crm_accounts', v_crm_accounts,
-    'quotes', v_quotes
+    'quotes', v_quotes,
+    'contracts', v_contracts,
+    'sample_shipments', v_samples,
+    'reminders', v_reminders
   );
 end
 $fn$;

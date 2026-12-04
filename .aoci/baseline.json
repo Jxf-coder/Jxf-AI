@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-04T09:54:41Z",
+  "updated_at": "2026-12-04T10:04:16Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "d704f7910eab75f3b21adca8e99fc3451ae29beb3874716d3580a21fde331970",
-      "size": 480349,
-      "normalized_sha256": "d704f7910eab75f3b21adca8e99fc3451ae29beb3874716d3580a21fde331970"
+      "sha256": "47b49151b62a604cacb9dfc1ee2532af81f17f47fa29a9fb397186f7d4d18005",
+      "size": 480813,
+      "normalized_sha256": "47b49151b62a604cacb9dfc1ee2532af81f17f47fa29a9fb397186f7d4d18005"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -1132,9 +1132,9 @@
     },
     "db/policies/007_membership_blockers.sql": {
       "role": "index",
-      "sha256": "6d2d7701eb0b08db44fadfa907445955a679d7fa117689fe7db9fe31d3ab3b56",
-      "size": 3579,
-      "normalized_sha256": "6d2d7701eb0b08db44fadfa907445955a679d7fa117689fe7db9fe31d3ab3b56"
+      "sha256": "2ab2f50a48e70f87a06ed44de3091857c3179c320cfc1b031ebe8d2e6ae4e607",
+      "size": 5266,
+      "normalized_sha256": "2ab2f50a48e70f87a06ed44de3091857c3179c320cfc1b031ebe8d2e6ae4e607"
     },
     "db/policies/008_profile_membership_update.sql": {
       "role": "index",
@@ -2398,15 +2398,15 @@
     },
     "src/app/(app)/admin/organization/OrgTree.tsx": {
       "role": "index",
-      "sha256": "f4750683d64cf96388eded32cebaebf065c85d39502006e810e3c05df0228995",
-      "size": 30085,
-      "normalized_sha256": "f4750683d64cf96388eded32cebaebf065c85d39502006e810e3c05df0228995"
+      "sha256": "b68da96f1a2148787a8b20e2ebbaf08f1df640c952c205b9c7e973c230faaf8a",
+      "size": 30222,
+      "normalized_sha256": "b68da96f1a2148787a8b20e2ebbaf08f1df640c952c205b9c7e973c230faaf8a"
     },
     "src/app/(app)/admin/organization/actions.ts": {
       "role": "index",
-      "sha256": "295ab38123761da829a7a5657967dc2113577ccff2496dbbd6b98e53a5ec324e",
-      "size": 61892,
-      "normalized_sha256": "295ab38123761da829a7a5657967dc2113577ccff2496dbbd6b98e53a5ec324e"
+      "sha256": "8aa9883f765a0d37ea1cdd8ceaa2fc9a2e29b2294d14c5e77a2b52d63db6ad01",
+      "size": 62523,
+      "normalized_sha256": "8aa9883f765a0d37ea1cdd8ceaa2fc9a2e29b2294d14c5e77a2b52d63db6ad01"
     },
     "src/app/(app)/admin/organization/letterhead-actions.ts": {
       "role": "index",
@@ -3874,9 +3874,9 @@
     },
     "src/app/(app)/me/approvals/ApprovalsClient.tsx": {
       "role": "index",
-      "sha256": "5663284e1a41a9386a4a2083261c9dd766df428ac6eb70b7f663caaf00403c39",
-      "size": 8547,
-      "normalized_sha256": "5663284e1a41a9386a4a2083261c9dd766df428ac6eb70b7f663caaf00403c39"
+      "sha256": "1b0c26853b1673acfc7b5093051f191752ebec73496431f19a83ff987c7d87e8",
+      "size": 8623,
+      "normalized_sha256": "1b0c26853b1673acfc7b5093051f191752ebec73496431f19a83ff987c7d87e8"
     },
     "src/app/(app)/me/approvals/ClaimApprovals.tsx": {
       "role": "index",
@@ -5068,9 +5068,9 @@
     },
     "src/lib/handover/adapters.ts": {
       "role": "index",
-      "sha256": "603ec1b77fd548145e8f85ce15e30a819e947fd73e737a10541008994435ad4f",
-      "size": 6281,
-      "normalized_sha256": "603ec1b77fd548145e8f85ce15e30a819e947fd73e737a10541008994435ad4f"
+      "sha256": "a4a93e48567d997825d9ac8ad7d591557d7407d577cc23e0f41c9dfe57ca1efd",
+      "size": 10203,
+      "normalized_sha256": "a4a93e48567d997825d9ac8ad7d591557d7407d577cc23e0f41c9dfe57ca1efd"
     },
     "src/lib/handover/export.ts": {
       "role": "index",
@@ -5080,9 +5080,9 @@
     },
     "src/lib/handover/registry.ts": {
       "role": "index",
-      "sha256": "d9f07c7f98ff0bf5f7a5b7840165d5b5d7e4e25ee27eec087b596b1c91483754",
-      "size": 1479,
-      "normalized_sha256": "d9f07c7f98ff0bf5f7a5b7840165d5b5d7e4e25ee27eec087b596b1c91483754"
+      "sha256": "8f1efcdfb5d4dbf2e564241753ff2e81abfb256b1cc78247673731b7cca029bd",
+      "size": 1618,
+      "normalized_sha256": "8f1efcdfb5d4dbf2e564241753ff2e81abfb256b1cc78247673731b7cca029bd"
     },
     "src/lib/health.ts": {
       "role": "index",

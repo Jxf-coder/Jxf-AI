@@ -35,6 +35,9 @@ export interface DecidedApproval {
 const HANDOVER_ASSET_LABELS: Record<string, string> = {
   crm_account: "客户档案",
   quote: "报价单",
+  contract: "合同",
+  sample_shipment: "寄样单",
+  reminder: "提醒",
   agent: "智能体",
   knowledge: "知识资产",
 };

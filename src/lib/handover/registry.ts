@@ -1,6 +1,16 @@
 import type { PoolClient } from "pg";
 
-import { type AssetAdapter, type HandoverAsset, agentAdapter, crmAccountAdapter, knowledgeAdapter, quoteAdapter } from "./adapters";
+import {
+  type AssetAdapter,
+  type HandoverAsset,
+  agentAdapter,
+  contractAdapter,
+  crmAccountAdapter,
+  knowledgeAdapter,
+  quoteAdapter,
+  reminderAdapter,
+  sampleShipmentAdapter,
+} from "./adapters";
 
 export type { AssetAdapter, HandoverAsset } from "./adapters";
 
@@ -13,6 +23,9 @@ export type { AssetAdapter, HandoverAsset } from "./adapters";
 export const HANDOVER_ADAPTERS: readonly AssetAdapter[] = [
   crmAccountAdapter,
   quoteAdapter,
+  contractAdapter,
+  sampleShipmentAdapter,
+  reminderAdapter,
   agentAdapter,
   knowledgeAdapter,
 ];

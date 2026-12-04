@@ -32,6 +32,9 @@ interface MemberBlockers {
   assets: number;
   crm_accounts: number;
   quotes: number;
+  contracts: number;
+  sample_shipments: number;
+  reminders: number;
 }
 
 /** 把预检计数拼成可读文案；为空时返回空字符串 */
@@ -48,6 +51,15 @@ function describeBlockers(blockers: MemberBlockers): string {
   }
   if (blockers.quotes > 0) {
     parts.push(`${blockers.quotes} 份报价`);
+  }
+  if (blockers.contracts > 0) {
+    parts.push(`${blockers.contracts} 份合同`);
+  }
+  if (blockers.sample_shipments > 0) {
+    parts.push(`${blockers.sample_shipments} 张寄样单`);
+  }
+  if (blockers.reminders > 0) {
+    parts.push(`${blockers.reminders} 条提醒`);
   }
   return parts.join("、");
 }
@@ -849,7 +861,10 @@ export async function removeMember(
         (blockers.open_work > 0 ||
           blockers.assets > 0 ||
           blockers.crm_accounts > 0 ||
-          blockers.quotes > 0)
+          blockers.quotes > 0 ||
+          blockers.contracts > 0 ||
+          blockers.sample_shipments > 0 ||
+          blockers.reminders > 0)
       ) {
         throw new Error(
           `该成员还有${describeBlockers(blockers)}未交接，请到「组织架构」Tab 使用「交接并移出」发起审批`,
@@ -1007,8 +1022,14 @@ export interface HandoverAssignment {
   toUserId: string;
 }
 
-/** 客户与报价的可见性与写入依赖部门，接收人必须留在离职成员所在部门 */
-const DEPARTMENT_BOUND_ASSET_TYPES = new Set(["crm_account", "quote"]);
+/** 客户、报价、合同、寄样与提醒的可见性或写入依赖部门，接收人必须仍在原部门 */
+const DEPARTMENT_BOUND_ASSET_TYPES = new Set([
+  "crm_account",
+  "quote",
+  "contract",
+  "sample_shipment",
+  "reminder",
+]);
 
 /**
  * 有资产的成员移出：按类别指定接收人后生成审批单。
@@ -1122,7 +1143,7 @@ export async function requestMemberRemoval(
           continue;
         }
         if (!departmentsByUser.get(recipientId)?.has(info.department_id)) {
-          throw new Error("客户与报价只能交接给同部门的在职成员");
+          throw new Error("客户、报价、合同、寄样与提醒只能交接给同部门的在职成员");
         }
       }
 
@@ -1215,6 +1236,9 @@ export async function checkMemberBlockers(
         assets: 0,
         crm_accounts: 0,
         quotes: 0,
+        contracts: 0,
+        sample_shipments: 0,
+        reminders: 0,
       };
       const assets = await listHandoverAssets(client, target.rows[0].user_id);
       return { blockers, assets };
