@@ -93,10 +93,8 @@ values
   ('l1', 'member:profile', 'DEPT', 'allow'),
   ('l1', 'member:manage', 'DEPT', 'allow'),
   ('l1', 'member:level', 'DEPT', 'allow'),
-  ('l1', 'member:ssh', 'DEPT', 'allow'),
   ('l1', 'org:view', 'ALL', 'allow'),
   ('l1', 'org:manage', 'DEPT', 'allow'),
-  ('l1', 'org:grant', 'DEPT', 'allow'),
   ('l1', 'skill:use', 'ALL', 'allow'),
   ('l1', 'skill:edit', 'ALL', 'allow'),
   ('l1', 'skill:publish', 'ALL', 'allow'),
@@ -106,12 +104,10 @@ values
   ('l1', 'knowledge:read', 'ALL', 'allow'),
   ('l1', 'knowledge:write', 'DEPT', 'allow'),
   ('l1', 'knowledge:confirm', 'DEPT', 'allow'),
-  ('l1', 'knowledge:export', 'DEPT', 'allow'),
   ('l1', 'token:issue', 'ALL', 'allow'),
   ('l1', 'token:revoke', 'ALL', 'allow'),
   ('l1', 'audit:read', 'ALL', 'allow'),
   ('l1', 'platform:settings', 'ALL', 'allow'),
-  ('l1', 'platform:tenant', 'ALL', 'allow'),
   ('l1', 'profile:view_self', 'SELF', 'allow'),
   ('l1', 'profile:edit_self', 'SELF', 'allow'),
   ('l1', 'crm:read', 'ALL', 'allow'),
@@ -120,7 +116,6 @@ values
   ('l1', 'crm:claim', 'SELF', 'allow'),
   ('l1', 'crm:merge', 'DEPT', 'allow'),
   ('l1', 'crm:import', 'DEPT', 'allow'),
-  ('l1', 'crm:export', 'DEPT', 'allow'),
   ('l1', 'crm:pool_policy', 'DEPT', 'allow'),
   ('l1', 'crm:holder_cap', 'DEPT', 'allow'),
   ('l1', 'crm:dict_manage', 'DEPT', 'allow'),
@@ -179,7 +174,6 @@ values
   ('l2', 'crm:claim', 'SELF', 'allow'),
   ('l2', 'crm:merge', 'DEPT', 'allow'),
   ('l2', 'crm:import', 'DEPT', 'allow'),
-  ('l2', 'crm:export', 'DEPT', 'allow'),
   ('l2', 'crm:pool_policy', 'DEPT', 'allow'),
   ('l2', 'crm:holder_cap', 'DEPT', 'allow'),
   ('l2', 'crm:reminder_read', 'DEPT_TREE', 'allow'),
@@ -262,3 +256,23 @@ delete from role_template_grants
  where permission_key like 'finance:%'
     or permission_key like 'teaching:%'
     or permission_key like 'ads:%';
+
+-- 清理已下线的死权限点：目录中已删除，模板与个人授权里的残留必须一并清除，
+-- 否则成员授权页会继续显示无法生效的节点；个人授权清理后递版权限版本。
+delete from role_template_grants
+ where permission_key in (
+   'member:ssh', 'org:grant', 'knowledge:export', 'platform:tenant', 'crm:export'
+ );
+
+with removed as (
+  delete from user_permission_grants
+   where permission_key in (
+     'member:ssh', 'org:grant', 'knowledge:export', 'platform:tenant', 'crm:export'
+   )
+   returning user_id
+)
+insert into permission_revisions (user_id, version)
+select distinct user_id, 1 from removed
+on conflict (user_id) do update
+  set version = permission_revisions.version + 1,
+      updated_at = now();

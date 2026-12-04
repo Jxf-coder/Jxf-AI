@@ -353,7 +353,7 @@ expectDenied(
 // 目录一致性
 // ---------------------------------------------------------------------------
 
-check("目录节点数固定为 64", PERMISSION_NODES.length === 64, String(PERMISSION_NODES.length));
+check("目录节点数固定为 59", PERMISSION_NODES.length === 59, String(PERMISSION_NODES.length));
 
 console.log(`\n[permission-core] passed=${passed} failed=${failed}`);
 if (failed > 0) {

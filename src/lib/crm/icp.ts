@@ -14,6 +14,7 @@ export interface IcpInput {
   employeeCount?: string | null;
 }
 
+/** 键为归一后的等级字母；字典编码 gr_a~gr_d 会在 scoreIcp 中去掉 gr_ 前缀 */
 const GRADE_POINTS: Record<string, number> = { A: 45, B: 32, C: 20, D: 10 };
 
 interface KeywordRule {
@@ -100,7 +101,8 @@ function employeePoints(value: string | null | undefined): number {
  * 缺字段按最低档计分而不是按 0 分，避免刚建档就因信息不全被判死。
  */
 export function scoreIcp(input: IcpInput): number {
-  const grade = (input.grade ?? "").trim().toUpperCase();
+  // 兼容自定义选项编码（gr_a~gr_d）与旧写法（A~D）
+  const grade = (input.grade ?? "").trim().toUpperCase().replace(/^GR_/, "");
   const total =
     (GRADE_POINTS[grade] ?? 0) +
     matchRule(input.customerType, TYPE_RULES, TYPE_BASE) +

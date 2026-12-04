@@ -29,6 +29,7 @@ interface GrantRow {
   permission_key: string;
   scope_type: string;
   effect: string;
+  expires_at?: Date | string | null;
 }
 
 interface MemberRow {
@@ -73,6 +74,9 @@ function toGrantMap(rows: GrantRow[]): AdminGrantMap {
     map[row.permission_key] = {
       scope: row.scope_type as PermissionScope,
       effect: row.effect === "deny" ? "deny" : "allow",
+      expiresAt: row.expires_at
+        ? new Date(row.expires_at).toISOString().slice(0, 10)
+        : null,
     };
   }
   return map;
@@ -103,7 +107,7 @@ export async function loadRoleTemplatesAndMembers(
     [tenantId],
   );
   const userGrants = await client.query<GrantRow>(
-    `select user_id, permission_key, scope_type, effect
+    `select user_id, permission_key, scope_type, effect, expires_at
        from user_permission_grants
       where tenant_id = $1`,
     [tenantId],

@@ -1640,7 +1640,7 @@ export function QuoteEditorDrawer({
                       ...options.accounts.map((account) => ({
                         value: account.id,
                         label: `${account.name}${account.code ? ` · ${account.code}` : ""}${
-                          account.grade ? ` · ${account.grade}` : ""
+                          account.gradeLabel ? ` · ${account.gradeLabel}` : ""
                         }`,
                       })),
                     ]}

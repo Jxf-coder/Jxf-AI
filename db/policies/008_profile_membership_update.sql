@@ -90,7 +90,12 @@ begin
 
     update memberships
        set department_id = coalesce(p_department_id, department_id),
-           access_level = coalesce(v_new_level, access_level)
+           access_level = coalesce(v_new_level, access_level),
+           -- 等级变化时清空专用模板：模板与等级强绑定，沿用旧模板会绕开新等级上限
+           role_template_key = case
+             when v_new_level is not null and v_new_level <> v_target_level then null
+             else role_template_key
+           end
      where id = p_membership_id;
   end if;
 end

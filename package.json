@@ -71,6 +71,8 @@
     "backfill:embeddings": "node --env-file=.env scripts/backfill-embeddings.mjs",
     "backfill:experience-folders": "node --env-file=.env --import tsx scripts/backfill-experience-folders.mjs",
     "verify:guards": "node scripts/verify-permission-guards.mjs",
+    "generate:permission-ceilings": "node --import tsx scripts/generate-permission-ceilings.mjs",
+    "verify:permission-ceilings": "node --import tsx scripts/verify-permission-ceilings.mjs",
     "verify:ui": "node scripts/verify-ui-controls.mjs",
     "verify:ui:catalog": "node scripts/verify-ui-catalog.mjs",
     "verify:ui:duplication": "node scripts/verify-ui-duplication.mjs",

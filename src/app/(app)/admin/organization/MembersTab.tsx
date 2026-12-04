@@ -24,6 +24,7 @@ import {
   removeMember,
   restoreMember,
   updateMemberBasics,
+  updateMemberLevel,
 } from "./actions";
 
 export interface MemberTableRow {
@@ -90,6 +91,7 @@ export function MembersTab({
   rows,
   departments,
   canManageMembers,
+  canChangeLevel,
   defaultDepartmentId,
   initialStatus,
   initialDepartmentId,
@@ -98,6 +100,7 @@ export function MembersTab({
   rows: MemberTableRow[];
   departments: Array<{ id: string; name: string }>;
   canManageMembers: boolean;
+  canChangeLevel: boolean;
   defaultDepartmentId: string;
   initialStatus: StatusFilter;
   initialDepartmentId: string;
@@ -117,6 +120,9 @@ export function MembersTab({
   } | null>(null);
   const [transferToUserId, setTransferToUserId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  /** 待调整等级的成员与目标等级 */
+  const [levelTarget, setLevelTarget] = useState<MemberTableRow | null>(null);
+  const [levelDraft, setLevelDraft] = useState<"L1" | "L2" | "L3">("L3");
 
   const departmentOptions = useMemo(
     () => [{ value: "all", label: "全部部门" }, ...departments.map((d) => ({ value: d.id, label: d.name }))],
@@ -250,6 +256,31 @@ export function MembersTab({
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setEditing(null);
+        router.refresh();
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function requestLevelChange(row: MemberTableRow): void {
+    setLevelTarget(row);
+    setLevelDraft(row.level);
+  }
+
+  async function handleLevelChange(): Promise<void> {
+    if (!levelTarget || busy || levelDraft === levelTarget.level) {
+      return;
+    }
+    setBusy("level");
+    try {
+      const result = await updateMemberLevel({
+        membershipId: levelTarget.membershipId,
+        level: levelDraft,
+      });
+      toast(result.message, result.ok ? "success" : "error");
+      if (result.ok) {
+        setLevelTarget(null);
         router.refresh();
       }
     } finally {
@@ -445,6 +476,15 @@ export function MembersTab({
                           >
                             编辑
                           </Button>
+                          {canChangeLevel ? (
+                            <Button
+                              variant="ghost"
+                              onClick={() => requestLevelChange(row)}
+                              disabled={busy !== null}
+                            >
+                              等级
+                            </Button>
+                          ) : null}
                           <Button
                             variant="ghost"
                             onClick={() => void handleRemoveRequest(row)}
@@ -524,6 +564,35 @@ export function MembersTab({
         </label>
       </ConfirmDialog>
 
+      <ConfirmDialog
+        open={levelTarget !== null}
+        title="调整成员等级"
+        confirmLabel={busy === "level" ? "调整中…" : "确认调整"}
+        pending={busy === "level"}
+        confirmDisabled={!levelTarget || levelDraft === levelTarget.level}
+        description={
+          levelTarget
+            ? `将「${levelTarget.name?.trim() || levelTarget.phone || "该成员"}」的等级从 ${levelTarget.level} 调整为 ${levelDraft}。等级决定权限上限：变更后改用对应默认模板，已套用的专用模板会被清除；超出新等级的既有个人授权将不再生效。`
+            : ""
+        }
+        onConfirm={() => void handleLevelChange()}
+        onCancel={() => setLevelTarget(null)}
+      >
+        <label className={confirmField}>
+          权限等级
+          <Select
+            value={levelDraft}
+            aria-label="选择权限等级"
+            options={[
+              { value: "L1", label: "L1 老板" },
+              { value: "L2", label: "L2 部门管理者" },
+              { value: "L3", label: "L3 普通成员" },
+            ]}
+            onValueChange={(value) => setLevelDraft(value as "L1" | "L2" | "L3")}
+          />
+        </label>
+      </ConfirmDialog>
+
       {detailTarget ? (
         <Modal
           open
@@ -538,6 +607,17 @@ export function MembersTab({
               >
                 关闭
               </Button>
+              {detailTarget.status === "active" && canChangeLevel ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    requestLevelChange(detailTarget);
+                    setDetailTarget(null);
+                  }}
+                >
+                  调整等级
+                </Button>
+              ) : null}
               {detailTarget.status === "active" ? (
                 <Button
                   onClick={() => {

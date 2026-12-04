@@ -60,6 +60,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "permission.member_template_updated": "修改成员角色",
   "permission.member_grants_updated": "修改成员授权",
   "permission.member_grants_reset": "恢复默认权限",
+  "permission.member_level_updated": "调整成员等级",
   "permission.scope_grant_created": "新增数据范围例外",
   "permission.scope_grant_revoked": "撤销数据范围例外",
   "permission.resource_shared": "共享客户资源",

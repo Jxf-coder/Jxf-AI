@@ -44,6 +44,7 @@ declare
   v_key text;
   v_scope text;
   v_effect text;
+  v_expires timestamptz;
   v_version bigint;
 begin
   if coalesce(app.current_access_level(), '') <> 'L1' then
@@ -73,6 +74,7 @@ begin
     v_key := nullif(btrim(v_grant ->> 'permissionKey'), '');
     v_scope := v_grant ->> 'scope';
     v_effect := coalesce(nullif(v_grant ->> 'effect', ''), 'allow');
+    v_expires := nullif(btrim(coalesce(v_grant ->> 'expiresAt', '')), '')::timestamptz;
 
     if v_key is null then
       raise exception 'permission key required' using errcode = '22023';
@@ -86,9 +88,13 @@ begin
     if v_scope in ('DEPT', 'DEPT_TREE') and p_scope_department_id is null then
       raise exception 'scope department required' using errcode = '22023';
     end if;
+    if v_expires is not null and v_expires <= now() then
+      raise exception 'expiresAt must be in the future' using errcode = '22023';
+    end if;
 
     insert into user_permission_grants (
-      tenant_id, user_id, permission_key, scope_type, scope_id, effect, granted_by, updated_at
+      tenant_id, user_id, permission_key, scope_type, scope_id,
+      effect, expires_at, granted_by, updated_at
     )
     values (
       app.current_tenant_id(),
@@ -97,6 +103,7 @@ begin
       v_scope,
       case when v_scope in ('DEPT', 'DEPT_TREE') then p_scope_department_id else null end,
       v_effect,
+      v_expires,
       app.current_user_id(),
       now()
     )
@@ -104,6 +111,7 @@ begin
       set scope_type = excluded.scope_type,
           scope_id = excluded.scope_id,
           effect = excluded.effect,
+          expires_at = excluded.expires_at,
           granted_by = excluded.granted_by,
           updated_at = now();
   end loop;

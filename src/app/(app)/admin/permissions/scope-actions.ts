@@ -11,10 +11,24 @@ import { resolveContextPermissions } from "@/lib/permissions/server";
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
-const DOMAINS = new Set(["crm", "trade", "mail", "reminder"]);
+/** 当前只有客户域的 RLS 消费数据范围例外，其他域不具备落地条件 */
+const DOMAINS = new Set(["crm"]);
 const SCOPE_TYPES = new Set(["USERS", "DEPARTMENTS", "ALL"]);
 const SCOPE_CAPABILITIES = new Set(["read", "write", "manage"]);
 const SHARE_CAPABILITIES = new Set(["read", "write", "manage"]);
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function assertValidDate(value: string): void {
+  if (!value) {
+    return;
+  }
+  if (!DATE_PATTERN.test(value)) {
+    throw new Error("失效日期格式不正确");
+  }
+  if (value < new Date().toLocaleDateString("en-CA")) {
+    throw new Error("失效日期不能早于今天");
+  }
+}
 
 function text(value: unknown): string {
   return String(value ?? "").trim();
@@ -58,7 +72,7 @@ export async function saveScopeGrant(input: {
       throw new Error("请选择被授权成员");
     }
     if (!DOMAINS.has(domain)) {
-      throw new Error("授权域只支持 crm / trade / mail / reminder");
+      throw new Error("当前版本数据范围例外仅支持客户域");
     }
     if (!SCOPE_TYPES.has(scopeType)) {
       throw new Error("范围类型只支持 指定成员 / 指定部门 / 全部");
@@ -75,6 +89,7 @@ export async function saveScopeGrant(input: {
     if (reason.length > 200) {
       throw new Error("原因不超过 200 字符");
     }
+    assertValidDate(validUntil);
 
     await withUserContext(context, async (client) => {
       const actor = await resolveContextPermissions(client, context);
@@ -155,7 +170,7 @@ export async function saveScopeGrant(input: {
     });
 
     refresh();
-    return { ok: true, message: "数据范围例外已生效" };
+    return { ok: true, message: "数据范围例外已保存，将对客户域立即生效" };
   } catch (error) {
     return { ok: false, message: toPermissionMessage(error) };
   }
@@ -245,6 +260,7 @@ export async function shareResource(input: {
     if (reason.length > 200) {
       throw new Error("原因不超过 200 字符");
     }
+    assertValidDate(validUntil);
 
     await withUserContext(context, async (client) => {
       const actor = await resolveContextPermissions(client, context);

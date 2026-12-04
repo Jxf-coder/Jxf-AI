@@ -35,6 +35,22 @@ interface TargetMembership {
   phone: string | null;
 }
 
+/** 日期型到期时间按当天 23:59:59（东八区）处理，避免选「今天」立即过期 */
+function normalizeExpiry(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  const raw = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return `${raw}T23:59:59+08:00`;
+  }
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) {
+    throw new Error("授权到期时间格式不正确");
+  }
+  return new Date(at).toISOString();
+}
+
 function normalizeGrants(
   actor: ResolvedPermissions,
   target: { userId: string; level: AccessLevel },
@@ -51,7 +67,12 @@ function normalizeGrants(
     if (!raw || typeof raw !== "object") {
       throw new Error("授权数据格式不正确");
     }
-    const item = raw as { permissionKey?: unknown; scope?: unknown; effect?: unknown };
+    const item = raw as {
+      permissionKey?: unknown;
+      scope?: unknown;
+      effect?: unknown;
+      expiresAt?: unknown;
+    };
     if (!isPermissionKey(item.permissionKey)) {
       throw new Error(`未知权限点：${String(item.permissionKey ?? "")}`);
     }
@@ -69,17 +90,20 @@ function normalizeGrants(
       throw new Error(`权限点重复：${key}`);
     }
 
+    const expiresAt = normalizeExpiry(item.expiresAt);
+
     const check = canGrant(actor, target, {
       permissionKey: key,
       scope: item.scope,
       effect,
+      expiresAt,
     });
     if (!check.allowed) {
       throw new Error(check.reason);
     }
 
     seen.add(key);
-    out.push({ permissionKey: key, scope: item.scope, effect });
+    out.push({ permissionKey: key, scope: item.scope, effect, expiresAt });
   }
 
   return out;

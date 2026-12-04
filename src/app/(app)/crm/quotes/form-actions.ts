@@ -112,9 +112,14 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
       code: string;
       name: string;
       grade: string | null;
+      grade_label: string | null;
     }>(
-      `select a.id, a.code, a.name, a.grade
+      `select a.id, a.code, a.name, a.grade, d.label as grade_label
          from crm_accounts a
+         left join trade_dictionaries d
+           on d.tenant_id = a.tenant_id
+          and d.dict_type = 'customer_grade'
+          and d.code = a.grade
         where a.tenant_id = $1 and a.archived_at is null
         order by a.name
         limit 500`,
@@ -140,6 +145,7 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
         code: row.code,
         name: row.name,
         grade: row.grade ?? "",
+        gradeLabel: row.grade_label ?? row.grade ?? "",
       })),
       members: members.rows.map((row) => ({
         id: row.id,

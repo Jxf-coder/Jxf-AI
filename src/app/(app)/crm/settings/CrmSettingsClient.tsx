@@ -41,6 +41,7 @@ import { ReminderRulesClient } from "../reminders/rules/ReminderRulesClient";
 import {
   deleteDedupDomain,
   deleteDictionaryItem,
+  disableDictionaryItem,
   removeHolderCap,
   saveCodeRule,
   saveDedupDomain,
@@ -211,6 +212,8 @@ export function CrmSettingsClient({
   const [dictSort, setDictSort] = useState("0");
   const [dictEnabled, setDictEnabled] = useState(true);
   const [dictDeleteTarget, setDictDeleteTarget] = useState<DictionaryItem | null>(null);
+  const [dictDisableTarget, setDictDisableTarget] = useState<DictionaryItem | null>(null);
+  const [dictMigrateTo, setDictMigrateTo] = useState("");
 
   const [policyDialog, setPolicyDialog] = useState<PolicyDialog>(null);
   const [policyHolderCap, setPolicyHolderCap] = useState("150");
@@ -322,6 +325,10 @@ export function CrmSettingsClient({
     ? (CRM_DICTIONARY_TYPES.find((item) => item.key === dictSheetType)?.label ?? dictSheetType)
     : "";
   const sheetEnabled = sheetItems.filter((item) => item.enabled).length;
+  /** 停用迁移的候选：同类型下其他启用项 */
+  const dictMigrateOptions = dictDisableTarget
+    ? sheetItems.filter((item) => item.enabled && item.id !== dictDisableTarget.id)
+    : [];
 
   function openDictSheet(type: string) {
     setInline(null);
@@ -333,6 +340,8 @@ export function CrmSettingsClient({
     setDictSheetType(null);
     setDictDialog(null);
     setInline(null);
+    setDictDisableTarget(null);
+    setDictMigrateTo("");
   }
 
   function openCreateDict() {
@@ -345,8 +354,14 @@ export function CrmSettingsClient({
     setDictDialog({ mode: "create" });
   }
 
-  /** 抽屉内直接切换启用状态：复用保存接口，编码留空表示沿用原值 */
+  /** 抽屉内直接切换启用状态：停用且有引用时先让管理员选择迁移目标 */
   function toggleDictEnabled(item: DictionaryItem) {
+    if (item.enabled && item.usage > 0) {
+      setInline(null);
+      setDictMigrateTo("");
+      setDictDisableTarget(item);
+      return;
+    }
     startTransition(async () => {
       const result = await saveDictionaryItem({
         id: item.id,
@@ -408,6 +423,29 @@ export function CrmSettingsClient({
       const result = await deleteDictionaryItem({ id: target.id });
       if (result.ok) {
         setDictDeleteTarget(null);
+        setInline(null);
+        toast(result.message, "success");
+        router.refresh();
+      } else {
+        setInline(result.message);
+      }
+    });
+  }
+
+  /** 停用选项：migrate=true 时先批量迁移客户引用，false 表示仅停用 */
+  function confirmDisableDict(migrate: boolean) {
+    const target = dictDisableTarget;
+    if (!target) {
+      return;
+    }
+    startTransition(async () => {
+      const result = await disableDictionaryItem({
+        id: target.id,
+        migrateToCode: migrate ? dictMigrateTo : "",
+      });
+      if (result.ok) {
+        setDictDisableTarget(null);
+        setDictMigrateTo("");
         setInline(null);
         toast(result.message, "success");
         router.refresh();
@@ -548,7 +586,7 @@ export function CrmSettingsClient({
               <div>
                 <h2 className={sectionTitle}>自定义选项</h2>
                 <p className={sectionDesc}>
-                  客户等级、来源、区域、客户类型、产品、置公原因等下拉选项都取自这里；停用后不再出现在新建表单中。
+                  客户等级、来源、区域、客户类型、置公原因等下拉选项都取自这里；停用后不再出现在新建表单中。
                 </p>
               </div>
             </div>
@@ -1301,6 +1339,60 @@ export function CrmSettingsClient({
         {inline ? (
           <p className="mt-1 text-[12px] leading-relaxed text-rose-600">{inline}</p>
         ) : null}
+      </ConfirmDialog>
+
+      {/* 停用选项：有引用时先选择迁移目标，也可明确选择仅停用 */}
+      <ConfirmDialog
+        open={dictDisableTarget !== null}
+        title={`停用选项「${dictDisableTarget?.label ?? ""}」？`}
+        description={`有 ${dictDisableTarget?.usage ?? 0} 条客户档案正在使用该选项。可先迁移到其他启用项再停用；仅停用会保留历史客户的旧编码。`}
+        confirmLabel="停用并迁移"
+        confirmDisabled={!dictMigrateTo}
+        pending={pending}
+        onConfirm={() => confirmDisableDict(true)}
+        onCancel={() => {
+          if (!pending) {
+            setDictDisableTarget(null);
+            setDictMigrateTo("");
+            setInline(null);
+          }
+        }}
+      >
+        <div className="mt-3 grid gap-2">
+          <label>
+            <span className={fieldLabel}>迁移到</span>
+            <Select
+              value={dictMigrateTo}
+              onValueChange={setDictMigrateTo}
+              className="w-full"
+              options={[
+                {
+                  value: "",
+                  label:
+                    dictMigrateOptions.length > 0 ? "请选择目标选项" : "没有其他启用项可用",
+                },
+                ...dictMigrateOptions.map((item) => ({
+                  value: item.code,
+                  label: `${item.label}（${item.code}）`,
+                })),
+              ]}
+            />
+          </label>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              报价单/合同的历史等级快照不会随之改变。
+            </p>
+            <button
+              type="button"
+              className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+              onClick={() => confirmDisableDict(false)}
+              disabled={pending}
+            >
+              仅停用
+            </button>
+          </div>
+          {inline ? <p className="text-[11px] leading-relaxed text-rose-600">{inline}</p> : null}
+        </div>
       </ConfirmDialog>
 
       {/* 免尾缀域名删除：删除后该域名邮箱重新参与查重 */}

@@ -305,6 +305,137 @@ export async function deleteDictionaryItem(input: { id: string }): Promise<Actio
   }
 }
 
+/**
+ * 停用自定义选项：有客户引用时可先把引用批量迁移到另一个启用项，再停用。
+ * 迁移只改客户档案；报价/合同的等级快照属于历史事实，保持原值。
+ */
+export async function disableDictionaryItem(input: {
+  id: string;
+  /** 迁移目标编码；不传表示仅停用，历史客户保留旧编码 */
+  migrateToCode?: string;
+}): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(input.id);
+    const migrateToCode = text(input.migrateToCode).toLowerCase();
+
+    if (!id) {
+      throw new Error("缺少选项");
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("自定义选项是租户级配置，只有 L1 可以停用");
+    }
+
+    let message = "选项已停用";
+    let affected = 0;
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      const existing = await client.query<{
+        dict_type: string;
+        code: string;
+        label: string;
+        enabled: boolean;
+      }>(
+        "select dict_type, code, label, enabled from trade_dictionaries where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      const row = existing.rows[0];
+      if (!row) {
+        throw new Error("选项不存在或无权修改");
+      }
+      if (!row.enabled) {
+        message = "选项已停用";
+        return;
+      }
+
+      const meta = findCrmDictionaryType(row.dict_type);
+
+      if (migrateToCode) {
+        if (!meta) {
+          throw new Error("该类型不支持迁移客户数据");
+        }
+        if (migrateToCode === row.code.toLowerCase()) {
+          throw new Error("迁移目标不能是同一项");
+        }
+        const target = await client.query<{ code: string; label: string }>(
+          `select code, label
+             from trade_dictionaries
+            where tenant_id = $1 and dict_type = $2 and lower(code) = $3
+              and enabled and id <> $4`,
+          [context.tenantId, row.dict_type, migrateToCode, id],
+        );
+        const targetRow = target.rows[0];
+        if (!targetRow) {
+          throw new Error("迁移目标不存在或已停用");
+        }
+        const cascade = await client.query(
+          `update crm_accounts
+              set ${meta.column} = $1
+            where tenant_id = $2 and ${meta.column} = $3`,
+          [targetRow.code, context.tenantId, row.code],
+        );
+        affected = cascade.rowCount ?? 0;
+        // 区域与国家对客户档案是同一口径，迁移时保持两列一致
+        if (meta.column === "region") {
+          await client.query(
+            `update crm_accounts set country = $1 where tenant_id = $2 and country = $3`,
+            [targetRow.code, context.tenantId, row.code],
+          );
+        }
+        message =
+          affected > 0
+            ? `已停用，${affected} 条客户档案迁移到「${targetRow.label}」`
+            : "选项已停用";
+      } else if (meta) {
+        const used = await client.query<{ total: number }>(
+          `select count(*)::int as total
+             from crm_accounts
+            where tenant_id = $1 and ${meta.column} = $2`,
+          [context.tenantId, row.code],
+        );
+        const usage = used.rows[0]?.total ?? 0;
+        if (usage > 0) {
+          message = `已停用；${usage} 条历史客户仍保留该编码，列表会显示编码本身`;
+        }
+      }
+
+      await client.query(
+        "update trade_dictionaries set enabled = false, updated_at = now() where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "crm.dictionary_updated",
+        targetType: "trade_dictionary",
+        targetId: id,
+        payload: {
+          dictType: row.dict_type,
+          code: row.code,
+          label: row.label,
+          enabled: false,
+          migrateToCode: migrateToCode || null,
+          affectedAccounts: affected,
+        },
+      });
+    });
+
+    refresh();
+    return { ok: true, message };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
 /** 编号规则：前缀按编号类型维护，只影响之后生成的新编号 */
 export async function saveCodeRule(input: {
   codeType: string;

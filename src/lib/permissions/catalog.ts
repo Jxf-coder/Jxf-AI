@@ -172,10 +172,8 @@ export type PermissionKey =
   | "member:profile"
   | "member:manage"
   | "member:level"
-  | "member:ssh"
   | "org:view"
   | "org:manage"
-  | "org:grant"
   | "skill:use"
   | "skill:edit"
   | "skill:publish"
@@ -185,12 +183,10 @@ export type PermissionKey =
   | "knowledge:read"
   | "knowledge:write"
   | "knowledge:confirm"
-  | "knowledge:export"
   | "token:issue"
   | "token:revoke"
   | "audit:read"
   | "platform:settings"
-  | "platform:tenant"
   | "profile:view_self"
   | "profile:edit_self"
   | "crm:read"
@@ -199,7 +195,6 @@ export type PermissionKey =
   | "crm:claim"
   | "crm:merge"
   | "crm:import"
-  | "crm:export"
   | "crm:pool_policy"
   | "crm:holder_cap"
   | "crm:dict_manage"
@@ -302,18 +297,6 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
     allowedScopes: ["DEPT"],
   },
   {
-    key: "member:ssh",
-    module: "member",
-    nameZh: "管理 SSH 访问",
-    description: "开启或关闭 L2 成员的 SSH 与公钥",
-    action: "manage",
-    risk: "high",
-    defaultEnabled: false,
-    grantable: true,
-    requiresApproval: true,
-    allowedScopes: ["DEPT", "SELF"],
-  },
-  {
     key: "org:view",
     module: "org",
     nameZh: "查看组织架构",
@@ -330,18 +313,6 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
     module: "org",
     nameZh: "管理组织架构",
     description: "新建、改名、删除部门与调整同级顺序",
-    action: "manage",
-    risk: "high",
-    defaultEnabled: false,
-    grantable: true,
-    requiresApproval: true,
-    allowedScopes: ["DEPT"],
-  },
-  {
-    key: "org:grant",
-    module: "org",
-    nameZh: "管理共享授权",
-    description: "配置授权包与交换频道的读写名单",
     action: "manage",
     risk: "high",
     defaultEnabled: false,
@@ -458,18 +429,6 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
     allowedScopes: ["DEPT"],
   },
   {
-    key: "knowledge:export",
-    module: "knowledge",
-    nameZh: "导出知识交接包",
-    description: "导出知识库交接包与证据清单",
-    action: "write",
-    risk: "high",
-    defaultEnabled: false,
-    grantable: true,
-    requiresApproval: true,
-    allowedScopes: ["DEPT"],
-  },
-  {
     key: "token:issue",
     module: "token",
     nameZh: "签发 MCP 令牌",
@@ -510,18 +469,6 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
     module: "platform",
     nameZh: "管理系统设置",
     description: "修改品牌、模型密钥、连接器等全局设置",
-    action: "manage",
-    risk: "critical",
-    defaultEnabled: false,
-    grantable: false,
-    requiresApproval: true,
-    allowedScopes: ["ALL"],
-  },
-  {
-    key: "platform:tenant",
-    module: "platform",
-    nameZh: "管理租户与行业",
-    description: "修改租户策略、行业能力与套餐",
     action: "manage",
     risk: "critical",
     defaultEnabled: false,
@@ -620,18 +567,6 @@ export const PERMISSION_NODES: readonly PermissionNode[] = [
     description: "导入客户、联系人与产品数据",
     action: "write",
     risk: "high",
-    defaultEnabled: false,
-    grantable: true,
-    requiresApproval: true,
-    allowedScopes: ["DEPT"],
-  },
-  {
-    key: "crm:export",
-    module: "crm",
-    nameZh: "客户与交易导出",
-    description: "导出客户与交易数据（异步打包）",
-    action: "write",
-    risk: "medium",
     defaultEnabled: false,
     grantable: true,
     requiresApproval: true,
@@ -1076,7 +1011,6 @@ const L2_CEILING: readonly PermissionKey[] = [
   "crm:claim",
   "crm:merge",
   "crm:import",
-  "crm:export",
   "crm:pool_policy",
   "crm:holder_cap",
   "crm:reminder_read",
@@ -1113,6 +1047,7 @@ const L3_CEILING: readonly PermissionKey[] = [
   "crm:read",
   "crm:write",
   "crm:claim",
+  "crm:merge",
   "crm:reminder_read",
   "trade:product_read",
   "trade:quote_read",

@@ -89,12 +89,14 @@ export default async function OrganizationPage({
     const canViewOrg = actor ? authorize(actor, "org:view").allowed : false;
     const canManageOrg = actor ? authorize(actor, "org:manage").allowed : false;
     const canManageMembers = actor ? authorize(actor, "member:manage").allowed : false;
+    const canChangeLevel = actor ? authorize(actor, "member:level").allowed : false;
 
     if (!actor || !canViewOrg) {
       return {
         canViewOrg,
         canManageOrg,
         canManageMembers,
+        canChangeLevel,
         departments: [] as OrgDepartment[],
         activeMembers: [] as OrgMember[],
         memberRows: [] as MemberTableRow[],
@@ -158,6 +160,7 @@ export default async function OrganizationPage({
       canViewOrg,
       canManageOrg,
       canManageMembers,
+      canChangeLevel,
       departments: departments.rows,
       activeMembers: activeMembers.rows,
       memberRows,
@@ -236,6 +239,7 @@ export default async function OrganizationPage({
                 name: department.name,
               }))}
               canManageMembers={data.canManageMembers}
+              canChangeLevel={data.canChangeLevel}
               defaultDepartmentId={defaultParentId}
               initialStatus={initialStatus}
               initialDepartmentId={initialDepartmentId}

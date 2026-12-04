@@ -25,6 +25,9 @@ as $fn$
   );
 $fn$;
 
+-- 返回「例外授权覆盖的归属人集合」，供策略里 owner_user_id = any(...) 比对。
+-- USERS 直接取用户；DEPARTMENTS 展开为该部门当前在岗成员；
+-- ALL 展开为租户内全部在岗成员（无归属人的公海/重点池数据仍由公海策略控制）。
 create or replace function app.scope_grant_refs(p_domain text, p_capability text)
 returns uuid[]
 language sql
@@ -32,15 +35,46 @@ stable
 security definer
 set search_path = public, pg_temp
 as $fn$
-  select coalesce(array_agg(ref), '{}'::uuid[])
+  select coalesce(array_agg(distinct ref), '{}'::uuid[])
     from (
-      select distinct unnest(g.scope_refs) as ref
+      select unnest(g.scope_refs) as ref
         from data_scope_grants g
        where g.tenant_id = app.current_tenant_id()
          and g.grantee_user_id = app.current_user_id()
          and g.domain = p_domain
          and g.capability = p_capability
-         and g.scope_type in ('USERS', 'DEPARTMENTS')
+         and g.scope_type = 'USERS'
+         and g.valid_from <= now()
+         and (g.valid_until is null or g.valid_until > now())
+
+      union
+
+      select m.user_id as ref
+        from data_scope_grants g
+        join memberships m
+          on m.tenant_id = g.tenant_id
+         and m.status = 'active'
+         and m.department_id = any(g.scope_refs)
+       where g.tenant_id = app.current_tenant_id()
+         and g.grantee_user_id = app.current_user_id()
+         and g.domain = p_domain
+         and g.capability = p_capability
+         and g.scope_type = 'DEPARTMENTS'
+         and g.valid_from <= now()
+         and (g.valid_until is null or g.valid_until > now())
+
+      union
+
+      select m.user_id as ref
+        from data_scope_grants g
+        join memberships m
+          on m.tenant_id = g.tenant_id
+         and m.status = 'active'
+       where g.tenant_id = app.current_tenant_id()
+         and g.grantee_user_id = app.current_user_id()
+         and g.domain = p_domain
+         and g.capability = p_capability
+         and g.scope_type = 'ALL'
          and g.valid_from <= now()
          and (g.valid_until is null or g.valid_until > now())
     ) refs;

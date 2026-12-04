@@ -134,7 +134,9 @@ function toActionMessage(error: unknown): string {
       return "成员任用不存在或已失效";
     }
     if (code === "23514") {
-      return "不能移出最后一位 L1 老板账号";
+      return error.message.includes("demote")
+        ? "不能把最后一位 L1 老板降级"
+        : "不能移出最后一位 L1 老板账号";
     }
     return error.message;
   }
@@ -682,6 +684,104 @@ export async function updateMemberBasics(input: {
 
     revalidateOrganization();
     return { ok: true, message: "员工资料已更新" };
+  } catch (error) {
+    return { ok: false, message: toActionMessage(error) };
+  }
+}
+
+/**
+ * 调整成员权限等级：仅 L1（member:level）。
+ * 等级变化会切换到对应默认模板，因此同时清空专用模板并递增权限版本，
+ * 避免沿用与新等级不匹配的模板（例如 fd 的越限权限）。
+ */
+export async function updateMemberLevel(input: {
+  membershipId: string;
+  level: string;
+}): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  try {
+    const membershipId = String(input?.membershipId ?? "").trim();
+    const level = String(input?.level ?? "").trim();
+    if (!membershipId) {
+      throw new Error("成员任用缺失");
+    }
+    if (!ACCESS_LEVELS.includes(level as (typeof ACCESS_LEVELS)[number])) {
+      throw new Error("权限等级非法");
+    }
+
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const result = await withUserContext(context, async (client) => {
+      const rows = await client.query<{
+        user_id: string;
+        department_id: string;
+        department_name: string;
+        access_level: (typeof ACCESS_LEVELS)[number];
+        member_name: string | null;
+        phone: string | null;
+      }>(
+        `select m.user_id, m.department_id, d.name as department_name,
+                m.access_level, u.name as member_name, u.phone
+           from memberships m
+           join departments d on d.id = m.department_id
+           join users u on u.id = m.user_id
+          where m.id = $1
+            and m.status = 'active'`,
+        [membershipId],
+      );
+      const target = rows.rows[0];
+      if (!target) {
+        throw new Error("成员任用不存在或已失效");
+      }
+      if (target.access_level === level) {
+        return { changed: false as const, previousLevel: target.access_level };
+      }
+
+      await requireContextPermission(client, context, "member:level", {
+        kind: "membership",
+        id: membershipId,
+        departmentId: target.department_id,
+      });
+      if (level === "L1") {
+        const actor = await resolveContextPermissions(client, context);
+        requireProtectedCapability(actor, "protected:root_account");
+      }
+
+      await client.query("select app.update_membership_profile($1, null, null, $2)", [
+        membershipId,
+        level,
+      ]);
+      const version = await client.query<{ version: string | number }>(
+        "select app.bump_permission_revision($1) as version",
+        [target.user_id],
+      );
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: target.department_id,
+        action: "permission.member_level_updated",
+        targetType: "membership",
+        targetId: membershipId,
+        payload: {
+          targetName: target.member_name,
+          targetPhone: target.phone,
+          departmentName: target.department_name,
+          previousLevel: target.access_level,
+          level,
+          version: Number(version.rows[0]?.version ?? 0),
+        },
+      });
+
+      return { changed: true as const, previousLevel: target.access_level };
+    });
+
+    if (!result.changed) {
+      return { ok: true, message: "等级未变化" };
+    }
+    revalidateOrganization();
+    revalidatePath("/", "layout");
+    return { ok: true, message: `已将等级从 ${result.previousLevel} 调整为 ${level}` };
   } catch (error) {
     return { ok: false, message: toActionMessage(error) };
   }

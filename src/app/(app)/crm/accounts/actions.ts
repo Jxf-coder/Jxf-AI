@@ -145,7 +145,45 @@ async function probePrimaryContactEmail(
 const CONTACT_STATUS = ["untouched", "mailed", "wechat", "replied", "no_reply", "unreachable"];
 const DEAL_STATUS = ["potential", "quoting", "negotiating", "won", "lost"];
 const CONTACT_ROLE = ["decision", "tech", "purchase", "finance", "other"];
-const GRADE_VALUES = ["A", "B", "C", "D"];
+/** 未配置客户等级字典时的兜底编码（旧环境兼容） */
+const LEGACY_GRADE_VALUES = ["A", "B", "C", "D"];
+
+/**
+ * 客户等级统一走 customer_grade 字典：接受编码或显示名，返回字典编码。
+ * 校验包含停用项，避免历史档案因等级被停用而无法保存。
+ */
+async function resolveGradeCode(
+  client: PoolClient,
+  tenantId: string,
+  raw: string,
+): Promise<string> {
+  const value = raw.trim();
+  if (!value) {
+    throw new Error("客户等级必填");
+  }
+  const rows = await client.query<{ code: string; label: string }>(
+    `select code, label
+       from trade_dictionaries
+      where tenant_id = $1 and dict_type = 'customer_grade'
+      order by sort, code`,
+    [tenantId],
+  );
+  if (rows.rows.length === 0) {
+    const legacy = value.toUpperCase();
+    if (!LEGACY_GRADE_VALUES.includes(legacy)) {
+      throw new Error("客户等级必须从 A / B / C / D 中选择");
+    }
+    return legacy;
+  }
+  const target = value.toLowerCase();
+  const hit = rows.rows.find(
+    (row) => row.code.toLowerCase() === target || row.label.trim().toLowerCase() === target,
+  );
+  if (!hit) {
+    throw new Error(`客户等级不在自定义选项中：${value}`);
+  }
+  return hit.code;
+}
 /** 模糊相似只在名称 / 邮箱 / 国家变化时触发，电话变化不参与 */
 const DEDUP_FUZZY_KEYS = new Set(["email", "name", "region"]);
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -261,9 +299,9 @@ export async function createAccount(input: {
     if (!source) {
       throw new Error("客户来源必填");
     }
-    const grade = input.grade.trim().toUpperCase();
-    if (!GRADE_VALUES.includes(grade)) {
-      throw new Error("客户等级必须从 A / B / C / D 中选择");
+    const gradeInput = input.grade.trim();
+    if (!gradeInput) {
+      throw new Error("客户等级必填");
     }
     const customerType = input.customerType.trim();
     if (!customerType) {
@@ -289,11 +327,15 @@ export async function createAccount(input: {
     }
 
     await withUserContext(context, async (client) => {
+      // 新建客户的归属人就是当前用户：L3 的 crm:write 是 SELF，必须带 ownerUserId 才能通过范围校验
       await requireContextPermission(client, context, "crm:write", {
         kind: "department",
         id: departmentId,
         departmentId,
+        ownerUserId: context.userId,
       });
+
+      const grade = await resolveGradeCode(client, context.tenantId, gradeInput);
 
       // 查重：邮箱（企业域）/ 电话硬拦截；名称 + 国家相同强提醒；名称单独重复只记录不再拦截
       await crmDedupLock(client, context.tenantId, [
@@ -480,10 +522,7 @@ export async function updateAccount(input: {
           throw new Error("国家 / 地区必填");
         }
         if (change.key === "grade") {
-          change.value = change.value.toUpperCase();
-          if (!GRADE_VALUES.includes(change.value)) {
-            throw new Error("客户等级必须从 A / B / C / D 中选择");
-          }
+          change.value = await resolveGradeCode(client, context.tenantId, change.value);
         }
         if (change.key === "customer_type" && !change.value) {
           throw new Error("客户类型必填");
@@ -2324,10 +2363,7 @@ async function analyzeImport(
     }
     if (!values.grade) {
       errors.push("客户等级不能为空");
-    } else if (!GRADE_VALUES.includes(values.grade.toUpperCase())) {
-      errors.push("客户等级只能是 A / B / C / D");
     } else {
-      values.grade = values.grade.toUpperCase();
       const matched = matchDict("customer_grade", values.grade);
       if (!matched.ok) {
         errors.push(`客户等级不在字典中：${values.grade}`);
@@ -2348,7 +2384,6 @@ async function analyzeImport(
     for (const [key, dictType, label] of [
       ["source", "customer_source", "客户来源"],
       ["region", "customer_region", "区域"],
-      ["country", "customer_country", "国家"],
     ] as const) {
       if (!values[key]) {
         continue;

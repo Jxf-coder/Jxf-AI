@@ -103,6 +103,7 @@ export function resolveEffectivePermissions(input: ResolvePermissionsInput): Res
       grants,
       denies: new Set<PermissionKey>(),
       ignoredKeys: [],
+      beyondLevelCeiling: false,
     };
   }
 
@@ -175,6 +176,7 @@ export function resolveEffectivePermissions(input: ResolvePermissionsInput): Res
     grants,
     denies,
     ignoredKeys: [...ignored],
+    beyondLevelCeiling: Boolean(input.allowBeyondCeiling),
   };
 }
 

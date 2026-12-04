@@ -73,6 +73,12 @@ create policy users_app_update on users
 -- 删：人员只做离岗（memberships.status），不允许物理删除；不建策略即默认拒绝
 revoke delete on users from jxf_app;
 
+-- 列级写权限：应用层只允许改资料类字段（姓名/手机/邮箱/生日/头像/汇报线）。
+-- status、password_hash、email_verified 等敏感列不得由 jxf_app 直连改写；
+-- 状态变更只能走 014_pending_handover.sql 的 SECURITY DEFINER 函数。
+revoke update on users from jxf_app;
+grant update (name, phone, email, birthday, image, manager_user_id) on users to jxf_app;
+
 -- Auth.js 适配器：jxf_auth 只碰认证相关表，需原样读写
 drop policy if exists users_auth_all on users;
 create policy users_auth_all on users

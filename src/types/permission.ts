@@ -82,6 +82,8 @@ export interface ResolvedPermissions {
   denies: ReadonlySet<PermissionKey>;
   /** 目录中不存在、等级不允许或 Scope 非法的授权行，便于日志与排查 */
   ignoredKeys: readonly string[];
+  /** 专用模板允许突破等级上限（如 fd 财务视角），authorize 据此跳过上限校验 */
+  beyondLevelCeiling: boolean;
 }
 
 export interface PermissionGrantInput {

@@ -1906,7 +1906,7 @@ export function AccountDetailClient({
         <div className="min-w-0">
           <h1 className={`${pageTitle} break-words`}>{account.name}</h1>
           <p className={pageSubtitle}>
-            {[account.code, dictLabel("country", account.country) || dictLabel("region", account.region)]
+            {[account.code, dictLabel("region", account.country) || dictLabel("region", account.region)]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -2128,10 +2128,24 @@ export function AccountDetailClient({
                           className="w-full"
                           options={[
                             { value: "", label: "请选择" },
-                            { value: "A", label: "A 级" },
-                            { value: "B", label: "B 级" },
-                            { value: "C", label: "C 级" },
-                            { value: "D", label: "D 级" },
+                            ...(dictOptions.grade.length > 0
+                              ? [
+                                  // 历史值不在当前字典时补一项，避免打开表单就把旧等级清空
+                                  ...(account.grade &&
+                                  !dictOptions.grade.some((item) => item.code === account.grade)
+                                    ? [{ value: account.grade, label: account.grade }]
+                                    : []),
+                                  ...dictOptions.grade.map((item) => ({
+                                    value: item.code,
+                                    label: item.label,
+                                  })),
+                                ]
+                              : [
+                                  { value: "A", label: "A 级" },
+                                  { value: "B", label: "B 级" },
+                                  { value: "C", label: "C 级" },
+                                  { value: "D", label: "D 级" },
+                                ]),
                           ]}
                         />
                       ) : dictFieldOptions.length > 0 ? (
@@ -2401,7 +2415,7 @@ export function AccountDetailClient({
                   <div className={BENTO_FIELDS}>
                     <Field
                       label="国家 / 地区"
-                      value={dictLabel("region", account.region) || dictLabel("country", account.country)}
+                      value={dictLabel("region", account.region) || dictLabel("region", account.country)}
                     />
                     <Field label="销售区域" value={account.salesRegion} />
                     <Field label="客户来源" value={dictLabel("source", account.source)} />
@@ -2702,7 +2716,7 @@ export function AccountDetailClient({
                   {
                     label: "国家 / 地区",
                     value:
-                      dictLabel("country", account.country) || dictLabel("region", account.region),
+                      dictLabel("region", account.country) || dictLabel("region", account.region),
                   },
                   { label: "来源", value: dictLabel("source", account.source) },
                   { label: "客户类型", value: dictLabel("customerType", account.customerType) },

@@ -9,7 +9,8 @@
 
 -- ---------------------------------------------------------------------------
 -- 权限键判定：与 src/lib/permissions/resolve.ts 的顺序保持一致
---   用户授权（未过期）> 角色模板授权 > 拒绝
+--   L1 根用户（忽略模板与个人 deny）> 等级上限（beyond 模板可越限）> 用户授权 > 模板授权 > 拒绝
+-- 等级上限来自 permission_level_ceilings（0125 建表、096 自动生成并重放写入）。
 -- ---------------------------------------------------------------------------
 create or replace function app.has_permission_key(p_key text)
 returns boolean
@@ -19,8 +20,13 @@ security definer
 set search_path = public, pg_temp
 as $fn$
   with me as (
-    select coalesce(m.role_template_key, lower(m.access_level::text)) as template_id
+    select coalesce(m.role_template_key, lower(m.access_level::text)) as template_id,
+           m.access_level = 'L1' as is_l1,
+           m.access_level as level,
+           coalesce(t.beyond_level_ceiling, false) as beyond
       from memberships m
+      left join role_templates t
+        on t.id = coalesce(m.role_template_key, lower(m.access_level::text))
      where m.tenant_id = app.current_tenant_id()
        and m.user_id = app.current_user_id()
        and m.status = 'active'
@@ -43,11 +49,23 @@ as $fn$
      where g.permission_key = p_key
      limit 1
   )
-  select coalesce(
-    (select effect = 'allow' from user_rule),
-    (select effect = 'allow' from template_rule),
-    false
-  )
+  select coalesce((select me.is_l1 from me), false)
+      or (
+           (
+             coalesce((select me.beyond from me), false)
+             or exists (
+               select 1
+                 from permission_level_ceilings c
+                 join me on c.level = me.level
+                where c.permission_key = p_key
+             )
+           )
+           and coalesce(
+             (select effect = 'allow' from user_rule),
+             (select effect = 'allow' from template_rule),
+             false
+           )
+         )
 $fn$;
 
 revoke all on function app.has_permission_key(text) from public;

@@ -4,7 +4,10 @@ export interface QuoteAccountOption {
   id: string;
   code: string;
   name: string;
+  /** 等级编码（customer_grade 字典） */
   grade: string;
+  /** 等级显示名，下拉里展示用它，避免直接露出 gr_a 这类编码 */
+  gradeLabel: string;
 }
 
 export interface QuoteContactOption {

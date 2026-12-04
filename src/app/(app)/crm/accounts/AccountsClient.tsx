@@ -498,7 +498,7 @@ export function AccountsClient({
         );
       case "country": {
         // 国家字段统一存在 region（customer_region 字典编码），country 仅作历史值兜底
-        const countryLabel = dictLabel("region", account.region) || dictLabel("country", account.country);
+        const countryLabel = dictLabel("region", account.region) || dictLabel("region", account.country);
         return (
           <span className="truncate text-[12px] text-zinc-500" title={countryLabel}>
             {countryLabel || "—"}

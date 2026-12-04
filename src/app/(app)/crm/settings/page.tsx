@@ -153,11 +153,6 @@ export default async function CrmSettingsPage({
             where tenant_id = $1 and coalesce(region, '') <> ''
             group by region
            union all
-           select 'customer_country', country, count(*)::int
-             from crm_accounts
-            where tenant_id = $1 and coalesce(country, '') <> ''
-            group by country
-           union all
            select 'pool_release_reason', released_reason, count(*)::int
              from crm_accounts
             where tenant_id = $1 and coalesce(released_reason, '') <> ''

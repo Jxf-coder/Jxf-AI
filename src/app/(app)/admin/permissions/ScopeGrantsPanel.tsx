@@ -236,7 +236,7 @@ export function ScopeGrantsPanel({
           <div>
             <h2 className={cardTitle}>数据范围例外</h2>
             <p className={`${cardDesc} mb-0`}>
-              临时把某个成员的数据范围扩到指定成员 / 部门，到期自动失效；只影响读写的行级范围，不影响权限点。
+              临时把某个成员的数据范围扩到指定成员 / 部门 / 全租户，到期自动失效；只影响客户域读写的行级范围，不影响权限点。
             </p>
           </div>
           <button type="button" className={btnBlue} onClick={openScope} disabled={pending}>
@@ -376,12 +376,7 @@ export function ScopeGrantsPanel({
                 onValueChange={(value) =>
                   setScopeDialog((current) => current && { ...current, domain: value })
                 }
-                options={[
-                  { value: "crm", label: "客户" },
-                  { value: "trade", label: "交易" },
-                  { value: "mail", label: "邮件" },
-                  { value: "reminder", label: "提醒" },
-                ]}
+                options={[{ value: "crm", label: "客户" }]}
               />
             </label>
             <label>
@@ -446,6 +441,7 @@ export function ScopeGrantsPanel({
               <input
                 className={input}
                 type="date"
+                min={new Date().toLocaleDateString("en-CA")}
                 value={scopeDialog.validUntil}
                 onChange={(event) =>
                   setScopeDialog((current) => current && { ...current, validUntil: event.target.value })

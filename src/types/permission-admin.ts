@@ -17,6 +17,8 @@ export type GrantEffect = "allow" | "deny";
 export interface AdminGrant {
   scope: PermissionScope;
   effect: GrantEffect;
+  /** 到期时间（ISO 日期/时间）；null 表示永久 */
+  expiresAt?: string | null;
 }
 
 export type AdminGrantMap = Partial<Record<PermissionKey, AdminGrant>>;
@@ -65,4 +67,6 @@ export interface AdminPayloadGrant {
   permissionKey: PermissionKey;
   scope: PermissionScope;
   effect: GrantEffect;
+  /** 到期时间（ISO 时间）；null 表示永久 */
+  expiresAt?: string | null;
 }

@@ -26,6 +26,8 @@ export function MemberPanel({
   onSelectMember,
   onModeChange,
   onScopeChange,
+  expiry,
+  onExpiryChange,
   onTemplateChange,
   templateSaving,
   onReset,
@@ -41,6 +43,9 @@ export function MemberPanel({
   onSelectMember: (userId: string) => void;
   onModeChange: (key: PermissionKey, mode: MemberMode) => void;
   onScopeChange: (key: PermissionKey, scope: PermissionScope) => void;
+  /** 个人授权统一到期日（YYYY-MM-DD）；空串表示永久 */
+  expiry: string;
+  onExpiryChange: (value: string) => void;
   onTemplateChange: (templateKey: string) => void;
   templateSaving: boolean;
   onReset: () => void;
@@ -164,6 +169,20 @@ export function MemberPanel({
                   placeholder="搜索权限点、Key"
                   aria-label="搜索成员权限点"
                 />
+                {selected.level !== "L1" ? (
+                  <label className="flex items-center gap-2 whitespace-nowrap text-[12px] text-zinc-500">
+                    <span>授权到期</span>
+                    <input
+                      type="date"
+                      className="perm-search"
+                      value={expiry}
+                      min={new Date().toLocaleDateString("en-CA")}
+                      onChange={(event) => onExpiryChange(event.target.value)}
+                      aria-label="个人授权统一到期日"
+                      title="留空表示永久；修改后应用到当前成员的全部个人授权"
+                    />
+                  </label>
+                ) : null}
                 {selected.level !== "L1" ? (
                   <label className="flex items-center gap-2 whitespace-nowrap text-[12px] text-zinc-500">
                     <span>专用模板</span>

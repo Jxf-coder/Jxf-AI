@@ -1163,10 +1163,14 @@ export function ArchivesClient({
               className="w-full"
               options={[
                 { value: "", label: "请选择" },
-                { value: "A", label: "A 级" },
-                { value: "B", label: "B 级" },
-                { value: "C", label: "C 级" },
-                { value: "D", label: "D 级" },
+                ...(dictOptions.grade.length > 0
+                  ? dictOptions.grade.map((item) => ({ value: item.code, label: item.label }))
+                  : [
+                      { value: "A", label: "A 级" },
+                      { value: "B", label: "B 级" },
+                      { value: "C", label: "C 级" },
+                      { value: "D", label: "D 级" },
+                    ]),
               ]}
             />
           </label>

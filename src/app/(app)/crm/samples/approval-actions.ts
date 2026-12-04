@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import type { PoolClient } from "pg";
 
 import { requireSession } from "@/lib/auth/session";
 import { invalidateShellBellCounts } from "@/lib/bell-counts";
@@ -25,6 +26,33 @@ function resolveShipmentId(raw: string): string {
     throw new Error("寄样单标识格式不正确");
   }
   return id;
+}
+
+/**
+ * 读取寄样单的部门与归属人，作为权限资源上下文。
+ * trade:sample_write 只允许 DEPT / SELF，缺少资源会被守卫直接拒绝。
+ */
+async function loadShipmentResource(client: PoolClient, tenantId: string, id: string) {
+  const result = await client.query<{
+    department_id: string;
+    sales_user_id: string | null;
+    created_by: string | null;
+  }>(
+    `select department_id, sales_user_id, created_by
+       from sample_shipments
+      where id = $1 and tenant_id = $2`,
+    [id, tenantId],
+  );
+  const row = result.rows[0];
+  if (!row) {
+    throw new Error("寄样单不存在或你无权操作");
+  }
+  return {
+    kind: "sample_shipment",
+    id,
+    departmentId: row.department_id,
+    ownerUserId: row.sales_user_id ?? row.created_by ?? null,
+  };
 }
 
 /** 把库内函数抛出的错误翻译成可读提示 */
@@ -54,7 +82,8 @@ export async function submitSampleShipmentApproval(
     const context = await resolveUserContext(session.userId, requestId);
 
     const status = await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "trade:sample_write");
+      const resource = await loadShipmentResource(client, context.tenantId, id);
+      await requireContextPermission(client, context, "trade:sample_write", resource);
       const result = await client.query<{ data: { status?: string } | null }>(
         "select app.sample_shipment_submit($1) as data",
         [id],
@@ -101,7 +130,8 @@ export async function decideSampleShipmentApproval(
       | null = null;
 
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "trade:sample_write");
+      const resource = await loadShipmentResource(client, context.tenantId, id);
+      await requireContextPermission(client, context, "trade:sample_write", resource);
       const result = await client.query<{
         data: { code?: string; status?: string; submitted_by?: string | null } | null;
       }>("select app.sample_shipment_decide($1, $2, $3) as data", [id, approve, reason || null]);

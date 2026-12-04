@@ -55,7 +55,13 @@ function grantsEqual(a: AdminGrantMap, b: AdminGrantMap): boolean {
   return aKeys.every((key) => {
     const left = a[key];
     const right = b[key];
-    return Boolean(left && right && left.scope === right.scope && left.effect === right.effect);
+    return Boolean(
+      left &&
+        right &&
+        left.scope === right.scope &&
+        left.effect === right.effect &&
+        (left.expiresAt ?? "") === (right.expiresAt ?? ""),
+    );
   });
 }
 
@@ -106,6 +112,21 @@ export function PermissionAdminClient({
   const initialMemberId =
     members.find((member) => member.level !== "L1")?.userId ?? members[0]?.userId ?? "";
   const [selectedMemberId, setSelectedMemberId] = useState(initialMemberId);
+  /** 个人授权统一到期日（YYYY-MM-DD）；空串表示永久 */
+  const [memberExpiry, setMemberExpiry] = useState<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const member of members) {
+      const values = [
+        ...new Set(
+          Object.values(member.grants)
+            .map((grant) => grant.expiresAt ?? "")
+            .filter((value) => value !== ""),
+        ),
+      ];
+      map[member.userId] = values.length === 1 ? values[0] : "";
+    }
+    return map;
+  });
 
   const [pending, setPending] = useState<string | null>(null);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
@@ -291,7 +312,11 @@ export function PermissionAdminClient({
       existing?.scope ??
       (templateGrant?.effect === "allow" ? templateGrant.scope : undefined) ??
       defaultScope(node);
-    updateMemberGrant(key, { scope: fallbackScope, effect: mode });
+    updateMemberGrant(key, {
+      scope: fallbackScope,
+      effect: mode,
+      expiresAt: existing?.expiresAt ?? memberExpiry[selectedMember.userId] ?? null,
+    });
   }
 
   function changeMemberScope(key: PermissionKey, scope: PermissionScope) {
@@ -300,6 +325,26 @@ export function PermissionAdminClient({
       return;
     }
     updateMemberGrant(key, { ...current, scope });
+  }
+
+  /** 统一设置个人授权到期日：空值表示永久，同时更新当前草稿里的所有覆盖项 */
+  function changeMemberExpiry(value: string) {
+    if (!selectedMember) {
+      return;
+    }
+    const userId = selectedMember.userId;
+    setMemberExpiry((current) => ({ ...current, [userId]: value }));
+    setMemberDrafts((current) => {
+      const next: AdminGrantMap = { ...(current[userId] ?? {}) };
+      for (const key of Object.keys(next) as PermissionKey[]) {
+        const grant = next[key];
+        if (!grant) {
+          continue;
+        }
+        next[key] = { ...grant, expiresAt: value || null };
+      }
+      return { ...current, [userId]: next };
+    });
   }
 
   async function handleSaveTemplate() {
@@ -350,6 +395,7 @@ export function PermissionAdminClient({
         permissionKey,
         scope: grant.scope,
         effect: grant.effect,
+        expiresAt: grant.expiresAt ?? null,
       }));
 
     setPending("member");
@@ -361,7 +407,10 @@ export function PermissionAdminClient({
       });
       if (result.ok) {
         const savedMap = Object.fromEntries(
-          grants.map((grant) => [grant.permissionKey, { scope: grant.scope, effect: grant.effect }]),
+          grants.map((grant) => [
+            grant.permissionKey,
+            { scope: grant.scope, effect: grant.effect, expiresAt: grant.expiresAt ?? null },
+          ]),
         ) as AdminGrantMap;
         setSavedMemberGrants((current) => ({
           ...current,
@@ -562,6 +611,8 @@ export function PermissionAdminClient({
           onSelectMember={selectMember}
           onModeChange={changeMemberMode}
           onScopeChange={changeMemberScope}
+          expiry={memberExpiry[selectedMemberId] ?? ""}
+          onExpiryChange={changeMemberExpiry}
           onTemplateChange={changeMemberTemplate}
           templateSaving={templateSaving}
           onReset={requestResetMember}

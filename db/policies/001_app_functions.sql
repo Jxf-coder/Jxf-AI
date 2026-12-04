@@ -143,7 +143,15 @@ begin
        and m2.status = 'active'
   ) then
     delete from user_permission_grants
-     where user_id = v_user_id;
+     where tenant_id = v_tenant_id
+       and user_id = v_user_id;
+    -- 数据范围例外与资源共享同样按被授权人清理，避免离职后复职自动复活
+    delete from data_scope_grants
+     where tenant_id = v_tenant_id
+       and grantee_user_id = v_user_id;
+    delete from resource_shares
+     where tenant_id = v_tenant_id
+       and grantee_user_id = v_user_id;
     perform app.bump_permission_revision(v_user_id);
   end if;
 end

@@ -18,8 +18,6 @@ export interface CrmDictionaryFieldOptions {
   customerType: CrmDictionaryOption[];
   source: CrmDictionaryOption[];
   region: CrmDictionaryOption[];
-  country: CrmDictionaryOption[];
-  product: CrmDictionaryOption[];
   releaseReason: CrmDictionaryOption[];
 }
 
@@ -40,8 +38,6 @@ export const CRM_DICTIONARY_TYPES: CrmDictionaryTypeMeta[] = [
   { key: "customer_type", field: "customerType", column: "customer_type", short: "ct", label: "客户类型" },
   { key: "customer_source", field: "source", column: "source", short: "cs", label: "客户来源" },
   { key: "customer_region", field: "region", column: "region", short: "rg", label: "区域" },
-  { key: "customer_country", field: "country", column: "country", short: "cn", label: "国家 / 地区" },
-  { key: "customer_product", field: "product", column: "interested_products", short: "pd", label: "产品" },
   { key: "pool_release_reason", field: "releaseReason", column: "released_reason", short: "pr", label: "置公原因" },
 ];
 
@@ -85,8 +81,6 @@ export function emptyCrmDictionaryOptions(): CrmDictionaryFieldOptions {
     customerType: [],
     source: [],
     region: [],
-    country: [],
-    product: [],
     releaseReason: [],
   };
 }

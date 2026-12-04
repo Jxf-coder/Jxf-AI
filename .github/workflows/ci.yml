@@ -48,6 +48,9 @@ jobs:
       - name: 权限守卫扫描
         run: npm run verify:guards
 
+      - name: 等级权限上限一致性
+        run: npm run verify:permission-ceilings
+
       - name: 权限目录自检
         run: npm run test:permissions
 

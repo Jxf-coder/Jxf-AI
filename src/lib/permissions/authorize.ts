@@ -62,7 +62,8 @@ export function authorize(
     return allow();
   }
 
-  if (!isWithinCeiling(actor.level, key)) {
+  // 专用模板（如 fd 财务视角）显式声明可突破等级上限，解析阶段已按 allowBeyondCeiling 放行
+  if (!isWithinCeiling(actor.level, key) && !actor.beyondLevelCeiling) {
     return deny(`当前权限层级不允许「${node.nameZh}」`, { missingKey: key });
   }
 
