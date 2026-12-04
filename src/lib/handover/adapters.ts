@@ -104,3 +104,91 @@ export const agentAdapter: AssetAdapter = {
     );
   },
 };
+
+/**
+ * 客户档案（私海）。
+ * 公海与重点池没有负责人，不属于个人资产；交接只改 owner_user_id，
+ * 保持 pool_status = 'private'，不改变客户所处的池状态。
+ */
+export const crmAccountAdapter: AssetAdapter = {
+  assetType: "crm_account",
+  label: "客户档案",
+  async listBlocking(client, userId) {
+    if (
+      !(await hasTable(client, "crm_accounts")) ||
+      !(await hasColumn(client, "crm_accounts", "owner_user_id"))
+    ) {
+      return [];
+    }
+    const { rows } = await client.query<{ id: string; code: string | null; name: string | null }>(
+      `select id::text as id, code, name
+         from crm_accounts
+        where owner_user_id = $1
+          and pool_status = 'private'
+          and archived_at is null
+          and merged_into_id is null
+        order by code`,
+      [userId],
+    );
+    return rows.map((row) => ({
+      assetType: crmAccountAdapter.assetType,
+      assetId: row.id,
+      label: row.code?.trim() ? `${row.code} · ${row.name ?? ""}`.trim() : row.name?.trim() || row.id,
+    }));
+  },
+  async transfer(client, assetId, fromUserId, toUserId) {
+    if (!(await hasTable(client, "crm_accounts"))) {
+      return;
+    }
+    await client.query(
+      `update crm_accounts
+          set owner_user_id = $2,
+              updated_at = now()
+        where id = $1::uuid
+          and owner_user_id = $3
+          and pool_status = 'private'`,
+      [assetId, toUserId, fromUserId],
+    );
+  },
+};
+
+/** 报价单：交接只改业务员归属，金额、审批与版本快照保持不变 */
+export const quoteAdapter: AssetAdapter = {
+  assetType: "quote",
+  label: "报价单",
+  async listBlocking(client, userId) {
+    if (
+      !(await hasTable(client, "quotes")) ||
+      !(await hasColumn(client, "quotes", "sales_user_id"))
+    ) {
+      return [];
+    }
+    const { rows } = await client.query<{ id: string; code: string | null }>(
+      `select id::text as id, code
+         from quotes
+        where sales_user_id = $1
+          and status <> 'archived'
+        order by code`,
+      [userId],
+    );
+    return rows.map((row) => ({
+      assetType: quoteAdapter.assetType,
+      assetId: row.id,
+      label: row.code?.trim() || `报价单 ${row.id.slice(0, 8)}`,
+    }));
+  },
+  async transfer(client, assetId, fromUserId, toUserId) {
+    if (!(await hasTable(client, "quotes"))) {
+      return;
+    }
+    await client.query(
+      `update quotes
+          set sales_user_id = $2,
+              updated_at = now()
+        where id = $1::uuid
+          and sales_user_id = $3
+          and status <> 'archived'`,
+      [assetId, toUserId, fromUserId],
+    );
+  },
+};

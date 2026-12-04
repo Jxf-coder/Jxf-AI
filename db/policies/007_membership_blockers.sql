@@ -18,6 +18,8 @@ declare
   v_user_id uuid;
   v_open_work bigint := 0;
   v_assets bigint := 0;
+  v_crm_accounts bigint := 0;
+  v_quotes bigint := 0;
 begin
   if coalesce(app.current_access_level(), '') <> 'L1' then
     raise exception 'permission denied' using errcode = '42501';
@@ -60,7 +62,40 @@ begin
       into v_assets using v_user_id;
   end if;
 
-  return jsonb_build_object('open_work', v_open_work, 'assets', v_assets);
+  -- 客户档案：该成员负责的私海客户（公海与重点池没有负责人，不参与交接）
+  if to_regclass('public.crm_accounts') is not null
+     and exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'crm_accounts' and column_name = 'owner_user_id'
+     ) then
+    execute $q$
+      select count(*) from crm_accounts
+       where owner_user_id = $1
+         and pool_status = 'private'
+         and archived_at is null
+         and merged_into_id is null
+    $q$ into v_crm_accounts using v_user_id;
+  end if;
+
+  -- 报价单：该成员作为业务员的报价（归档报价不再占用业务归属）
+  if to_regclass('public.quotes') is not null
+     and exists (
+       select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'quotes' and column_name = 'sales_user_id'
+     ) then
+    execute $q$
+      select count(*) from quotes
+       where sales_user_id = $1
+         and status <> 'archived'
+    $q$ into v_quotes using v_user_id;
+  end if;
+
+  return jsonb_build_object(
+    'open_work', v_open_work,
+    'assets', v_assets,
+    'crm_accounts', v_crm_accounts,
+    'quotes', v_quotes
+  );
 end
 $fn$;
 

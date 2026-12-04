@@ -30,6 +30,8 @@ function revalidateOrganization(): void {
 interface MemberBlockers {
   open_work: number;
   assets: number;
+  crm_accounts: number;
+  quotes: number;
 }
 
 /** 把预检计数拼成可读文案；为空时返回空字符串 */
@@ -40,6 +42,12 @@ function describeBlockers(blockers: MemberBlockers): string {
   }
   if (blockers.assets > 0) {
     parts.push(`${blockers.assets} 项资产`);
+  }
+  if (blockers.crm_accounts > 0) {
+    parts.push(`${blockers.crm_accounts} 个客户`);
+  }
+  if (blockers.quotes > 0) {
+    parts.push(`${blockers.quotes} 份报价`);
   }
   return parts.join("、");
 }
@@ -836,7 +844,13 @@ export async function removeMember(
         [membershipId],
       );
       const blockers = blockerRows.rows[0]?.blockers;
-      if (blockers && (blockers.open_work > 0 || blockers.assets > 0)) {
+      if (
+        blockers &&
+        (blockers.open_work > 0 ||
+          blockers.assets > 0 ||
+          blockers.crm_accounts > 0 ||
+          blockers.quotes > 0)
+      ) {
         throw new Error(
           `该成员还有${describeBlockers(blockers)}未交接，请到「组织架构」Tab 使用「交接并移出」发起审批`,
         );
@@ -987,15 +1001,17 @@ export async function checkMemberPendingApprovals(membershipId: string): Promise
   }
 }
 
-/** 交接明细：资产 → 接收人 */
+/** 交接分配：按资产类别指定接收人；客户与报价要求接收人仍在原部门 */
 export interface HandoverAssignment {
   assetType: string;
-  assetId: string;
   toUserId: string;
 }
 
+/** 客户与报价的可见性与写入依赖部门，接收人必须留在离职成员所在部门 */
+const DEPARTMENT_BOUND_ASSET_TYPES = new Set(["crm_account", "quote"]);
+
 /**
- * 有资产的成员移出：逐条指定接收人后生成审批单。
+ * 有资产的成员移出：按类别指定接收人后生成审批单。
  * 提交后成员立即进入 pending_removal（无法登录），由 L1 在审批中心通过后正式停用。
  */
 export async function requestMemberRemoval(
@@ -1006,7 +1022,7 @@ export async function requestMemberRemoval(
     return { ok: false, message: "任用 ID 缺失" };
   }
   if (!Array.isArray(assignments) || assignments.length === 0) {
-    return { ok: false, message: "请为需要交接的资产选择接收人" };
+    return { ok: false, message: "请为需要交接的类别选择接收人" };
   }
 
   try {
@@ -1055,37 +1071,66 @@ export async function requestMemberRemoval(
         throw new Error("该成员没有需要交接的资产，请直接移出");
       }
 
-      const byAssetKey = new Map(
-        assets.map((asset) => [`${asset.assetType}:${asset.assetId}`, asset]),
-      );
-      const normalized = assignments.map((item) => {
-        const asset = byAssetKey.get(`${item.assetType}:${item.assetId}`);
-        if (!asset) {
-          throw new Error("交接资产已变化，请刷新后重试");
+      // 类别级分配：每个出现过的资产类别必须且只能指定一个接收人
+      const assetsByType = new Map<string, HandoverAsset[]>();
+      for (const asset of assets) {
+        const bucket = assetsByType.get(asset.assetType) ?? [];
+        bucket.push(asset);
+        assetsByType.set(asset.assetType, bucket);
+      }
+      const recipientByType = new Map<string, string>();
+      for (const item of assignments) {
+        if (!item.assetType || !item.toUserId) {
+          throw new Error("请为全部类别选择接收人");
         }
-        if (!item.toUserId) {
-          throw new Error("请为全部资产选择接收人");
+        if (recipientByType.has(item.assetType)) {
+          throw new Error("同一类别只能选择一个接收人");
         }
-        return { assetType: asset.assetType, assetId: asset.assetId, toUserId: item.toUserId };
-      });
-      if (new Set(normalized.map((item) => `${item.assetType}:${item.assetId}`)).size !== assets.length) {
-        throw new Error("请为全部资产选择接收人");
+        recipientByType.set(item.assetType, item.toUserId);
+      }
+      if (
+        recipientByType.size !== assetsByType.size ||
+        [...assetsByType.keys()].some((assetType) => !recipientByType.has(assetType))
+      ) {
+        throw new Error("交接资产已变化，请刷新后重试");
       }
 
-      for (const recipientId of new Set(normalized.map((item) => item.toUserId))) {
-        if (recipientId === info.user_id) {
-          throw new Error("接收人不能是即将移出的成员");
-        }
-        const recipient = await client.query<{ id: string }>(
-          `select m.id from memberships m
-            where m.user_id = $1 and m.status = 'active'
-            limit 1`,
-          [recipientId],
-        );
-        if (recipient.rows.length === 0) {
+      const recipientIds = [...new Set(recipientByType.values())];
+      if (recipientIds.includes(info.user_id)) {
+        throw new Error("接收人不能是即将移出的成员");
+      }
+
+      const recipientRows = await client.query<{ user_id: string; department_id: string }>(
+        `select user_id, department_id from memberships
+          where user_id = any($1::uuid[]) and status = 'active'`,
+        [recipientIds],
+      );
+      const departmentsByUser = new Map<string, Set<string>>();
+      for (const row of recipientRows.rows) {
+        const bucket = departmentsByUser.get(row.user_id) ?? new Set<string>();
+        bucket.add(row.department_id);
+        departmentsByUser.set(row.user_id, bucket);
+      }
+      for (const recipientId of recipientIds) {
+        const departments = departmentsByUser.get(recipientId);
+        if (!departments || departments.size === 0) {
           throw new Error("接收人没有有效任用，请重新选择");
         }
       }
+      for (const [assetType, recipientId] of recipientByType) {
+        if (!DEPARTMENT_BOUND_ASSET_TYPES.has(assetType)) {
+          continue;
+        }
+        if (!departmentsByUser.get(recipientId)?.has(info.department_id)) {
+          throw new Error("客户与报价只能交接给同部门的在职成员");
+        }
+      }
+
+      const normalized = assets.map((asset) => ({
+        assetType: asset.assetType,
+        assetId: asset.assetId,
+        toUserId: recipientByType.get(asset.assetType)!,
+      }));
 
       const created = await client.query<{ approval_id: string }>(
         "select app.create_membership_removal_request($1, $2::jsonb) as approval_id",
@@ -1107,6 +1152,9 @@ export async function requestMemberRemoval(
           departmentName: info.department_name,
           memberName: info.member_name,
           assetCount: normalized.length,
+          categories: Object.fromEntries(
+            [...assetsByType].map(([assetType, list]) => [assetType, list.length]),
+          ),
         },
       });
 
@@ -1129,7 +1177,7 @@ export async function checkMemberBlockers(
       ok: true;
       openWork: number;
       assets: number;
-      groups: Array<{ assetType: string; label: string; items: HandoverAsset[] }>;
+      groups: Array<{ assetType: string; label: string; count: number }>;
     }
   | { ok: false; message: string }
 > {
@@ -1162,7 +1210,12 @@ export async function checkMemberBlockers(
         "select app.membership_blockers($1) as blockers",
         [membershipId],
       );
-      const blockers = blockerRows.rows[0]?.blockers ?? { open_work: 0, assets: 0 };
+      const blockers = blockerRows.rows[0]?.blockers ?? {
+        open_work: 0,
+        assets: 0,
+        crm_accounts: 0,
+        quotes: 0,
+      };
       const assets = await listHandoverAssets(client, target.rows[0].user_id);
       return { blockers, assets };
     });
@@ -1170,7 +1223,7 @@ export async function checkMemberBlockers(
     return {
       ok: true,
       openWork: result.blockers.open_work ?? 0,
-      assets: result.blockers.assets ?? 0,
+      assets: result.assets.length,
       groups: groupHandoverAssets(result.assets),
     };
   } catch (error) {

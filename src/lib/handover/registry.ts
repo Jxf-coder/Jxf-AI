@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 
-import { type AssetAdapter, type HandoverAsset, agentAdapter, knowledgeAdapter } from "./adapters";
+import { type AssetAdapter, type HandoverAsset, agentAdapter, crmAccountAdapter, knowledgeAdapter, quoteAdapter } from "./adapters";
 
 export type { AssetAdapter, HandoverAsset } from "./adapters";
 
@@ -10,7 +10,12 @@ export type { AssetAdapter, HandoverAsset } from "./adapters";
  * 新增资产类型时只需实现 AssetAdapter 并加入 HANDOVER_ADAPTERS，
  * 移出流程与审批状态机无需改动。
  */
-export const HANDOVER_ADAPTERS: readonly AssetAdapter[] = [agentAdapter, knowledgeAdapter];
+export const HANDOVER_ADAPTERS: readonly AssetAdapter[] = [
+  crmAccountAdapter,
+  quoteAdapter,
+  agentAdapter,
+  knowledgeAdapter,
+];
 
 export function getAdapter(assetType: string): AssetAdapter | null {
   return HANDOVER_ADAPTERS.find((adapter) => adapter.assetType === assetType) ?? null;
@@ -28,13 +33,13 @@ export async function listHandoverAssets(
   return assets;
 }
 
-/** 按资产类型分组，供交接向导渲染 */
+/** 按资产类型分组，只返回数量供交接向导按类别渲染 */
 export function groupHandoverAssets(
   assets: HandoverAsset[],
-): Array<{ assetType: string; label: string; items: HandoverAsset[] }> {
+): Array<{ assetType: string; label: string; count: number }> {
   return HANDOVER_ADAPTERS.map((adapter) => ({
     assetType: adapter.assetType,
     label: adapter.label,
-    items: assets.filter((asset) => asset.assetType === adapter.assetType),
-  })).filter((group) => group.items.length > 0);
+    count: assets.filter((asset) => asset.assetType === adapter.assetType).length,
+  })).filter((group) => group.count > 0);
 }

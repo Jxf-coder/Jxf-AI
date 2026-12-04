@@ -57,17 +57,14 @@ interface PendingRemoval {
   memberName: string;
 }
 
-interface HandoverItem {
-  assetType: string;
-  assetId: string;
-  label: string;
-}
-
 interface PendingHandover {
   membershipId: string;
   memberName: string;
-  groups: Array<{ assetType: string; label: string; items: HandoverItem[] }>;
+  groups: Array<{ assetType: string; label: string; count: number }>;
 }
+
+/** 客户与报价只能交接给同部门成员；与服务端校验保持一致，仅用于收窄下拉候选 */
+const DEPARTMENT_BOUND_ASSET_TYPES = new Set(["crm_account", "quote"]);
 
 interface PendingDepartmentDelete {
   departmentId: string;
@@ -149,22 +146,38 @@ export function OrgTree({
     [departments],
   );
 
-  const handoverRecipients = useMemo(() => {
+  const handoverRecipientOptions = useMemo(() => {
+    const leaving = pendingHandover
+      ? members.find((member) => member.id === pendingHandover.membershipId)
+      : null;
     const seen = new Set<string>();
-    const options: Array<{ value: string; label: string }> = [];
+    const seenSameDepartment = new Set<string>();
+    const all: Array<{ value: string; label: string }> = [];
+    const sameDepartment: Array<{ value: string; label: string }> = [];
     for (const member of members) {
-      if (member.id === pendingHandover?.membershipId || seen.has(member.user_id)) {
+      if (member.id === pendingHandover?.membershipId) {
         continue;
       }
-      seen.add(member.user_id);
-      options.push({
+      const option = {
         value: member.user_id,
         label: `${member.name || member.phone || "未命名成员"} · ${
           departmentNames.get(member.department_id) ?? "未知部门"
         }`,
-      });
+      };
+      if (!seen.has(member.user_id)) {
+        seen.add(member.user_id);
+        all.push(option);
+      }
+      if (
+        leaving &&
+        member.department_id === leaving.department_id &&
+        !seenSameDepartment.has(member.user_id)
+      ) {
+        seenSameDepartment.add(member.user_id);
+        sameDepartment.push(option);
+      }
     }
-    return options;
+    return { all, sameDepartment };
   }, [members, departmentNames, pendingHandover]);
 
   const childrenOf = useMemo(() => {
@@ -332,11 +345,7 @@ export function OrgTree({
         if (result.groups.length > 0) {
           setPendingHandover({ membershipId, memberName, groups: result.groups });
           setHandoverTargets(
-            Object.fromEntries(
-              result.groups.flatMap((group) =>
-                group.items.map((item) => [`${item.assetType}:${item.assetId}`, ""]),
-              ),
-            ),
+            Object.fromEntries(result.groups.map((group) => [group.assetType, ""])),
           );
           return;
         }
@@ -353,15 +362,12 @@ export function OrgTree({
       return;
     }
     const target = pendingHandover;
-    const assignments = target.groups.flatMap((group) =>
-      group.items.map((item) => ({
-        assetType: item.assetType,
-        assetId: item.assetId,
-        toUserId: handoverTargets[`${item.assetType}:${item.assetId}`] ?? "",
-      })),
-    );
+    const assignments = target.groups.map((group) => ({
+      assetType: group.assetType,
+      toUserId: handoverTargets[group.assetType] ?? "",
+    }));
     if (assignments.some((item) => !item.toUserId)) {
-      toast("请为每一项资产选择接收人", "error");
+      toast("请为每一类资产选择接收人", "error");
       return;
     }
 
@@ -771,7 +777,7 @@ export function OrgTree({
         <ConfirmDialog
           open
           title={`离职交接 · ${pendingHandover.memberName}`}
-          description="提交后该成员立即冻结、无法登录；由 L1 在「审批中心」通过后资产完成转移并正式停用。"
+          description="提交后该成员立即冻结、无法登录；客户、报价与资产按类别整批转移，L1 在「审批中心」通过后完成交接并正式停用。"
           cardClassName="handover-card"
           confirmLabel="提交交接审批"
           pending={isPending}
@@ -782,30 +788,40 @@ export function OrgTree({
           }}
         >
           <div className="handover-groups">
-            {pendingHandover.groups.map((group) => (
-              <section className="handover-group" key={group.assetType}>
-                <h4 className="handover-group-title">
-                  {group.label} · {group.items.length} 项
-                </h4>
-                {group.items.map((item) => {
-                  const itemKey = `${item.assetType}:${item.assetId}`;
-                  return (
-                    <div className="handover-item" key={itemKey}>
-                      <span className="handover-item-label">{item.label}</span>
-                      <Select
-                        className="handover-recipient"
-                        value={handoverTargets[itemKey] ?? ""}
-                        aria-label={`${item.label}接收人`}
-                        options={[{ value: "", label: "选择接收人" }, ...handoverRecipients]}
-                        onValueChange={(value) =>
-                          setHandoverTargets((current) => ({ ...current, [itemKey]: value }))
-                        }
-                      />
-                    </div>
-                  );
-                })}
-              </section>
-            ))}
+            {pendingHandover.groups.map((group) => {
+              const options = DEPARTMENT_BOUND_ASSET_TYPES.has(group.assetType)
+                ? handoverRecipientOptions.sameDepartment
+                : handoverRecipientOptions.all;
+              return (
+                <section className="handover-group" key={group.assetType}>
+                  <h4 className="handover-group-title">
+                    {group.label} · {group.count} 项
+                  </h4>
+                  <div className="handover-item">
+                    <span className="handover-item-label">接收人</span>
+                    <Select
+                      className="handover-recipient"
+                      value={handoverTargets[group.assetType] ?? ""}
+                      aria-label={`${group.label}接收人`}
+                      options={[{ value: "", label: "选择接收人" }, ...options]}
+                      onValueChange={(value) =>
+                        setHandoverTargets((current) => ({
+                          ...current,
+                          [group.assetType]: value,
+                        }))
+                      }
+                    />
+                  </div>
+                </section>
+              );
+            })}
+            {pendingHandover.groups.some((group) =>
+              DEPARTMENT_BOUND_ASSET_TYPES.has(group.assetType),
+            ) && handoverRecipientOptions.sameDepartment.length === 0 ? (
+              <p className="hint">
+                客户与报价只能交接给同部门成员，当前部门没有可选接收人。
+              </p>
+            ) : null}
           </div>
         </ConfirmDialog>
       ) : null}

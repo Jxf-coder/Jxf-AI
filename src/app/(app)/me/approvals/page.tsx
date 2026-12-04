@@ -38,9 +38,8 @@ interface ApprovalRow {
 
 interface HandoverRow {
   approval_id: string;
-  asset_type: string;
-  asset_id: string;
-  asset_label: string;
+  asset_type: string | null;
+  item_count: number;
   to_name: string | null;
 }
 
@@ -405,13 +404,14 @@ export default async function ApprovalsPage() {
     const itemResult =
       approvalIds.length > 0
         ? await client.query<HandoverRow>(
-            `select hi.approval_id, hi.asset_type, hi.asset_id,
-                    coalesce(hi.asset_id, '') as asset_label,
+            `select hi.approval_id, hi.asset_type,
+                    count(*)::int as item_count,
                     tu.name as to_name
                from handover_items hi
                left join users tu on tu.id = hi.to_user_id
               where hi.approval_id = any($1::uuid[])
-              order by hi.asset_type, hi.asset_id`,
+              group by hi.approval_id, hi.asset_type, hi.to_user_id, tu.name
+              order by hi.asset_type, tu.name`,
             [approvalIds],
           )
         : { rows: [] as HandoverRow[] };
@@ -435,7 +435,7 @@ export default async function ApprovalsPage() {
       assetCount: row.asset_count ?? 0,
       items: (itemsByApproval.get(row.id) ?? []).map((item) => ({
         assetType: item.asset_type ?? "资产",
-        assetId: item.asset_id,
+        count: Number(item.item_count ?? 0),
         toName: item.to_name ?? "未知接收人",
       })),
     });

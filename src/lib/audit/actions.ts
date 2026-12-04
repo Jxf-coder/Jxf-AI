@@ -79,6 +79,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "membership.restored": "恢复成员",
   "membership.moved": "调整成员部门",
   "membership.removal_requested": "发起离职交接",
+  "membership.handover_transferred": "交接资产转移",
   "member.basics_updated": "修改员工资料",
   "approval.reassigned": "转交待处理审批单",
   "approval.approved": "通过交接审批",

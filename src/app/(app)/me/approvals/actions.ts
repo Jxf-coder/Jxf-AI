@@ -109,14 +109,43 @@ async function runDecision(
               and transferred_at is null`,
           [approvalId],
         );
+        const transferred = new Map<
+          string,
+          { assetType: string; toUserId: string; count: number }
+        >();
         for (const item of items.rows) {
           const adapter = getAdapter(item.asset_type);
           if (!adapter) {
             throw new Error(`未注册的资产类型：${item.asset_type}`);
           }
           await adapter.transfer(client, item.asset_id, item.from_user_id, item.to_user_id);
+          const key = `${item.asset_type}:${item.to_user_id}`;
+          const bucket = transferred.get(key) ?? {
+            assetType: item.asset_type,
+            toUserId: item.to_user_id,
+            count: 0,
+          };
+          bucket.count += 1;
+          transferred.set(key, bucket);
         }
         await client.query("select app.approve_membership_removal($1)", [approvalId]);
+
+        // 按类别写审计：一类一接收人一条，便于追溯整批转移
+        for (const entry of transferred.values()) {
+          await auditInTx(client, context, {
+            actorUserId: context.userId,
+            departmentId: info.department_id,
+            action: "membership.handover_transferred",
+            targetType: "membership",
+            targetId: info.subject_id,
+            payload: {
+              approvalId,
+              assetType: entry.assetType,
+              toUserId: entry.toUserId,
+              count: entry.count,
+            },
+          });
+        }
       } else if (decision === "reject") {
         await client.query("select app.reject_membership_removal($1, $2)", [approvalId, reason]);
       } else {

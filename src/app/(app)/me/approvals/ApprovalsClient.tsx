@@ -20,7 +20,7 @@ export interface PendingApproval {
   requesterName: string;
   submittedAt: string;
   assetCount: number;
-  items: Array<{ assetType: string; assetId: string; toName: string }>;
+  items: Array<{ assetType: string; count: number; toName: string }>;
 }
 
 export interface DecidedApproval {
@@ -31,6 +31,13 @@ export interface DecidedApproval {
   decidedAt: string | null;
   assetCount: number;
 }
+
+const HANDOVER_ASSET_LABELS: Record<string, string> = {
+  crm_account: "客户档案",
+  quote: "报价单",
+  agent: "智能体",
+  knowledge: "知识资产",
+};
 
 const STATUS_LABEL: Record<string, { text: string; className: string }> = {
   approved: { text: "已通过", className: "perm-tag perm-tag-allow" },
@@ -112,9 +119,11 @@ export function ApprovalsClient({
                   {(item.items?.length ?? 0) > 0 ? (
                     <ul className="approval-items">
                       {item.items?.map((asset) => (
-                        <li key={`${asset.assetType}:${asset.assetId}`}>
-                          <span className="perm-tag">{asset.assetType || "资产"}</span>
-                          <code className="perm-key">{asset.assetId}</code>
+                        <li key={`${asset.assetType}:${asset.toName}`}>
+                          <span className="perm-tag">
+                            {HANDOVER_ASSET_LABELS[asset.assetType] || asset.assetType || "资产"}
+                          </span>
+                          <span className="perm-key">{asset.count} 项</span>
                           <span className="perm-muted">→ {asset.toName || "未指定"}</span>
                         </li>
                       ))}
