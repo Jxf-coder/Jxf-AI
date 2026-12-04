@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-04T09:04:28Z",
+  "updated_at": "2026-12-04T09:23:14Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -23,9 +23,9 @@
     },
     ".github/workflows/ci.yml": {
       "role": "index",
-      "sha256": "2dc81eac7a88880959fff2c2416145902447714c54ff653e1475b636e54c3158",
-      "size": 1534,
-      "normalized_sha256": "2dc81eac7a88880959fff2c2416145902447714c54ff653e1475b636e54c3158"
+      "sha256": "ad9e0f42595138622698f353f871931143eba993284f49abbe03f6661e8f93bc",
+      "size": 1625,
+      "normalized_sha256": "ad9e0f42595138622698f353f871931143eba993284f49abbe03f6661e8f93bc"
     },
     ".gitignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "1fa543d47bf1a38d524cead2c421b88f6d67b06e40aff85570857cd5c527054e",
-      "size": 479703,
-      "normalized_sha256": "1fa543d47bf1a38d524cead2c421b88f6d67b06e40aff85570857cd5c527054e"
+      "sha256": "895a6494e190853c7af2b06770b7bbc20646bd0e6bf590b26e9faf42466a41fa",
+      "size": 479777,
+      "normalized_sha256": "895a6494e190853c7af2b06770b7bbc20646bd0e6bf590b26e9faf42466a41fa"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -976,9 +976,9 @@
     },
     "db/migrations/0125_permission_level_ceilings.sql": {
       "role": "index",
-      "sha256": "c3918668944c8b7064f385a70f87fb6868d8143dce88cb8c8c2b5fc0edf3e0d9",
-      "size": 971,
-      "normalized_sha256": "c3918668944c8b7064f385a70f87fb6868d8143dce88cb8c8c2b5fc0edf3e0d9"
+      "sha256": "ad7c1ed169265b27a353e391769478d505db92609a0141643ce6e0d0b1a2c6fe",
+      "size": 1221,
+      "normalized_sha256": "ad7c1ed169265b27a353e391769478d505db92609a0141643ce6e0d0b1a2c6fe"
     },
     "db/migrations/meta/0001_snapshot.json": {
       "role": "index",
@@ -2194,9 +2194,9 @@
     },
     "scripts/test-permission-core.mjs": {
       "role": "index",
-      "sha256": "cd4eedbd77c9e3c216c7e064a2373ddf651d1a9ef9a8ae0676e7b024d514f64e",
+      "sha256": "a3b9873e4337e5a4dd0e24aaf7693ceaceb07678e08f61f986a477d4256dc121",
       "size": 11265,
-      "normalized_sha256": "cd4eedbd77c9e3c216c7e064a2373ddf651d1a9ef9a8ae0676e7b024d514f64e"
+      "normalized_sha256": "a3b9873e4337e5a4dd0e24aaf7693ceaceb07678e08f61f986a477d4256dc121"
     },
     "scripts/test-permission-revoke.mjs": {
       "role": "index",
