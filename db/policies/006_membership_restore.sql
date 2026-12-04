@@ -12,13 +12,14 @@ set search_path = public, pg_temp
 as $fn$
 declare
   v_department_id uuid;
+  v_user_id uuid;
 begin
   if coalesce(app.current_access_level(), '') <> 'L1' then
     raise exception 'permission denied' using errcode = '42501';
   end if;
 
-  select m.department_id
-    into v_department_id
+  select m.department_id, m.user_id
+    into v_department_id, v_user_id
     from memberships m
    where m.id = p_membership_id
      and m.status = 'removed'
@@ -36,6 +37,13 @@ begin
      set status = 'active',
          removed_at = null
    where id = p_membership_id;
+
+  -- 恢复任用后同步激活账号：交接审批通过会把 users.status 置为 disabled，
+  -- 若只恢复任用，登录检查仍会因账号停用而拒绝。
+  update users
+     set status = 'active'
+   where id = v_user_id
+     and status = 'disabled';
 end
 $fn$;
 

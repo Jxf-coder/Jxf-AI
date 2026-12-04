@@ -146,7 +146,9 @@ begin
   else
     update users
        set name = p_name,
-           birthday = coalesce(p_birthday, birthday)
+           birthday = coalesce(p_birthday, birthday),
+           -- 重新加入已停用人员时恢复账号；pending_handover 保持冻结，避免绕过交接
+           status = case when status = 'disabled' then 'active' else status end
      where id = v_id;
   end if;
 
