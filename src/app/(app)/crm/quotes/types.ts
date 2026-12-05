@@ -1,5 +1,7 @@
 /** 报价编辑器与报价查询共用的数据形状（纯类型，不进入服务端 action 文件） */
 
+import type { QuotePriceTier } from "@/lib/crm/quote-tiers";
+
 export interface QuoteAccountOption {
   id: string;
   code: string;
@@ -160,6 +162,15 @@ export interface QuoteDetailItem {
   moq: string;
   cartonSpec: string;
   unit: string;
+  /** 对外颜色；为空时不展示 */
+  color: string;
+  /** 数值 MOQ；旧报价可能为空 */
+  moqQty: string;
+  /** 阶梯报价；旧报价为空数组 */
+  priceTiers: QuotePriceTier[];
+  /** 合同准备信息：报价单不展示，转合同时带过去 */
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   amount: string;
@@ -286,8 +297,12 @@ export interface QuoteRevisionSummary {
     lineNo: number;
     productCode: string;
     nameCn: string;
+    nameEn?: string;
     specCn: string;
     unit: string;
+    color?: string;
+    moqQty?: string;
+    priceTiers?: QuotePriceTier[];
     unitPrice: string;
     qty: string;
     amount: string;

@@ -300,6 +300,9 @@ services:
   # ---------------------------------------------------------------------------
   web-dev:
     image: node:22-alpine
+    # 与发布版 web 使用同一非 root 身份：两者共用 uploads 卷，
+    # 若 dev 以 root 写入会在卷里留下 root 属主目录，发布版（uid 1001）随后写附件会 EACCES。
+    user: "1001:1001"
     restart: unless-stopped
     init: true
     # FlClash 等代理的 fake-IP 会把邮件域名解析成 198.18.x，导致 IMAP/SMTP 超时；
@@ -387,18 +390,23 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
-  # Cloudflare Quick Tunnel：临时公网入口
+  # 公网隧道（Serveo）：可在 Docker Desktop 里手动启停
   #   - 目标固定为容器网络别名 jxf-ai:3000（即 web 服务）
-  #   - 访问地址在日志里：docker compose logs jxf-ai-tunnel | grep trycloudflare
-  #   - 临时隧道每次启动都会换域名，仅供联调演示；需要固定域名请改用命名隧道
+  #   - 启动后日志打印新地址：docker logs jxf-ai-jxf-ai-tunnel-1 | grep serveousercontent
+  #   - 每次启动都会换域名；需要固定域名请改用 Cloudflare 命名隧道
   # ---------------------------------------------------------------------------
   jxf-ai-tunnel:
-    image: cloudflare/cloudflared:latest
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.tunnel
+    image: jxf-ai/tunnel:0.1.0
     # 公网入口依赖发布版 web，随 --profile prod 一起启用
     profiles: ["prod"]
-    # 与工作台一致：不自动重启，由使用者手动控制
+    # 手动启停：不随 Docker 守护进程自动拉起，也不自动重启
     restart: "no"
-    command: ["tunnel", "--no-autoupdate", "--url", "http://jxf-ai:3000"]
+    environment:
+      TUNNEL_TARGET: jxf-ai:3000
+      TUNNEL_PORT: "80"
     depends_on:
       web:
         condition: service_healthy

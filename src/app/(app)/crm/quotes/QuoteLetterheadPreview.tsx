@@ -3,6 +3,8 @@
 import { useState } from "react";
 
 import { websiteDisplay, websiteHref } from "@/lib/crm/website";
+import { formatMoneyValue, specWithUnit } from "@/lib/crm/outward-format";
+import { firstTierPrice, tierRangeLabel, type QuotePriceTier } from "@/lib/crm/quote-tiers";
 
 import type { QuoteCustomerInfo } from "./types";
 
@@ -12,7 +14,6 @@ export interface QuoteLetterheadPreviewData {
   address: string;
   website: string;
   logoKey: string | null;
-  /** 对外联系方式：报价单快照里选中的成员 */
   contactName?: string;
   contactEmail?: string;
   contactPhone?: string;
@@ -32,6 +33,9 @@ export interface QuoteLetterheadPreviewItem {
   leadTime: string;
   qty: string;
   unit: string;
+  color: string;
+  moqQty: string;
+  priceTiers: QuotePriceTier[];
   unitPrice: string;
   amount: string;
 }
@@ -60,13 +64,6 @@ function LogoMark({ logoKey, name }: { logoKey: string; name: string }) {
   );
 }
 
-function formatMoney(value: string): string {
-  const parsed = Number(value);
-  return Number.isFinite(parsed)
-    ? parsed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : "0.00";
-}
-
 /**
  * 对外信纸预览：英文版面，只展示可对外字段。
  * 成本、利润率、内部锁汇等内部字段不在本组件中渲染。
@@ -79,10 +76,6 @@ export function QuoteLetterheadPreview({
   validUntil,
   items,
   currency,
-  subtotal,
-  additionalLabel,
-  additionalAmount,
-  total,
   priceTerm,
   priceTermNote,
   paymentTerm,
@@ -97,10 +90,6 @@ export function QuoteLetterheadPreview({
   validUntil?: string;
   items?: QuoteLetterheadPreviewItem[];
   currency?: string;
-  subtotal?: string;
-  additionalLabel?: string;
-  additionalAmount?: string;
-  total?: string;
   priceTerm?: string;
   priceTermNote?: string;
   paymentTerm?: string;
@@ -115,9 +104,6 @@ export function QuoteLetterheadPreview({
   const contactPhone = letterhead?.contactPhone || "";
   const contactEmail = letterhead?.contactEmail || "";
   const rows = items ?? [];
-  const additional = Number(additionalAmount || 0);
-  const subtotalText = subtotal ?? "0";
-  const totalText = total ?? subtotalText;
   const tradeTerm = [priceTerm, priceTermNote].filter(Boolean).join(" · ");
   const ports = [portLoading, portDestination].filter(Boolean).join(" → ");
 
@@ -128,7 +114,7 @@ export function QuoteLetterheadPreview({
           对外信纸预览
         </span>
         <span className="text-[11px] text-zinc-400">
-          缩放预览 · 导出 PDF 为完整 A4 版面
+          产品块 + 阶梯价 · 导出 PDF 为完整 A4 版面
         </span>
       </div>
 
@@ -221,87 +207,68 @@ export function QuoteLetterheadPreview({
         </div>
 
         {rows.length > 0 ? (
-          <table className="mt-3 w-full table-fixed border-collapse text-[10px]">
-            <colgroup>
-              <col style={{ width: 18 }} />
-              <col />
-              <col style={{ width: 40 }} />
-              <col style={{ width: 28 }} />
-              <col style={{ width: 52 }} />
-              <col style={{ width: 58 }} />
-            </colgroup>
-            <thead>
-              <tr className="border-y border-zinc-200 bg-zinc-50 text-zinc-500">
-                <th className="px-1 py-1 text-center font-semibold">#</th>
-                <th className="px-1 py-1 text-left font-semibold">Description</th>
-                <th className="px-1 py-1 text-right font-semibold">Qty</th>
-                <th className="px-1 py-1 text-center font-semibold">Unit</th>
-                <th className="px-1 py-1 text-right font-semibold">Unit Price</th>
-                <th className="px-1 py-1 text-right font-semibold">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((item) => {
-                const meta = [
-                  item.specCn,
-                  item.customerSku ? `SKU ${item.customerSku}` : "",
-                  item.model ? `Model ${item.model}` : "",
-                  item.hsCode ? `HS ${item.hsCode}` : "",
-                  item.cartonSpec ? `Packing ${item.cartonSpec}` : "",
-                  item.leadTime ? `Lead time ${item.leadTime}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" / ");
-                return (
-                  <tr key={item.lineNo} className="border-b border-zinc-100 align-top">
-                    <td className="px-1 py-1 text-center text-zinc-400">{item.lineNo}</td>
-                    <td className="break-words px-1 py-1">
-                      <p className="font-medium text-zinc-900">
-                        {item.nameEn || item.nameCn || item.productCode || "—"}
+          <div className="mt-4 space-y-4">
+            {rows.map((item) => {
+              const tiers = item.priceTiers.filter((tier) => tier.minQty || tier.unitPrice);
+              const meta = [
+                specWithUnit(item.specCn, item.unit),
+                item.customerSku ? `SKU ${item.customerSku}` : "",
+                item.hsCode ? `HS Code ${item.hsCode}` : "",
+                item.cartonSpec ? `Packing ${item.cartonSpec}` : "",
+                item.leadTime ? `Lead time ${item.leadTime}` : "",
+              ]
+                .filter(Boolean)
+                .join(" / ");
+              return (
+                <div key={item.lineNo} className="rounded-xl border border-black/[0.06] px-3 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12px] font-semibold text-zinc-900">
+                        {item.lineNo}. {item.nameEn || item.nameCn || item.productCode || "—"}
                       </p>
-                      {meta ? <p className="text-zinc-500">{meta}</p> : null}
-                    </td>
-                    <td className="px-1 py-1 text-right tabular-nums text-zinc-700">{item.qty}</td>
-                    <td className="px-1 py-1 text-center text-zinc-700">{item.unit || "—"}</td>
-                    <td className="px-1 py-1 text-right tabular-nums text-zinc-700">
-                      {formatMoney(item.unitPrice)}
-                    </td>
-                    <td className="px-1 py-1 text-right tabular-nums text-zinc-900">
-                      {formatMoney(item.amount)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={5} className="px-1 pt-1.5 text-right text-zinc-500">
-                  Subtotal
-                </td>
-                <td className="px-1 pt-1.5 text-right tabular-nums text-zinc-700">
-                  {currency} {formatMoney(subtotalText)}
-                </td>
-              </tr>
-              {additional !== 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-1 text-right text-zinc-500">
-                    {additionalLabel ? `Additional (${additionalLabel})` : "Additional Charges"}
-                  </td>
-                  <td className="px-1 text-right tabular-nums text-zinc-700">
-                    {currency} {formatMoney(String(additional))}
-                  </td>
-                </tr>
-              ) : null}
-              <tr className="border-t-2 border-zinc-900">
-                <td colSpan={5} className="px-1 py-1 text-right font-semibold text-zinc-900">
-                  Total
-                </td>
-                <td className="px-1 py-1 text-right font-semibold tabular-nums text-zinc-900">
-                  {currency} {formatMoney(totalText)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+                      {meta ? <p className="mt-0.5 text-[10.5px] text-zinc-500">{meta}</p> : null}
+                    </div>
+                    <div className="shrink-0 text-right text-[10.5px] text-zinc-500">
+                      {item.color ? <p>Colour: {item.color}</p> : null}
+                      <p>
+                        MOQ: {item.moqQty || tiers[0]?.minQty || "—"}
+                        {item.unit ? ` ${item.unit}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <table className="mt-2 w-full table-fixed border-collapse text-[10.5px]">
+                    <thead>
+                      <tr className="border-y border-zinc-200 bg-zinc-50 text-zinc-500">
+                        <th className="px-2 py-1 text-left font-semibold">Quantity Range</th>
+                        <th className="w-[110px] px-2 py-1 text-right font-semibold">Unit Price</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tiers.length > 0 ? (
+                        tiers.map((tier, index) => (
+                          <tr key={index} className="border-b border-zinc-100">
+                            <td className="px-2 py-1 text-zinc-700">
+                              {tierRangeLabel(tier, item.unit)}
+                            </td>
+                            <td className="px-2 py-1 text-right tabular-nums text-zinc-900">
+                              {currency} {formatMoneyValue(tier.unitPrice)}
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr className="border-b border-zinc-100">
+                          <td className="px-2 py-1 text-zinc-700">Unit Price</td>
+                          <td className="px-2 py-1 text-right tabular-nums text-zinc-900">
+                            {currency} {formatMoneyValue(firstTierPrice(item.priceTiers, item.unitPrice))}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
+          </div>
         ) : null}
 
         {tradeTerm || paymentTerm || ports || remark ? (

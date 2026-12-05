@@ -87,6 +87,7 @@ export async function saveDictionaryItem(input: {
   dictType: string;
   code: string;
   label: string;
+  labelEn?: string;
   sort: number;
   enabled: boolean;
 }): Promise<ActionResult> {
@@ -99,6 +100,7 @@ export async function saveDictionaryItem(input: {
     const dictType = text(input.dictType);
     const rawCode = text(input.code).toLowerCase();
     const label = text(input.label);
+    const labelEn = text(input.labelEn).slice(0, 120);
     const sort = toInt(input.sort ?? 0, "排序", 0, 9999);
     const enabled = Boolean(input.enabled);
 
@@ -126,9 +128,9 @@ export async function saveDictionaryItem(input: {
         assertDictionaryCode(code);
         try {
           await client.query(
-            `insert into trade_dictionaries (tenant_id, dict_type, code, label, sort, enabled)
-             values ($1, $2, $3, $4, $5, $6)`,
-            [context.tenantId, dictType, code, label, sort, enabled],
+            `insert into trade_dictionaries (tenant_id, dict_type, code, label, label_en, sort, enabled)
+             values ($1, $2, $3, $4, $5, $6, $7)`,
+            [context.tenantId, dictType, code, label, labelEn || null, sort, enabled],
           );
         } catch (error) {
           if ((error as { code?: string }).code === "23505") {
@@ -142,7 +144,7 @@ export async function saveDictionaryItem(input: {
           departmentId: context.activeDepartmentId,
           action: "crm.dictionary_created",
           targetType: "trade_dictionary",
-          payload: { dictType, code, label, sort, enabled },
+          payload: { dictType, code, label, labelEn, sort, enabled },
         });
         message = rawCode ? "选项已新增" : `选项已新增，编码为 ${code}`;
         return;
@@ -193,9 +195,9 @@ export async function saveDictionaryItem(input: {
       try {
         const updated = await client.query(
           `update trade_dictionaries
-              set dict_type = $1, code = $2, label = $3, sort = $4, enabled = $5, updated_at = now()
-            where id = $6 and tenant_id = $7`,
-          [dictType, code, label, sort, enabled, id, context.tenantId],
+              set dict_type = $1, code = $2, label = $3, label_en = $4, sort = $5, enabled = $6, updated_at = now()
+            where id = $7 and tenant_id = $8`,
+          [dictType, code, label, labelEn || null, sort, enabled, id, context.tenantId],
         );
         if (updated.rowCount === 0) {
           throw new Error("选项不存在或无权修改");
@@ -226,6 +228,7 @@ export async function saveDictionaryItem(input: {
           dictType,
           code,
           label,
+          labelEn,
           sort,
           enabled,
           previousDictType: previousType,
@@ -845,5 +848,322 @@ export async function deleteDedupDomain(input: { id: string }): Promise<ActionRe
     return { ok: true, message: `已删除 ${removedDomain}，该域名邮箱将重新参与查重` };
   } catch (error) {
     return { ok: false, message: dedupDomainErrorMessage(error) };
+  }
+}
+
+export interface PaymentAccountInput {
+  id?: string;
+  method: string;
+  currency: string;
+  beneficiary: string;
+  bankName: string;
+  bankAddress: string;
+  accountNumber: string;
+  swiftCode: string;
+  paypalEmail: string;
+  wuReceiverName: string;
+  wuReceiverCountry: string;
+  wuReceiverPhone: string;
+  isDefault: boolean;
+}
+
+/** 固定收款账户：租户级配置，只有 L1 可维护；合同保存时只做只读快照 */
+export async function savePaymentAccount(input: PaymentAccountInput): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    if (context.accessLevel !== "L1") {
+      throw new Error("收款账户是租户级配置，只有 L1 可以维护");
+    }
+    const id = text(input.id);
+    const method = text(input.method);
+    if (!method) {
+      throw new Error("付款方式必填");
+    }
+    const currency = text(input.currency).toUpperCase();
+    if (currency && !/^[A-Z]{3}$/.test(currency)) {
+      throw new Error("币种需为 3 位代码");
+    }
+    const payload = {
+      method,
+      currency: currency || null,
+      beneficiary: text(input.beneficiary) || null,
+      bankName: text(input.bankName) || null,
+      bankAddress: text(input.bankAddress) || null,
+      accountNumber: text(input.accountNumber) || null,
+      swiftCode: text(input.swiftCode) || null,
+      paypalEmail: text(input.paypalEmail) || null,
+      wuReceiverName: text(input.wuReceiverName) || null,
+      wuReceiverCountry: text(input.wuReceiverCountry) || null,
+      wuReceiverPhone: text(input.wuReceiverPhone) || null,
+      isDefault: Boolean(input.isDefault),
+    };
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      if (payload.isDefault) {
+        await client.query(
+          "update company_payment_accounts set is_default = false, updated_at = now() where tenant_id = $1",
+          [context.tenantId],
+        );
+      }
+
+      if (id) {
+        const updated = await client.query(
+          `update company_payment_accounts
+              set method = $1, currency = $2, beneficiary = $3, bank_name = $4,
+                  bank_address = $5, account_number = $6, swift_code = $7,
+                  paypal_email = $8, wu_receiver_name = $9, wu_receiver_country = $10,
+                  wu_receiver_phone = $11, is_default = $12, updated_at = now()
+            where id = $13 and tenant_id = $14`,
+          [
+            payload.method,
+            payload.currency,
+            payload.beneficiary,
+            payload.bankName,
+            payload.bankAddress,
+            payload.accountNumber,
+            payload.swiftCode,
+            payload.paypalEmail,
+            payload.wuReceiverName,
+            payload.wuReceiverCountry,
+            payload.wuReceiverPhone,
+            payload.isDefault,
+            id,
+            context.tenantId,
+          ],
+        );
+        if (updated.rowCount === 0) {
+          throw new Error("收款账户不存在或无权修改");
+        }
+      } else {
+        await client.query(
+          `insert into company_payment_accounts
+             (tenant_id, method, currency, beneficiary, bank_name, bank_address,
+              account_number, swift_code, paypal_email, wu_receiver_name,
+              wu_receiver_country, wu_receiver_phone, is_default)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [
+            context.tenantId,
+            payload.method,
+            payload.currency,
+            payload.beneficiary,
+            payload.bankName,
+            payload.bankAddress,
+            payload.accountNumber,
+            payload.swiftCode,
+            payload.paypalEmail,
+            payload.wuReceiverName,
+            payload.wuReceiverCountry,
+            payload.wuReceiverPhone,
+            payload.isDefault,
+          ],
+        );
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: id ? "crm.payment_account_updated" : "crm.payment_account_created",
+        targetType: "company_payment_account",
+        targetId: id || null,
+        payload: { method, currency: currency || null },
+      });
+    });
+
+    refresh();
+    return { ok: true, message: id ? "收款账户已更新" : "收款账户已新增" };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? toPermissionMessage(error) : "保存收款账户失败",
+    };
+  }
+}
+
+export async function deletePaymentAccount(input: { id: string }): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(input.id);
+    if (!id) {
+      throw new Error("缺少账户标识");
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("收款账户是租户级配置，只有 L1 可以维护");
+    }
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+      const deleted = await client.query(
+        "delete from company_payment_accounts where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (deleted.rowCount === 0) {
+        throw new Error("收款账户不存在或已被删除");
+      }
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "crm.payment_account_deleted",
+        targetType: "company_payment_account",
+        targetId: id,
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "收款账户已删除" };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? toPermissionMessage(error) : "删除收款账户失败",
+    };
+  }
+}
+
+export interface TermTemplateInput {
+  id?: string;
+  name: string;
+  sections: Record<string, string>;
+  isDefault: boolean;
+  legalApproved: boolean;
+}
+
+/** 英文合同条款模板：只允许 L1 维护，条款正文保存为纯文本 */
+export async function saveTermTemplate(input: TermTemplateInput): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    if (context.accessLevel !== "L1") {
+      throw new Error("合同条款模板只有 L1 可以维护");
+    }
+    const id = text(input.id);
+    const name = text(input.name);
+    if (!name || name.length > 120) {
+      throw new Error("模板名称必填且不超过 120 字符");
+    }
+    const sections: Record<string, string> = {};
+    for (const [key, value] of Object.entries(input.sections ?? {})) {
+      const sectionKey = text(key).slice(0, 40);
+      const content = text(value).slice(0, 4000);
+      if (sectionKey && content) {
+        sections[sectionKey] = content;
+      }
+    }
+    if (Object.keys(sections).length === 0) {
+      throw new Error("至少填写一段合同条款");
+    }
+    const isDefault = Boolean(input.isDefault);
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+
+      if (isDefault) {
+        await client.query(
+          "update contract_term_templates set is_default = false, updated_at = now() where tenant_id = $1",
+          [context.tenantId],
+        );
+      }
+
+      if (id) {
+        const updated = await client.query(
+          `update contract_term_templates
+              set name = $1, sections = $2::jsonb, is_default = $3,
+                  legal_approved = $4, updated_at = now()
+            where id = $5 and tenant_id = $6`,
+          [name, JSON.stringify(sections), isDefault, Boolean(input.legalApproved), id, context.tenantId],
+        );
+        if (updated.rowCount === 0) {
+          throw new Error("条款模板不存在或无权修改");
+        }
+      } else {
+        await client.query(
+          `insert into contract_term_templates
+             (tenant_id, name, sections, is_default, legal_approved)
+           values ($1, $2, $3::jsonb, $4, $5)`,
+          [context.tenantId, name, JSON.stringify(sections), isDefault, Boolean(input.legalApproved)],
+        );
+      }
+
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: id ? "crm.term_template_updated" : "crm.term_template_created",
+        targetType: "contract_term_template",
+        targetId: id || null,
+        payload: { name, isDefault },
+      });
+    });
+
+    refresh();
+    return { ok: true, message: id ? "条款模板已更新" : "条款模板已新增" };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? toPermissionMessage(error) : "保存条款模板失败",
+    };
+  }
+}
+
+export async function deleteTermTemplate(input: { id: string }): Promise<ActionResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    const id = text(input.id);
+    if (!id) {
+      throw new Error("缺少模板标识");
+    }
+    if (context.accessLevel !== "L1") {
+      throw new Error("合同条款模板只有 L1 可以维护");
+    }
+
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:dict_manage", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+      const deleted = await client.query(
+        "delete from contract_term_templates where id = $1 and tenant_id = $2",
+        [id, context.tenantId],
+      );
+      if (deleted.rowCount === 0) {
+        throw new Error("条款模板不存在或已被删除");
+      }
+      await auditInTx(client, context, {
+        actorUserId: context.userId,
+        departmentId: context.activeDepartmentId,
+        action: "crm.term_template_deleted",
+        targetType: "contract_term_template",
+        targetId: id,
+      });
+    });
+
+    refresh();
+    return { ok: true, message: "条款模板已删除" };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? toPermissionMessage(error) : "删除条款模板失败",
+    };
   }
 }

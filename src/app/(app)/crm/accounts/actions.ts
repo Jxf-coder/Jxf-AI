@@ -1,5 +1,6 @@
 "use server";
 
+import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import type { PoolClient } from "pg";
@@ -222,6 +223,8 @@ function toTimestamp(value: string): string | null {
 const ACCOUNT_FIELDS: Record<string, string> = {
   name: "客户名称",
   company_name: "公司名称",
+  company_name_en: "英文公司名称",
+  address_en: "英文地址",
   region: "区域",
   country: "国家 / 地区",
   address: "地址",
@@ -482,7 +485,8 @@ export async function updateAccount(input: {
       const before = await client.query<
         Record<string, unknown> & { department_id: string; owner_user_id: string | null }
       >(
-        `select department_id, owner_user_id, name, company_name, region, country, address, email, website,
+        `select department_id, owner_user_id, name, company_name, company_name_en, address_en,
+                region, country, address, email, website,
                 phone, fax, postal_code, sales_region, enterprise_type, brand, sales_channel, source,
                 grade, customer_type, main_products, interested_products, competitors,
                 annual_revenue, employee_count, founded_year, market_contact,
@@ -2206,6 +2210,80 @@ const IMPORT_COLUMNS: { key: string; label: string; aliases?: string[] }[] = [
 ];
 
 const IMPORT_MAX_ROWS = 500;
+const IMPORT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+/** CSV 内容远长于普通文本字段，不能复用 text() 的 200 字截断 */
+const IMPORT_CSV_MAX_CHARS = 1_000_000;
+
+function importCsvText(value: unknown): string {
+  return (typeof value === "string" ? value.trim() : "").slice(0, IMPORT_CSV_MAX_CHARS);
+}
+
+export type AccountImportFileResult =
+  | { ok: true; csv: string; fileName: string }
+  | { ok: false; message: string };
+
+function csvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/**
+ * 把首次工作表转成 CSV 文本，复用既有预览/确认链路。
+ * 只接受 .xlsx；.csv 仍由前端直接读取，避免多一次上传。
+ */
+export async function extractAccountImportFile(
+  formData: FormData,
+): Promise<AccountImportFileResult> {
+  try {
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      return { ok: false, message: "请选择要导入的 XLSX 文件" };
+    }
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      return { ok: false, message: "仅支持 .xlsx 文件；CSV 可直接选择或粘贴" };
+    }
+    if (file.size === 0) {
+      return { ok: false, message: "文件为空，请检查后重试" };
+    }
+    if (file.size > IMPORT_FILE_MAX_BYTES) {
+      return { ok: false, message: "XLSX 文件不能超过 5 MB" };
+    }
+
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:import", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await file.arrayBuffer());
+    const sheet = workbook.worksheets[0];
+    if (!sheet || sheet.rowCount === 0) {
+      return { ok: false, message: "XLSX 中没有可读取的工作表数据" };
+    }
+
+    const columnCount = Math.min(Math.max(sheet.columnCount, IMPORT_COLUMNS.length), 40);
+    const lines: string[] = [];
+    sheet.eachRow({ includeEmpty: false }, (row) => {
+      const cells: string[] = [];
+      for (let index = 1; index <= columnCount; index += 1) {
+        cells.push(csvCell(row.getCell(index).text?.trim() ?? ""));
+      }
+      lines.push(cells.join(","));
+    });
+    const csv = lines.join("\r\n");
+    if (!csv.trim()) {
+      return { ok: false, message: "XLSX 内容为空" };
+    }
+    return { ok: true, csv, fileName: file.name };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
 
 /** 最小 CSV 解析：支持双引号包裹与 "" 转义，跳过纯空行 */
 function parseCsv(raw: string): string[][] {
@@ -2526,7 +2604,7 @@ export async function previewAccountImport(input: { csv: string }): Promise<Impo
         id: context.activeDepartmentId ?? undefined,
         departmentId: context.activeDepartmentId,
       });
-      const analysis = await analyzeImport(client, text(input.csv), context.tenantId);
+      const analysis = await analyzeImport(client, importCsvText(input.csv), context.tenantId);
       return summarize(analysis.rows);
     });
 
@@ -2560,14 +2638,14 @@ export async function commitAccountImport(input: { csv: string }): Promise<Impor
       }
 
       // 先粗跑一次拿到锁键，再在锁内重算：避免预览到提交之间被并发写入重复档案
-      const firstPass = await analyzeImport(client, text(input.csv), context.tenantId);
+      const firstPass = await analyzeImport(client, importCsvText(input.csv), context.tenantId);
       await crmDedupLock(
         client,
         context.tenantId,
         firstPass.valid.map((row) => `email:${normalizeDedupEmail(row.values.email)}`),
       );
 
-      const analysis = await analyzeImport(client, text(input.csv), context.tenantId);
+      const analysis = await analyzeImport(client, importCsvText(input.csv), context.tenantId);
       const skipped = analysis.rows.filter((row) => row.status === "conflict").length;
       if (analysis.valid.length === 0) {
         if (skipped === 0) {

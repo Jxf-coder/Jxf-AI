@@ -28,6 +28,8 @@ export interface CompanyLetterhead {
   /** 英文公司名称（单据信纸使用） */
   companyName: string;
   address: string;
+  /** 英文注册地址：为空时回退 address */
+  addressEn: string;
   /** 公司网址：已规范化为 https:// 开头的 URL，未填写为空串 */
   website: string;
   logoKey: string | null;
@@ -49,6 +51,7 @@ export interface CompanyLetterheadSnapshot {
   name: string;
   companyName: string;
   address: string;
+  addressEn: string;
   website: string;
   logoKey: string | null;
   logoMime: string | null;
@@ -60,6 +63,7 @@ interface LetterheadRow {
   name: string;
   company_name: string;
   address: string | null;
+  address_en: string | null;
   website: string | null;
   logo_key: string | null;
   logo_mime: string | null;
@@ -71,7 +75,7 @@ interface LetterheadRow {
   updated_at: Date | string;
 }
 
-const SELECT_COLUMNS = `id, name, company_name, address, website,
+const SELECT_COLUMNS = `id, name, company_name, address, address_en, website,
        logo_key, logo_mime, logo_name, logo_size_bytes,
        is_default, status, sort_order, updated_at`;
 
@@ -85,6 +89,7 @@ function mapRow(row: LetterheadRow): CompanyLetterhead {
     name: row.name,
     companyName: row.company_name,
     address: row.address ?? "",
+    addressEn: row.address_en ?? "",
     website: row.website ?? "",
     logoKey: row.logo_key,
     logoMime: row.logo_mime,
@@ -148,6 +153,7 @@ export function toLetterheadSnapshot(record: CompanyLetterhead): CompanyLetterhe
     name: record.name,
     companyName: record.companyName,
     address: record.address,
+    addressEn: record.addressEn,
     website: record.website,
     logoKey: record.logoKey,
     logoMime: record.logoMime,

@@ -29,12 +29,45 @@ export interface ContractDictionaryOption {
 export interface ContractFormOptions {
   accounts: ContractAccountOption[];
   members: ContractMemberOption[];
-  /** 装运口岸 / 目的口岸 / 付款方式取自 CRM 自定义选项 */
+  /** 报价/合同自定义选项统一从这里取，避免页面里写死 */
   dictionaries: {
+    currency: ContractDictionaryOption[];
+    priceTerm: ContractDictionaryOption[];
     portLoading: ContractDictionaryOption[];
     portDestination: ContractDictionaryOption[];
     paymentTerm: ContractDictionaryOption[];
+    paymentMethod: ContractDictionaryOption[];
+    transportMode: ContractDictionaryOption[];
+    packagingType: ContractDictionaryOption[];
   };
+  /** 固定收款账户 */
+  paymentAccounts: ContractPaymentAccountOption[];
+  /** 英文合同条款模板 */
+  termTemplates: ContractTermTemplateOption[];
+}
+
+export interface ContractPaymentAccountOption {
+  id: string;
+  method: string;
+  currency: string;
+  beneficiary: string;
+  bankName: string;
+  bankAddress: string;
+  accountNumber: string;
+  swiftCode: string;
+  paypalEmail: string;
+  wuReceiverName: string;
+  wuReceiverCountry: string;
+  wuReceiverPhone: string;
+  isDefault: boolean;
+}
+
+export interface ContractTermTemplateOption {
+  id: string;
+  name: string;
+  sections: Record<string, string>;
+  isDefault: boolean;
+  legalApproved: boolean;
 }
 
 /** 合同可选的公司抬头（与报价单共用 company_letterheads） */
@@ -43,6 +76,7 @@ export interface ContractLetterheadOption {
   name: string;
   companyName: string;
   address: string;
+  addressEn: string;
   website: string;
   isDefault: boolean;
   status: string;
@@ -61,6 +95,7 @@ export interface ContractLetterheadSnapshot {
   name: string;
   companyName: string;
   address: string;
+  addressEn: string;
   website: string;
   logoKey: string | null;
   logoMime: string | null;
@@ -115,6 +150,9 @@ export interface ContractDetailItem {
   moq: string;
   cartonSpec: string;
   unit: string;
+  color: string;
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   amount: string;
@@ -161,6 +199,15 @@ export interface ContractDetail {
   priceTerm: string;
   priceTermNote: string;
   paymentTerm: string;
+  paymentMethod: string;
+  paymentAccountId: string;
+  paymentSnapshot: Record<string, unknown> | null;
+  subtotalAmount: string;
+  discountAmount: string;
+  freightAmount: string;
+  otherChargesAmount: string;
+  termsTemplateId: string;
+  buyerSnapshot: Record<string, string> | null;
   bankAccount: string;
   bankName: string;
   shippingDeadline: string;

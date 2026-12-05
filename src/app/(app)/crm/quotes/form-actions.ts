@@ -9,6 +9,7 @@ import {
   listCompanyLetterheads,
 } from "@/lib/crm/letterheads";
 import { listSelectableQuoteContacts } from "@/lib/crm/quote-contact";
+import { normalizeQuoteTiers } from "@/lib/crm/quote-tiers";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -451,6 +452,11 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
       moq: string | null;
       carton_spec: string | null;
       unit: string | null;
+      color: string | null;
+      moq_qty: string | null;
+      price_tiers: unknown;
+      packaging_type: string | null;
+      packaging_note: string | null;
       unit_price: string;
       qty: string;
       amount: string;
@@ -469,7 +475,9 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
     }>(
       `select id, product_id, product_code, customer_sku, hs_code, name_cn, name_en, spec_cn,
               model, material, brand, lead_time, moq, carton_spec,
-              unit, unit_price::text as unit_price, qty::text as qty, amount::text as amount,
+              unit, color, moq_qty::text as moq_qty, price_tiers,
+              packaging_type, packaging_note,
+              unit_price::text as unit_price, qty::text as qty, amount::text as amount,
               pack_qty::text as pack_qty, pack_unit, carton_qty::text as carton_qty,
               carton_unit, gross_weight::text as gross_weight, net_weight::text as net_weight,
               length::text as length, width::text as width, height::text as height,
@@ -589,6 +597,11 @@ export async function loadQuoteDetail(quoteId: string): Promise<QuoteDetail | nu
       moq: item.moq ?? "",
       cartonSpec: item.carton_spec ?? "",
       unit: item.unit ?? "",
+      color: item.color ?? "",
+      moqQty: item.moq_qty ?? "",
+      priceTiers: normalizeQuoteTiers(item.price_tiers),
+      packagingType: item.packaging_type ?? "",
+      packagingNote: item.packaging_note ?? "",
       unitPrice: item.unit_price,
       qty: item.qty,
       amount: item.amount,
@@ -883,8 +896,12 @@ export async function loadQuoteRevisions(quoteId: string): Promise<QuoteRevision
           lineNo: Number(item.line_no ?? index + 1),
           productCode: text(item.product_code),
           nameCn: text(item.name_cn),
+          nameEn: text(item.name_en),
           specCn: text(item.spec_cn),
           unit: text(item.unit),
+          color: text(item.color),
+          moqQty: text(item.moq_qty),
+          priceTiers: normalizeQuoteTiers(item.price_tiers),
           unitPrice: text(item.unit_price),
           qty: text(item.qty),
           amount: text(item.amount),

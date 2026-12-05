@@ -17,6 +17,7 @@ import {
   toLetterheadSnapshot,
 } from "@/lib/crm/letterheads";
 import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
+import { collectCjkIssues } from "@/lib/crm/outward-format";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { loadNotifyEmail, notifyApprovalDecision } from "@/lib/notifications/approval";
 import { authorize } from "@/lib/permissions/authorize";
@@ -54,6 +55,9 @@ export interface ContractItemInput {
   moq: string;
   cartonSpec: string;
   unit: string;
+  color: string;
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   packQty: string;
@@ -92,6 +96,14 @@ export interface ContractInput {
   priceTerm: string;
   priceTermNote: string;
   paymentTerm: string;
+  paymentMethod: string;
+  paymentAccountId: string;
+  subtotalAmount: string;
+  discountAmount: string;
+  freightAmount: string;
+  otherChargesAmount: string;
+  termsTemplateId: string;
+  buyerSnapshot?: Record<string, string>;
   bankAccount: string;
   bankName: string;
   shippingDeadline: string;
@@ -241,7 +253,16 @@ async function snapshotRevision(
                 'payment_term', c.payment_term, 'bank_account', c.bank_account,
                 'bank_name', c.bank_name, 'shipping_deadline', c.shipping_deadline,
                 'documents_note', c.documents_note, 'inspection_note', c.inspection_note,
-                'special_note', c.special_note, 'remark', c.remark, 'status', c.status
+                'special_note', c.special_note, 'remark', c.remark, 'status', c.status,
+                'customs_code', c.customs_code, 'approval_required', c.approval_required,
+                'expected_ratio', c.expected_ratio,
+                'exporter_signature', c.exporter_signature, 'importer_signature', c.importer_signature,
+                'display_info', c.display_info, 'terms', c.terms, 'other_info', c.other_info,
+                'payment_method', c.payment_method, 'payment_account_id', c.payment_account_id,
+                'payment_snapshot', c.payment_snapshot, 'terms_template_id', c.terms_template_id,
+                'subtotal_amount', c.subtotal_amount, 'discount_amount', c.discount_amount,
+                'freight_amount', c.freight_amount, 'other_charges_amount', c.other_charges_amount,
+                'buyer_snapshot', c.buyer_snapshot, 'letterhead_snapshot', c.letterhead_snapshot
               ),
               'items', coalesce((
                 select jsonb_agg(jsonb_build_object(
@@ -343,6 +364,9 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         moq: text(item.moq, 80),
         cartonSpec: text(item.cartonSpec, 120),
         unit: text(item.unit, 24),
+        color: text(item.color, 80),
+        packagingType: text(item.packagingType, 40),
+        packagingNote: text(item.packagingNote, 500),
         unitPrice,
         qty,
         amount,
@@ -362,7 +386,13 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
       };
     });
 
-    const totalAmount = Math.round(parsedItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+    const subtotalAmount =
+      Math.round(parsedItems.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+    const discountAmount = optionalNumber(input.discountAmount, "折扣金额", 999999999) ?? 0;
+    const freightAmount = optionalNumber(input.freightAmount, "运费", 999999999) ?? 0;
+    const otherChargesAmount = optionalNumber(input.otherChargesAmount, "其他费用", 999999999) ?? 0;
+    const totalAmount =
+      Math.round((subtotalAmount - discountAmount + freightAmount + otherChargesAmount) * 100) / 100;
     const amountCny = fxRate === null ? null : Math.round(totalAmount * fxRate * 100) / 100;
 
     if (!context.activeDepartmentId) {
@@ -390,8 +420,17 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
       const canSkipApproval =
         wantsSkipApproval && authorize(permissions, "trade:contract_approve", writeResource).allowed;
 
-      const account = await client.query<{ grade: string | null; address: string | null }>(
-        "select grade, address from crm_accounts where id = $1 and tenant_id = $2 and archived_at is null",
+      const account = await client.query<{
+        grade: string | null;
+        address: string | null;
+        company_name: string | null;
+        country: string | null;
+        company_name_en: string | null;
+        address_en: string | null;
+      }>(
+        `select grade, address, company_name, country, company_name_en, address_en
+           from crm_accounts
+          where id = $1 and tenant_id = $2 and archived_at is null`,
         [accountId, context.tenantId],
       );
       if (!account.rowCount) {
@@ -455,6 +494,66 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         }
       }
 
+      const requestedPaymentAccountId = text(input.paymentAccountId, 64);
+      let paymentSnapshot: string | null = null;
+      if (requestedPaymentAccountId) {
+        if (!UUID_PATTERN.test(requestedPaymentAccountId)) {
+          throw new Error("收款账户标识格式不正确");
+        }
+        const paymentAccount = await client.query<{
+          id: string;
+          method: string;
+          currency: string | null;
+          beneficiary: string | null;
+          bank_name: string | null;
+          bank_address: string | null;
+          account_number: string | null;
+          swift_code: string | null;
+          paypal_email: string | null;
+          wu_receiver_name: string | null;
+          wu_receiver_country: string | null;
+          wu_receiver_phone: string | null;
+        }>(
+          `select id, method, currency, beneficiary, bank_name, bank_address,
+                  account_number, swift_code, paypal_email, wu_receiver_name,
+                  wu_receiver_country, wu_receiver_phone
+             from company_payment_accounts
+            where id = $1 and tenant_id = $2 and enabled`,
+          [requestedPaymentAccountId, context.tenantId],
+        );
+        const record = paymentAccount.rows[0];
+        if (!record) {
+          throw new Error("收款账户不存在或已停用");
+        }
+        paymentSnapshot = JSON.stringify({
+          id: record.id,
+          method: record.method,
+          currency: record.currency ?? "",
+          beneficiary: record.beneficiary ?? "",
+          bankName: record.bank_name ?? "",
+          bankAddress: record.bank_address ?? "",
+          accountNumber: record.account_number ?? "",
+          swiftCode: record.swift_code ?? "",
+          paypalEmail: record.paypal_email ?? "",
+          wuReceiverName: record.wu_receiver_name ?? "",
+          wuReceiverCountry: record.wu_receiver_country ?? "",
+          wuReceiverPhone: record.wu_receiver_phone ?? "",
+        });
+      }
+
+      const buyerRecord = account.rows[0];
+      const buyerSnapshot = JSON.stringify({
+        companyName:
+          text(input.buyerSnapshot?.companyName, 200) ||
+          text(buyerRecord?.company_name_en, 200) ||
+          text(buyerRecord?.company_name, 200),
+        address:
+          text(input.buyerSnapshot?.address, 300) ||
+          text(buyerRecord?.address_en, 300) ||
+          text(buyerRecord?.address, 300),
+        country: text(input.buyerSnapshot?.country, 120) || text(buyerRecord?.country, 120),
+      });
+
       const header = {
         contractDate,
         latestShipDate,
@@ -476,6 +575,15 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         priceTerm: text(input.priceTerm, 40) || null,
         priceTermNote: text(input.priceTermNote, 500) || null,
         paymentTerm: text(input.paymentTerm, 120) || null,
+        paymentMethod: text(input.paymentMethod, 80) || null,
+        paymentAccountId: requestedPaymentAccountId ? requestedPaymentAccountId : null,
+        paymentSnapshot,
+        subtotalAmount,
+        discountAmount,
+        freightAmount,
+        otherChargesAmount,
+        termsTemplateId: text(input.termsTemplateId, 64) || null,
+        buyerSnapshot,
         bankAccount: text(input.bankAccount, 160) || null,
         bankName: text(input.bankName, 160) || null,
         shippingDeadline: text(input.shippingDeadline, 120) || null,
@@ -621,8 +729,12 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         `update contracts
             set expected_ratio = $1, exporter_signature = $2, importer_signature = $3,
                 display_info = $4::jsonb, terms = $5::jsonb, other_info = $6::jsonb,
-                approval_required = $7, letterhead_snapshot = $8::jsonb
-          where id = $9 and tenant_id = $10`,
+                approval_required = $7, letterhead_snapshot = $8::jsonb,
+                payment_method = $9, payment_account_id = $10, payment_snapshot = $11::jsonb,
+                subtotal_amount = $12, discount_amount = $13, freight_amount = $14,
+                other_charges_amount = $15, terms_template_id = $16,
+                buyer_snapshot = $17::jsonb
+          where id = $18 and tenant_id = $19`,
         [
           header.expectedRatio,
           header.exporterSignature,
@@ -632,6 +744,15 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
           JSON.stringify(header.otherInfo),
           header.approvalRequired,
           letterheadSnapshot,
+          header.paymentMethod,
+          header.paymentAccountId,
+          header.paymentSnapshot,
+          header.subtotalAmount,
+          header.discountAmount,
+          header.freightAmount,
+          header.otherChargesAmount,
+          header.termsTemplateId,
+          header.buyerSnapshot,
           savedId,
           context.tenantId,
         ],
@@ -660,8 +781,9 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
                     shipped_qty = 0, remaining_qty = $18,
                     pack_qty = $20, pack_unit = $21, carton_qty = $22, carton_unit = $23,
                     gross_weight = $24, net_weight = $25, length = $26, width = $27,
-                    height = $28, volume = $29, image_key = $30, remark = $31
-              where id = $32 and contract_id = $33 and tenant_id = $34
+                    height = $28, volume = $29, image_key = $30, remark = $31,
+                    color = $32, packaging_type = $33, packaging_note = $34
+              where id = $35 and contract_id = $36 and tenant_id = $37
               returning id`,
             [
               item.lineNo,
@@ -695,6 +817,9 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
               item.volume,
               item.imageKey || null,
               item.remark || null,
+              item.color || null,
+              item.packagingType || null,
+              item.packagingNote || null,
               item.id,
               savedId,
               context.tenantId,
@@ -714,11 +839,12 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
                hs_code, name_cn, name_en, spec_cn, model, material, brand, lead_time,
                moq, carton_spec, unit, unit_price, currency, qty, amount,
                shipped_qty, remaining_qty, pack_qty, pack_unit, carton_qty, carton_unit,
-               gross_weight, net_weight, length, width, height, volume, image_key, remark
+               gross_weight, net_weight, length, width, height, volume, image_key, remark,
+               color, packaging_type, packaging_note
              ) values (
                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
                $16, $17, $18, $19, $20, $21, 0, $20, $22, $23, $24, $25, $26, $27,
-               $28, $29, $30, $31, $32, $33
+               $28, $29, $30, $31, $32, $33, $34, $35, $36
              )
              returning id`,
             [
@@ -755,6 +881,9 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
               item.volume,
               item.imageKey || null,
               item.remark || null,
+              item.color || null,
+              item.packagingType || null,
+              item.packagingNote || null,
             ],
           );
           const newId = insertedItem.rows[0]?.id;
@@ -866,12 +995,107 @@ export async function updateContractStatus(
         throw new Error("当前状态不允许该操作");
       }
       if (action === "submit") {
-        const items = await client.query<{ total: number }>(
-          "select count(*)::int as total from contract_items where contract_id = $1 and tenant_id = $2",
+        const items = await client.query<{
+          line_no: number;
+          name_en: string | null;
+          name_cn: string | null;
+          spec_cn: string | null;
+          model: string | null;
+          material: string | null;
+          brand: string | null;
+          color: string | null;
+          packaging_type: string | null;
+          packaging_note: string | null;
+        }>(
+          `select line_no, name_en, name_cn, spec_cn, model, material, brand,
+                  color, packaging_type, packaging_note
+             from contract_items
+            where contract_id = $1 and tenant_id = $2
+            order by line_no`,
           [id, context.tenantId],
         );
-        if ((items.rows[0]?.total ?? 0) === 0) {
+        if (items.rows.length === 0) {
           throw new Error("请先添加产品明细再提交审批");
+        }
+        // 对外 PDF 全英文：提交审批前拦截仍含中文的客户可见字段
+        const outward = await client.query<{
+          exporter: string | null;
+          exporter_address: string | null;
+          port_loading: string | null;
+          port_destination: string | null;
+          price_term: string | null;
+          price_term_note: string | null;
+          payment_term: string | null;
+          buyer_snapshot: Record<string, unknown> | null;
+          terms: Record<string, unknown> | null;
+          account_company_en: string | null;
+          account_company: string | null;
+          account_name: string | null;
+          account_address_en: string | null;
+          account_address: string | null;
+        }>(
+          `select c.exporter, c.exporter_address, c.port_loading, c.port_destination,
+                  c.price_term, c.price_term_note, c.payment_term, c.buyer_snapshot, c.terms,
+                  a.company_name_en as account_company_en, a.company_name as account_company,
+                  a.name as account_name, a.address_en as account_address_en,
+                  a.address as account_address
+             from contracts c
+             left join crm_accounts a on a.id = c.account_id
+            where c.id = $1 and c.tenant_id = $2`,
+          [id, context.tenantId],
+        );
+        const header = outward.rows[0];
+        const buyerText = (key: string) => {
+          const value = header?.buyer_snapshot?.[key];
+          return typeof value === "string" ? value : "";
+        };
+        const buyerCompany =
+          buyerText("companyName") ||
+          header?.account_company_en ||
+          header?.account_company ||
+          header?.account_name ||
+          "";
+        const buyerAddress = buyerText("address") || header?.account_address_en || header?.account_address || "";
+        const termFields = Object.entries(header?.terms ?? {})
+          .filter(([, value]) => typeof value === "string")
+          .map(([key, value]) => ({
+            key: `term.${key}`,
+            label: `合同条款（${key}）`,
+            value: value as string,
+          }));
+        const itemFields = items.rows.flatMap((item) => {
+          const lineLabel = `第 ${item.line_no} 行`;
+          return [
+            { key: `item.${item.line_no}.name`, label: `${lineLabel}产品名称`, value: item.name_en || item.name_cn || "" },
+            { key: `item.${item.line_no}.spec`, label: `${lineLabel}规格`, value: item.spec_cn || "" },
+            { key: `item.${item.line_no}.model`, label: `${lineLabel}型号`, value: item.model || "" },
+            { key: `item.${item.line_no}.material`, label: `${lineLabel}材质`, value: item.material || "" },
+            { key: `item.${item.line_no}.brand`, label: `${lineLabel}品牌`, value: item.brand || "" },
+            { key: `item.${item.line_no}.color`, label: `${lineLabel}颜色`, value: item.color || "" },
+            { key: `item.${item.line_no}.packaging`, label: `${lineLabel}包装方式`, value: item.packaging_type || "" },
+            { key: `item.${item.line_no}.packagingNote`, label: `${lineLabel}包装要求`, value: item.packaging_note || "" },
+          ];
+        });
+        const issues = collectCjkIssues([
+          { key: "buyer.companyName", label: "买方公司名称", value: buyerCompany },
+          { key: "buyer.address", label: "买方地址", value: buyerAddress },
+          { key: "exporter", label: "卖方名称", value: header?.exporter ?? "" },
+          { key: "exporterAddress", label: "卖方地址", value: header?.exporter_address ?? "" },
+          { key: "portLoading", label: "装运港", value: header?.port_loading ?? "" },
+          { key: "portDestination", label: "目的港", value: header?.port_destination ?? "" },
+          { key: "priceTerm", label: "价格条款", value: header?.price_term ?? "" },
+          { key: "priceTermNote", label: "价格条款说明", value: header?.price_term_note ?? "" },
+          { key: "paymentTerm", label: "付款条件", value: header?.payment_term ?? "" },
+          ...termFields,
+          ...itemFields,
+        ]);
+        if (issues.length > 0) {
+          const labels = issues.slice(0, 6).map((issue) => issue.label).join("、");
+          throw new Error(
+            `以下对外字段含中文，请补充英文后再提交审批：${labels}${
+              issues.length > 6 ? ` 等 ${issues.length} 项` : ""
+            }`,
+          );
         }
       }
       if (action === "approve" || action === "reject") {

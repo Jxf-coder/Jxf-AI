@@ -1,5 +1,6 @@
 "use server";
 
+import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import type { PoolClient } from "pg";
@@ -705,6 +706,505 @@ export async function deleteProducts(productIds: string[]): Promise<ProductBatch
     };
   } catch (error) {
     return { ok: false, deleted: 0, failed, message: toPermissionMessage(error) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 批量导入产品：先预览逐行校验，确认后只写入可导入行
+// ---------------------------------------------------------------------------
+
+export interface ProductImportRowResult {
+  line: number;
+  code: string;
+  name: string;
+  /** ok = 可导入；conflict = 产品代码已存在，导入时跳过；error = 需要修正 */
+  status: "ok" | "error" | "conflict";
+  errors: string[];
+  conflict?: { field: "code" } | null;
+}
+
+export interface ProductImportPreview {
+  rows: ProductImportRowResult[];
+  summary: { total: number; ok: number; error: number; conflict: number };
+}
+
+export type ProductImportPreviewResult =
+  | { ok: true; preview: ProductImportPreview }
+  | { ok: false; message: string };
+
+export type ProductImportCommitResult =
+  | { ok: true; message: string; preview: ProductImportPreview; imported: number; skipped: number }
+  | { ok: false; message: string };
+
+const IMPORT_COLUMNS: { key: string; label: string }[] = [
+  { key: "code", label: "产品代码" },
+  { key: "name", label: "产品名称" },
+  { key: "spec", label: "规格" },
+  { key: "category", label: "产品类别" },
+  { key: "unit", label: "计价单位" },
+  { key: "packaging", label: "包装方式" },
+  { key: "packUnit", label: "包装单位" },
+  { key: "packQty", label: "包装数量" },
+  { key: "refPrice", label: "参考售价" },
+  { key: "currency", label: "币种" },
+  { key: "weight", label: "产品重量" },
+  { key: "cartonGross", label: "每箱毛重" },
+  { key: "volume", label: "体积" },
+  { key: "hsCode", label: "海关代码" },
+  { key: "description", label: "描述" },
+  { key: "remark", label: "备注" },
+  { key: "status", label: "状态" },
+];
+
+const IMPORT_MAX_ROWS = 500;
+const IMPORT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+/** CSV 内容远长于普通文本字段，不能复用 text() 的 200 字截断 */
+const IMPORT_CSV_MAX_CHARS = 1_000_000;
+
+function importCsvText(value: unknown): string {
+  return (typeof value === "string" ? value.trim() : "").slice(0, IMPORT_CSV_MAX_CHARS);
+}
+
+export type ProductImportFileResult =
+  | { ok: true; csv: string; fileName: string }
+  | { ok: false; message: string };
+
+function csvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/**
+ * 把首次工作表转成 CSV 文本，复用既有预览/确认链路。
+ * 只接受 .xlsx；.csv 仍由前端直接读取，避免多一次上传。
+ */
+export async function extractProductImportFile(
+  formData: FormData,
+): Promise<ProductImportFileResult> {
+  try {
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      return { ok: false, message: "请选择要导入的 XLSX 文件" };
+    }
+    if (!file.name.toLowerCase().endsWith(".xlsx")) {
+      return { ok: false, message: "仅支持 .xlsx 文件；CSV 可直接选择或粘贴" };
+    }
+    if (file.size === 0) {
+      return { ok: false, message: "文件为空，请检查后重试" };
+    }
+    if (file.size > IMPORT_FILE_MAX_BYTES) {
+      return { ok: false, message: "XLSX 文件不能超过 5 MB" };
+    }
+
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+    await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:import", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+    });
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await file.arrayBuffer());
+    const sheet = workbook.worksheets[0];
+    if (!sheet || sheet.rowCount === 0) {
+      return { ok: false, message: "XLSX 中没有可读取的工作表数据" };
+    }
+
+    const columnCount = Math.min(
+      Math.max(sheet.columnCount, IMPORT_COLUMNS.length),
+      40,
+    );
+    const lines: string[] = [];
+    sheet.eachRow({ includeEmpty: false }, (row) => {
+      const cells: string[] = [];
+      for (let index = 1; index <= columnCount; index += 1) {
+        cells.push(csvCell(row.getCell(index).text?.trim() ?? ""));
+      }
+      lines.push(cells.join(","));
+    });
+    const csv = lines.join("\r\n");
+    if (!csv.trim()) {
+      return { ok: false, message: "XLSX 内容为空" };
+    }
+    return { ok: true, csv, fileName: file.name };
+  } catch (error) {
+    return { ok: false, message: uniqueMessage(error, "XLSX 解析失败，请检查文件格式") };
+  }
+}
+
+/** 最小 CSV 解析：支持双引号包裹与 "" 转义，跳过纯空行 */
+function parseCsv(raw: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (quoted) {
+      if (char === '"') {
+        if (raw[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell += char;
+      }
+      continue;
+    }
+    if (char === '"') {
+      quoted = true;
+    } else if (char === ",") {
+      row.push(cell.trim());
+      cell = "";
+    } else if (char === "\n") {
+      row.push(cell.trim());
+      if (row.some((item) => item !== "")) {
+        rows.push(row);
+      }
+      row = [];
+      cell = "";
+    } else if (char !== "\r") {
+      cell += char;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((item) => item !== "")) {
+    rows.push(row);
+  }
+  return rows;
+}
+
+function normalizeImportStatus(value: string): "active" | "inactive" | null {
+  const raw = value.trim().toLowerCase();
+  if (!raw || raw === "启用" || raw === "active") {
+    return "active";
+  }
+  if (raw === "停用" || raw === "inactive") {
+    return "inactive";
+  }
+  return null;
+}
+
+interface ProductImportAnalysis {
+  rows: ProductImportRowResult[];
+  valid: { line: number; values: Record<string, string>; categoryId: string | null }[];
+}
+
+/** 逐行校验：必填、长度、数值、币种、状态、类别，以及文件内与租户内代码重复 */
+async function analyzeProductImport(
+  client: PoolClient,
+  csv: string,
+  tenantId: string,
+): Promise<ProductImportAnalysis> {
+  const grid = parseCsv(csv);
+  if (grid.length === 0) {
+    throw new Error("CSV 内容为空");
+  }
+
+  const categoryResult = await client.query<{ id: string; code: string; name: string }>(
+    "select id, code, name from product_categories where tenant_id = $1",
+    [tenantId],
+  );
+  const categoryByKey = new Map<string, string>();
+  for (const row of categoryResult.rows) {
+    categoryByKey.set(row.code.trim().toLowerCase(), row.id);
+    categoryByKey.set(row.name.trim().toLowerCase(), row.id);
+  }
+
+  const labels = IMPORT_COLUMNS.map((column) => column.label);
+  const hasHeader = grid[0].some((cell) => labels.includes(cell));
+  const header = hasHeader ? grid[0] : null;
+  const body = hasHeader ? grid.slice(1) : grid;
+
+  if (body.length === 0) {
+    throw new Error("CSV 只有表头，没有数据行");
+  }
+  if (body.length > IMPORT_MAX_ROWS) {
+    throw new Error(`单次最多导入 ${IMPORT_MAX_ROWS} 行，请拆分文件`);
+  }
+
+  const indexes = Object.fromEntries(
+    IMPORT_COLUMNS.map((column) => [
+      column.key,
+      header
+        ? header.findIndex((cell) => cell === column.label)
+        : IMPORT_COLUMNS.findIndex((item) => item.key === column.key),
+    ]),
+  ) as Record<string, number>;
+
+  const rows: ProductImportRowResult[] = [];
+  const valid: ProductImportAnalysis["valid"] = [];
+  const seen = new Map<string, number>();
+
+  for (let offset = 0; offset < body.length; offset += 1) {
+    const cells = body[offset];
+    const line = offset + (hasHeader ? 2 : 1);
+    const values: Record<string, string> = {};
+    for (const column of IMPORT_COLUMNS) {
+      const index = indexes[column.key];
+      values[column.key] = index >= 0 ? (cells[index] ?? "").trim() : "";
+    }
+
+    const errors: string[] = [];
+    const code = values.code.slice(0, 40);
+    const name = values.name.slice(0, 200);
+
+    if (!code) {
+      errors.push("产品代码不能为空");
+    }
+    if (!name) {
+      errors.push("产品名称不能为空");
+    }
+
+    const numeric = (raw: string, label: string, max: number): number | null => {
+      if (!raw) {
+        return null;
+      }
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) {
+        errors.push(`${label}必须是 0 到 ${max} 之间的数字`);
+        return null;
+      }
+      return parsed;
+    };
+
+    const packQty = numeric(values.packQty, "包装数量", 999999999);
+    const refPrice = numeric(values.refPrice, "参考售价", 99999999999);
+    const weight = numeric(values.weight, "产品重量", 999999999);
+    const cartonGross = numeric(values.cartonGross, "每箱毛重", 999999999);
+    const volume = numeric(values.volume, "体积", 99999999999);
+
+    let currency = (values.currency || "USD").toUpperCase();
+    if (!CURRENCY_PATTERN.test(currency)) {
+      errors.push("币种必须是 3 位大写字母，如 USD / CNY");
+    }
+
+    let categoryId: string | null = null;
+    if (values.category) {
+      categoryId = categoryByKey.get(values.category.toLowerCase()) ?? null;
+      if (!categoryId) {
+        errors.push(`产品类别不存在：${values.category}`);
+      }
+    }
+
+    const status = normalizeImportStatus(values.status);
+    if (!status) {
+      errors.push("状态只能是 启用 / 停用");
+    }
+
+    if (code) {
+      const duplicateLine = seen.get(code);
+      if (duplicateLine) {
+        errors.push(`与本文件第 ${duplicateLine} 行代码重复`);
+      } else {
+        seen.set(code, line);
+      }
+    }
+
+    const row: ProductImportRowResult = {
+      line,
+      code,
+      name,
+      status: errors.length ? "error" : "ok",
+      errors,
+      conflict: null,
+    };
+    rows.push(row);
+    if (errors.length === 0) {
+      valid.push({
+        line,
+        values: {
+          ...values,
+          code,
+          name,
+          currency,
+          packQty: packQty === null ? "" : String(packQty),
+          refPrice: refPrice === null ? "" : String(refPrice),
+          weight: weight === null ? "" : String(weight),
+          cartonGross: cartonGross === null ? "" : String(cartonGross),
+          volume: volume === null ? "" : String(volume),
+          status: status ?? "active",
+        },
+        categoryId,
+      });
+    }
+  }
+
+  // 已存在的产品代码按「重复跳过」处理，不阻断其余行
+  if (valid.length > 0) {
+    const existing = await client.query<{ code: string }>(
+      "select code from products where tenant_id = $1 and code = any($2::text[])",
+      [tenantId, valid.map((row) => row.values.code)],
+    );
+    const taken = new Set(existing.rows.map((row) => row.code));
+    if (taken.size > 0) {
+      const rowByLine = new Map(rows.map((row) => [row.line, row]));
+      for (const entry of valid) {
+        if (!taken.has(entry.values.code)) {
+          continue;
+        }
+        const target = rowByLine.get(entry.line);
+        if (target) {
+          target.status = "conflict";
+          target.conflict = { field: "code" };
+        }
+      }
+      const kept = valid.filter((entry) => !taken.has(entry.values.code));
+      valid.length = 0;
+      valid.push(...kept);
+    }
+  }
+
+  return { rows, valid };
+}
+
+function summarizeImport(rows: ProductImportRowResult[]): ProductImportPreview {
+  const ok = rows.filter((row) => row.status === "ok").length;
+  const conflict = rows.filter((row) => row.status === "conflict").length;
+  return {
+    rows,
+    summary: { total: rows.length, ok, error: rows.length - ok - conflict, conflict },
+  };
+}
+
+export async function previewProductImport(input: { csv: string }): Promise<ProductImportPreviewResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const preview = await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:import", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+      const analysis = await analyzeProductImport(client, importCsvText(input.csv), context.tenantId);
+      return summarizeImport(analysis.rows);
+    });
+
+    return { ok: true, preview };
+  } catch (error) {
+    return { ok: false, message: toPermissionMessage(error) };
+  }
+}
+
+export async function commitProductImport(input: { csv: string }): Promise<ProductImportCommitResult> {
+  try {
+    const session = await requireSession();
+    const requestId = (await headers()).get("x-request-id") ?? undefined;
+    const context = await resolveUserContext(session.userId, requestId);
+
+    const outcome = await withUserContext(context, async (client) => {
+      await requireContextPermission(client, context, "crm:import", {
+        kind: "department",
+        id: context.activeDepartmentId ?? undefined,
+        departmentId: context.activeDepartmentId,
+      });
+      const departmentId = context.activeDepartmentId;
+      if (!departmentId) {
+        throw new Error("当前账号没有有效任用，无法导入");
+      }
+      await requireContextPermission(client, context, "trade:product_write", {
+        kind: "department",
+        id: departmentId,
+        departmentId,
+      });
+
+      // 提交前重新校验，避免预览到确认之间新增了同代码产品
+      const analysis = await analyzeProductImport(client, importCsvText(input.csv), context.tenantId);
+      const skipped = analysis.rows.filter((row) => row.status === "conflict").length;
+      if (analysis.valid.length === 0) {
+        if (skipped === 0) {
+          throw new Error("没有可导入的行，请先修正错误");
+        }
+        return { preview: summarizeImport(analysis.rows), imported: 0, skipped };
+      }
+
+      const pending = analysis.valid;
+      const CHUNK = 200;
+      let imported = 0;
+      for (let start = 0; start < pending.length; start += CHUNK) {
+        const slice = pending.slice(start, start + CHUNK);
+        const params: unknown[] = [];
+        const tuples = slice.map((row, index) => {
+          const base = index * 20;
+          const p = (offset: number) => `$${base + offset}`;
+          params.push(
+            context.tenantId,
+            departmentId,
+            row.categoryId,
+            row.values.code,
+            row.values.name,
+            row.values.spec || null,
+            row.values.unit || null,
+            row.values.packaging || null,
+            row.values.packUnit || null,
+            row.values.packQty || null,
+            row.values.refPrice || null,
+            row.values.currency,
+            row.values.weight || null,
+            row.values.cartonGross || null,
+            row.values.volume || null,
+            row.values.hsCode || null,
+            row.values.description || null,
+            row.values.remark || null,
+            row.values.status,
+            context.userId,
+          );
+          return `(${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}, ${p(9)}, ${p(10)}, ${p(11)}, ${p(12)}, ${p(13)}, ${p(14)}, ${p(15)}, ${p(16)}, ${p(17)}, ${p(18)}, ${p(19)}, ${p(20)})`;
+        });
+
+        const inserted = await client.query<{ id: string; code: string; name: string }>(
+          `insert into products (
+             tenant_id, department_id, category_id, code, name, spec_cn,
+             unit, packaging, pack_unit, pack_qty, ref_price, currency,
+             weight, carton_gross, volume, hs_code, description, remark,
+             status, created_by
+           ) values ${tuples.join(", ")}
+           returning id, code, name`,
+          params,
+        );
+        if (inserted.rowCount !== slice.length) {
+          throw new Error("导入写入失败");
+        }
+        imported += inserted.rowCount ?? 0;
+
+        for (const row of inserted.rows) {
+          await auditInTx(client, context, {
+            actorUserId: context.userId,
+            departmentId,
+            action: "trade.product.imported",
+            targetType: "product",
+            targetId: row.id,
+            payload: { code: row.code, name: row.name, batch_size: inserted.rows.length },
+          });
+        }
+      }
+
+      return { preview: summarizeImport(analysis.rows), imported, skipped };
+    });
+
+    refresh();
+    const skippedText = outcome.skipped > 0 ? `，跳过 ${outcome.skipped} 个重复代码` : "";
+    return {
+      ok: true,
+      imported: outcome.imported,
+      skipped: outcome.skipped,
+      preview: outcome.preview,
+      message:
+        outcome.imported > 0
+          ? `已导入 ${outcome.imported} 个产品${skippedText}`
+          : "未导入任何产品，重复代码已全部跳过",
+    };
+  } catch (error) {
+    return { ok: false, message: uniqueMessage(error, "产品代码已存在，请检查后重试") };
   }
 }
 

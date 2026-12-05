@@ -129,9 +129,13 @@ export interface AccountDetail {
   code: string;
   name: string;
   companyName: string;
+  /** 对外单据使用的英文公司名称 */
+  companyNameEn: string;
   region: string;
   country: string;
   address: string;
+  /** 对外单据使用的英文地址 */
+  addressEn: string;
   email: string;
   phone: string;
   website: string;
@@ -506,6 +510,7 @@ const ROLE_LABEL: Record<string, string> = {
 const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[] = [
   { name: "name", label: "客户名称 *" },
   { name: "companyName", label: "公司名称" },
+  { name: "companyNameEn", label: "英文公司名称" },
   // 国家 / 地区统一走 customer_region 字典（可搜索），不再单列「区域」；必填
   { name: "region", label: "国家 / 地区 *" },
   { name: "salesRegion", label: "销售区域" },
@@ -531,6 +536,7 @@ const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[
   { name: "postalCode", label: "邮政编码" },
   { name: "marketContact", label: "市场联系人" },
   { name: "address", label: "地址", wide: true },
+  { name: "addressEn", label: "英文地址", wide: true },
   { name: "analysis", label: "分析与备注", wide: true },
 ];
 
@@ -538,6 +544,7 @@ const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[
 const COLUMN_OF: Record<string, string> = {
   name: "name",
   companyName: "company_name",
+  companyNameEn: "company_name_en",
   region: "region",
   salesRegion: "sales_region",
   source: "source",
@@ -562,6 +569,7 @@ const COLUMN_OF: Record<string, string> = {
   postalCode: "postal_code",
   marketContact: "market_contact",
   address: "address",
+  addressEn: "address_en",
   analysis: "analysis",
 };
 

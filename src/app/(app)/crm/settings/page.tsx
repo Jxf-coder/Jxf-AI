@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
+import { crmCurrencyValue } from "@/lib/crm/dictionary";
 import {
   normalizeSeverity,
   REMINDER_RULES,
@@ -41,11 +42,36 @@ interface DedupDomainQueryRow {
   enabled: boolean;
 }
 
+interface PaymentAccountQueryRow {
+  id: string;
+  method: string;
+  currency: string | null;
+  beneficiary: string | null;
+  bank_name: string | null;
+  bank_address: string | null;
+  account_number: string | null;
+  swift_code: string | null;
+  paypal_email: string | null;
+  wu_receiver_name: string | null;
+  wu_receiver_country: string | null;
+  wu_receiver_phone: string | null;
+  is_default: boolean;
+}
+
+interface TermTemplateQueryRow {
+  id: string;
+  name: string;
+  sections: Record<string, string> | null;
+  is_default: boolean;
+  legal_approved: boolean;
+}
+
 interface DictionaryQueryRow {
   id: string;
   dict_type: string;
   code: string;
   label: string;
+  label_en: string | null;
   sort: number;
   enabled: boolean;
 }
@@ -124,7 +150,7 @@ export default async function CrmSettingsPage({
     const dictionaries =
       canDict || canPool || canCap
         ? await client.query<DictionaryQueryRow>(
-            `select id, dict_type, code, label, sort, enabled
+            `select id, dict_type, code, label, label_en, sort, enabled
                from trade_dictionaries
               where tenant_id = $1
               order by dict_type, sort, code`,
@@ -218,6 +244,29 @@ export default async function CrmSettingsPage({
           [context.tenantId],
         )
       : { rows: [] as DedupDomainQueryRow[] };
+
+    // 收款账户与条款模板是租户级配置，只有 L1 维护；读取也仅限可管理字典的账号
+    const canTradeSettings = canDict && context.accessLevel === "L1";
+    const paymentAccounts = canTradeSettings
+      ? await client.query<PaymentAccountQueryRow>(
+          `select id, method, currency, beneficiary, bank_name, bank_address,
+                  account_number, swift_code, paypal_email, wu_receiver_name,
+                  wu_receiver_country, wu_receiver_phone, is_default
+             from company_payment_accounts
+            where tenant_id = $1
+            order by method, is_default desc, sort, created_at`,
+          [context.tenantId],
+        )
+      : { rows: [] as PaymentAccountQueryRow[] };
+    const termTemplates = canTradeSettings
+      ? await client.query<TermTemplateQueryRow>(
+          `select id, name, sections, is_default, legal_approved
+             from contract_term_templates
+            where tenant_id = $1 and status = 'active'
+            order by is_default desc, sort, created_at`,
+          [context.tenantId],
+        )
+      : { rows: [] as TermTemplateQueryRow[] };
     const reminderRows =
       canReminderManage && context.activeDepartmentId
         ? await client.query<ReminderRuleQueryRow>(
@@ -242,6 +291,8 @@ export default async function CrmSettingsPage({
       members: members.rows,
       codeRules: codeRules.rows,
       dedupDomains: dedupDomains.rows,
+      paymentAccounts: paymentAccounts.rows,
+      termTemplates: termTemplates.rows,
       reminderRows: reminderRows.rows,
     };
   });
@@ -263,6 +314,7 @@ export default async function CrmSettingsPage({
     dictType: row.dict_type,
     code: row.code,
     label: row.label,
+    labelEn: row.label_en ?? "",
     sort: row.sort,
     enabled: row.enabled,
     usage: usageByKey.get(`${row.dict_type}:${row.code}`) ?? 0,
@@ -314,6 +366,44 @@ export default async function CrmSettingsPage({
     enabled: row.enabled,
   }));
 
+  const paymentAccounts = data.paymentAccounts.map((row) => ({
+    id: row.id,
+    method: row.method,
+    currency: row.currency ?? "",
+    beneficiary: row.beneficiary ?? "",
+    bankName: row.bank_name ?? "",
+    bankAddress: row.bank_address ?? "",
+    accountNumber: row.account_number ?? "",
+    swiftCode: row.swift_code ?? "",
+    paypalEmail: row.paypal_email ?? "",
+    wuReceiverName: row.wu_receiver_name ?? "",
+    wuReceiverCountry: row.wu_receiver_country ?? "",
+    wuReceiverPhone: row.wu_receiver_phone ?? "",
+    isDefault: row.is_default,
+  }));
+
+  const termTemplates = data.termTemplates.map((row) => ({
+    id: row.id,
+    name: row.name,
+    sections: row.sections ?? {},
+    isDefault: row.is_default,
+    legalApproved: row.legal_approved,
+  }));
+
+  const paymentMethodOptions = dictionaries
+    .filter((item) => item.dictType === "payment_method")
+    .map((item) => ({ value: item.label, label: item.label }));
+  const currencyOptions = [
+    ...new Map(
+      dictionaries
+        .filter((item) => item.dictType === "currency")
+        .map((item) => {
+          const value = crmCurrencyValue(item.label);
+          return [value, { value, label: item.label }] as const;
+        }),
+    ).values(),
+  ];
+
   const reminderOverrides = new Map(data.reminderRows.map((row) => [row.rule_key, row]));
   const reminderRules: ReminderRuleConfig[] = REMINDER_RULES.map((rule) => {
     const override = reminderOverrides.get(rule.key);
@@ -338,6 +428,10 @@ export default async function CrmSettingsPage({
       dictTypes={dictTypes}
       codeRules={codeRules}
       dedupDomains={dedupDomains}
+      paymentAccounts={paymentAccounts}
+      termTemplates={termTemplates}
+      paymentMethodOptions={paymentMethodOptions}
+      currencyOptions={currencyOptions}
       reminderRules={reminderRules}
       reminderDepartmentName={context.activeDepartmentName ?? "当前部门"}
       canDict={data.canDict}

@@ -70,6 +70,13 @@ import type {
   QuoteProductOption,
 } from "./types";
 import { collectOutwardChineseIssues, outwardChineseMessage } from "@/lib/crm/outward-text";
+import {
+  EMPTY_QUOTE_TIER,
+  firstTierPrice,
+  tierRangeLabel,
+  validateQuoteTiers,
+  type QuotePriceTier,
+} from "@/lib/crm/quote-tiers";
 
 /** 字典选项超过该数量才启用可搜索下拉，少量选项用普通下拉即可 */
 const SEARCHABLE_DICTIONARY_MIN = 10;
@@ -157,6 +164,11 @@ interface EditableItem {
   moq: string;
   cartonSpec: string;
   unit: string;
+  color: string;
+  moqQty: string;
+  priceTiers: QuotePriceTier[];
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   packQty: string;
@@ -244,8 +256,13 @@ function emptyItem(): EditableItem {
     moq: "",
     cartonSpec: "",
     unit: "",
+    color: "",
+    moqQty: "",
+    priceTiers: [{ ...EMPTY_QUOTE_TIER }],
+    packagingType: "",
+    packagingNote: "",
     unitPrice: "",
-    qty: "1",
+    qty: "",
     packQty: "",
     packUnit: "",
     cartonQty: "",
@@ -279,6 +296,22 @@ function toEditable(detail: QuoteDetail): EditableItem[] {
     moq: item.moq,
     cartonSpec: item.cartonSpec,
     unit: item.unit,
+    color: item.color,
+    moqQty: item.moqQty,
+    priceTiers:
+      item.priceTiers.length > 0
+        ? item.priceTiers.map((tier) => ({ ...tier }))
+        : item.unitPrice
+          ? [
+              {
+                minQty: item.moqQty || item.qty || "1",
+                maxQty: "",
+                unitPrice: item.unitPrice,
+              },
+            ]
+          : [{ ...EMPTY_QUOTE_TIER }],
+    packagingType: item.packagingType,
+    packagingNote: item.packagingNote,
     unitPrice: item.unitPrice,
     qty: item.qty,
     packQty: item.packQty,
@@ -297,9 +330,11 @@ function toEditable(detail: QuoteDetail): EditableItem[] {
   }));
 }
 
+/** 内部参考金额：阶梯报价按 MOQ × 首档价；旧明细回退单价 × 数量 */
 function lineAmount(item: EditableItem): number {
-  const price = Number(item.unitPrice);
-  const qty = Number(item.qty);
+  const hasTiers = item.priceTiers.some((tier) => tier.minQty || tier.unitPrice);
+  const price = Number(hasTiers ? firstTierPrice(item.priceTiers, item.unitPrice) : item.unitPrice);
+  const qty = Number(hasTiers ? item.moqQty || item.priceTiers[0]?.minQty : item.qty);
   if (!Number.isFinite(price) || !Number.isFinite(qty)) {
     return 0;
   }
@@ -388,6 +423,7 @@ export function QuoteEditorDrawer({
   });
   const [contacts, setContacts] = useState<QuoteContactOption[]>([]);
   const [showExtra, setShowExtra] = useState(false);
+  const [expandedTier, setExpandedTier] = useState<number | null>(null);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
   const [productKeyword, setProductKeyword] = useState("");
   const [productResults, setProductResults] = useState<QuoteProductOption[]>([]);
@@ -625,6 +661,59 @@ export function QuoteEditorDrawer({
     );
   }
 
+  function updateTier(itemIndex: number, tierIndex: number, patch: Partial<QuotePriceTier>) {
+    setItems((current) =>
+      current.map((item, rowIndex) => {
+        if (rowIndex !== itemIndex) {
+          return item;
+        }
+        const nextTiers = item.priceTiers.map((tier, index) =>
+          index === tierIndex ? { ...tier, ...patch } : tier,
+        );
+        const next: EditableItem = { ...item, priceTiers: nextTiers };
+        if (tierIndex === 0 && patch.minQty !== undefined) {
+          if (!item.moqQty || item.moqQty === item.priceTiers[0]?.minQty) {
+            next.moqQty = patch.minQty;
+          }
+        }
+        return next;
+      }),
+    );
+  }
+
+  function addTier(itemIndex: number) {
+    setItems((current) =>
+      current.map((item, rowIndex) => {
+        if (rowIndex !== itemIndex) {
+          return item;
+        }
+        const last = item.priceTiers[item.priceTiers.length - 1];
+        const nextMin = last?.maxQty
+          ? String(Number(last.maxQty) + 1)
+          : "";
+        return {
+          ...item,
+          priceTiers: [...item.priceTiers, { ...EMPTY_QUOTE_TIER, minQty: nextMin }],
+        };
+      }),
+    );
+  }
+
+  function removeTier(itemIndex: number, tierIndex: number) {
+    setItems((current) =>
+      current.map((item, rowIndex) => {
+        if (rowIndex !== itemIndex) {
+          return item;
+        }
+        const nextTiers = item.priceTiers.filter((_, index) => index !== tierIndex);
+        return {
+          ...item,
+          priceTiers: nextTiers.length > 0 ? nextTiers : [{ ...EMPTY_QUOTE_TIER }],
+        };
+      }),
+    );
+  }
+
   function moveItem(index: number, target: number) {
     setItems((current) => {
       if (target < 0 || target >= current.length) {
@@ -756,6 +845,7 @@ export function QuoteEditorDrawer({
     next.unit = product.unit;
     next.hsCode = product.hsCode;
     next.unitPrice = product.refPrice;
+    next.priceTiers = [{ ...EMPTY_QUOTE_TIER, unitPrice: product.refPrice }];
     next.packQty = product.packQty;
     next.packUnit = product.packUnit;
     next.grossWeight = product.cartonGross;
@@ -782,10 +872,11 @@ export function QuoteEditorDrawer({
       const cells = splitLine(line);
       const [productCode, customerSku, hsCode, nameCn, nameEn, specCn, unit, unitPrice, qty, remark] =
         cells;
-      if (!unitPrice || !qty || !Number.isFinite(Number(unitPrice)) || !Number.isFinite(Number(qty))) {
+      if (!unitPrice || !Number.isFinite(Number(unitPrice))) {
         skipped += 1;
         continue;
       }
+      const minQty = qty && Number.isFinite(Number(qty)) ? qty : "";
       parsed.push({
         ...emptyItem(),
         productCode: productCode ?? "",
@@ -798,16 +889,21 @@ export function QuoteEditorDrawer({
         material: "",
         brand: "",
         leadTime: "",
-        moq: "",
+        moq: minQty && unit ? `${minQty} ${unit}` : "",
         cartonSpec: "",
         unit: unit ?? "",
+        color: "",
+        moqQty: minQty,
+        priceTiers: [{ ...EMPTY_QUOTE_TIER, minQty, unitPrice }],
+        packagingType: "",
+        packagingNote: "",
         unitPrice,
-        qty,
+        qty: minQty,
         remark: remark ?? "",
       });
     }
     if (parsed.length === 0) {
-      setImportError("没有识别到有效行：每行至少需要「单价、数量」");
+      setImportError("没有识别到有效行：每行至少需要「单价」；数量列会作为第一档 MOQ");
       return;
     }
     setItems((current) => {
@@ -872,15 +968,28 @@ export function QuoteEditorDrawer({
       return;
     }
     const filled = items.filter(
-      (item) => item.productCode.trim() || item.nameCn.trim() || item.unitPrice.trim(),
+      (item) =>
+        item.productCode.trim() ||
+        item.nameCn.trim() ||
+        item.nameEn.trim() ||
+        item.unitPrice.trim() ||
+        item.priceTiers.some((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
     );
     if (filled.length === 0) {
       setNotice("请至少添加一条产品明细");
       return;
     }
     for (const [index, item] of filled.entries()) {
-      if (!item.unitPrice.trim() || !item.qty.trim()) {
-        setNotice(`第 ${index + 1} 行需要填写单价与数量`);
+      const hasTiers = item.priceTiers.some((tier) => tier.minQty.trim() || tier.unitPrice.trim());
+      if (hasTiers) {
+        const moqQty = item.moqQty.trim() || item.priceTiers[0]?.minQty.trim() || "";
+        const tierError = validateQuoteTiers(item.priceTiers, { moqQty });
+        if (tierError) {
+          setNotice(`第 ${index + 1} 行：${tierError}`);
+          return;
+        }
+      } else if (!item.unitPrice.trim() || !item.qty.trim()) {
+        setNotice(`第 ${index + 1} 行需要填写阶梯报价，或填写旧版单价与数量`);
         return;
       }
     }
@@ -907,6 +1016,11 @@ export function QuoteEditorDrawer({
         moq: item.moq,
         cartonSpec: item.cartonSpec,
         unit: item.unit,
+        color: item.color,
+        moqQty: item.moqQty || item.priceTiers[0]?.minQty || "",
+        priceTiers: item.priceTiers.filter((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
+        packagingType: item.packagingType,
+        packagingNote: item.packagingNote,
         unitPrice: item.unitPrice,
         qty: item.qty,
         packQty: item.packQty,
@@ -1156,7 +1270,11 @@ export function QuoteEditorDrawer({
   const previewItems = items
     .filter(
       (item) =>
-        item.productCode.trim() || item.nameCn.trim() || item.nameEn.trim() || item.unitPrice.trim(),
+        item.productCode.trim() ||
+        item.nameCn.trim() ||
+        item.nameEn.trim() ||
+        item.unitPrice.trim() ||
+        item.priceTiers.some((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
     )
     .map((item, index) => ({
       lineNo: index + 1,
@@ -1171,11 +1289,12 @@ export function QuoteEditorDrawer({
       leadTime: item.leadTime,
       qty: item.qty,
       unit: item.unit,
-      unitPrice: item.unitPrice,
+      color: item.color,
+      moqQty: item.moqQty || item.priceTiers[0]?.minQty || "",
+      priceTiers: item.priceTiers.filter((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
+      unitPrice: firstTierPrice(item.priceTiers, item.unitPrice),
       amount: lineAmount(item).toFixed(2),
     }));
-  const additionalValue = Number(header.additionalAmount) || 0;
-  const grandTotal = Math.round((total + additionalValue) * 100) / 100;
   const letterheadSelectOptions = letterheadOptions.map((item) => ({
     value: item.id,
     label: `${item.name}${item.companyName ? ` · ${item.companyName}` : ""}${
@@ -1656,10 +1775,6 @@ export function QuoteEditorDrawer({
                       validUntil={header.validUntil}
                       items={previewItems}
                       currency={header.currency}
-                      subtotal={total.toFixed(2)}
-                      additionalLabel={header.additionalLabel}
-                      additionalAmount={header.additionalAmount}
-                      total={grandTotal.toFixed(2)}
                       priceTerm={header.priceTerm}
                       priceTermNote={header.priceTermNote}
                       paymentTerm={header.paymentTerm}
@@ -2071,14 +2186,13 @@ export function QuoteEditorDrawer({
                           <th className={`${th} w-[96px]`}>材质</th>
                           <th className={`${th} w-[96px]`}>品牌</th>
                           <th className={`${th} w-[92px]`}>交货期（英文）</th>
-                          <th className={`${th} w-[80px]`}>起订量</th>
                           <th className={`${th} w-[96px]`}>包装 / Packing（英文）</th>
                         </>
                       ) : null}
                       <th className={`${th} w-[64px]`}>单位</th>
-                      <th className={`${th} w-[86px]`}>单价</th>
-                      <th className={`${th} w-[76px]`}>数量</th>
-                      <th className={`${th} w-[92px] text-right`}>金额</th>
+                      <th className={`${th} w-[90px]`}>颜色 Colour</th>
+                      <th className={`${th} w-[88px]`}>MOQ</th>
+                      <th className={`${th} w-[160px]`}>阶梯报价</th>
                       {showExtra ? (
                         <>
                           <th className={`${th} w-[86px]`}>包装数量</th>
@@ -2213,14 +2327,6 @@ export function QuoteEditorDrawer({
                             </td>
                             <td className="px-1 py-1">
                               <input
-                                className={cellInput}
-                                maxLength={80}
-                                value={item.moq}
-                                onChange={(event) => updateItem(index, { moq: event.target.value })}
-                              />
-                            </td>
-                            <td className="px-1 py-1">
-                              <input
                                 className={`${cellInput} ${
                                   hasOutwardIssue(`item:${index + 1}:cartonSpec`) ? outwardErrorCell : ""
                                 }`}
@@ -2242,22 +2348,40 @@ export function QuoteEditorDrawer({
                         </td>
                         <td className="px-1 py-1">
                           <input
-                            className={`${cellInput} text-right tabular-nums`}
-                            inputMode="decimal"
-                            value={item.unitPrice}
-                            onChange={(event) => updateItem(index, { unitPrice: event.target.value })}
+                            className={cellInput}
+                            maxLength={80}
+                            placeholder="White"
+                            value={item.color}
+                            onChange={(event) => updateItem(index, { color: event.target.value })}
                           />
                         </td>
                         <td className="px-1 py-1">
                           <input
                             className={`${cellInput} text-right tabular-nums`}
                             inputMode="decimal"
-                            value={item.qty}
-                            onChange={(event) => updateItem(index, { qty: event.target.value })}
+                            placeholder={item.priceTiers[0]?.minQty || "MOQ"}
+                            value={item.moqQty}
+                            onChange={(event) => updateItem(index, { moqQty: event.target.value })}
                           />
                         </td>
-                        <td className="px-2 py-1 text-right text-[12px] tabular-nums text-zinc-900">
-                          {lineAmount(item).toFixed(2)}
+                        <td className="px-1 py-1">
+                          <button
+                            type="button"
+                            className={`flex w-full items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors ${
+                              expandedTier === index
+                                ? "border-apple-blue bg-apple-blue/5 text-apple-blue"
+                                : "border-black/[0.08] bg-white text-zinc-600 hover:bg-apple-canvas"
+                            }`}
+                            onClick={() => setExpandedTier(expandedTier === index ? null : index)}
+                          >
+                            <span className="min-w-0 truncate">
+                              {item.priceTiers.filter((tier) => tier.minQty || tier.unitPrice).length} 档
+                              {item.priceTiers[0]?.minQty
+                                ? ` · ${tierRangeLabel(item.priceTiers[0], item.unit)}`
+                                : ""}
+                            </span>
+                            <span className="shrink-0 text-[10px]">{expandedTier === index ? "收起" : "编辑"}</span>
+                          </button>
                         </td>
                         {showExtra ? (
                           <>
@@ -2408,6 +2532,141 @@ export function QuoteEditorDrawer({
                         </td>
                       </tr>
                     ))}
+                    {items.map((item, index) =>
+                      expandedTier === index ? (
+                        <tr key={`tier-${item.id ?? index}`} className="bg-apple-canvas/40">
+                          <td
+                            colSpan={showExtra ? (canPrice ? 29 : 28) : 13}
+                            className="px-3 py-3"
+                          >
+                            <div className="rounded-xl border border-black/[0.06] bg-white p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="text-[12px] font-semibold text-zinc-900">
+                                    阶梯报价 / Tiered Pricing
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                                    第一档最低数量 = MOQ；最高数量留空表示“以上”。单位自动跟随产品单位。
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="rounded-lg bg-apple-canvas px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint"
+                                  onClick={() => addTier(index)}
+                                >
+                                  <Plus className="mr-1 inline h-3 w-3" />
+                                  添加价格区间
+                                </button>
+                              </div>
+                              <div className="mt-2 overflow-x-auto rounded-lg border border-black/[0.06]">
+                                <table className="w-full min-w-[640px] table-fixed border-collapse text-[12px]">
+                                  <thead>
+                                    <tr className="bg-apple-canvas text-left text-[11px] text-zinc-500">
+                                      <th className="w-10 px-2 py-1.5 font-medium">#</th>
+                                      <th className="w-[130px] px-2 py-1.5 font-medium">最低数量</th>
+                                      <th className="w-[130px] px-2 py-1.5 font-medium">最高数量</th>
+                                      <th className="w-[120px] px-2 py-1.5 font-medium">单位</th>
+                                      <th className="w-[150px] px-2 py-1.5 font-medium">单价 USD</th>
+                                      <th className="w-12 px-2 py-1.5" />
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {item.priceTiers.map((tier, tierIndex) => (
+                                      <tr key={tierIndex} className="border-t border-black/[0.04]">
+                                        <td className="px-2 py-1 text-[11px] text-zinc-400">
+                                          {tierIndex + 1}
+                                        </td>
+                                        <td className="px-2 py-1">
+                                          <input
+                                            className={`${cellInput} text-right tabular-nums`}
+                                            inputMode="decimal"
+                                            placeholder={tierIndex === 0 ? "MOQ" : "最低数量"}
+                                            value={tier.minQty}
+                                            onChange={(event) =>
+                                              updateTier(index, tierIndex, { minQty: event.target.value })
+                                            }
+                                          />
+                                        </td>
+                                        <td className="px-2 py-1">
+                                          <input
+                                            className={`${cellInput} text-right tabular-nums`}
+                                            inputMode="decimal"
+                                            placeholder="留空表示以上"
+                                            value={tier.maxQty}
+                                            onChange={(event) =>
+                                              updateTier(index, tierIndex, { maxQty: event.target.value })
+                                            }
+                                          />
+                                        </td>
+                                        <td className="px-2 py-1 text-center text-[12px] text-zinc-500">
+                                          {item.unit || "—"}
+                                        </td>
+                                        <td className="px-2 py-1">
+                                          <input
+                                            className={`${cellInput} text-right tabular-nums`}
+                                            inputMode="decimal"
+                                            placeholder="0.00"
+                                            value={tier.unitPrice}
+                                            onChange={(event) =>
+                                              updateTier(index, tierIndex, { unitPrice: event.target.value })
+                                            }
+                                          />
+                                        </td>
+                                        <td className="px-2 py-1 text-center">
+                                          <button
+                                            type="button"
+                                            aria-label="删除该档"
+                                            title="删除该档"
+                                            className="flex h-6 w-6 items-center justify-center rounded-md text-rose-500 transition-colors hover:bg-rose-50"
+                                            onClick={() => removeTier(index, tierIndex)}
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <div className="mt-3 grid gap-2 md:grid-cols-2">
+                                <label className="block">
+                                  <span className="mb-1 block text-[11px] text-zinc-500">
+                                    包装方式（合同用，不在报价单展示）
+                                  </span>
+                                  <input
+                                    className={cellInput}
+                                    maxLength={40}
+                                    placeholder="Standard Packaging / Private Label Packaging"
+                                    value={item.packagingType}
+                                    onChange={(event) =>
+                                      updateItem(index, { packagingType: event.target.value })
+                                    }
+                                  />
+                                </label>
+                                <label className="block">
+                                  <span className="mb-1 block text-[11px] text-zinc-500">
+                                    包装要求（合同用，不在报价单展示）
+                                  </span>
+                                  <input
+                                    className={cellInput}
+                                    maxLength={500}
+                                    placeholder="Customer's Logo / Customized Label ..."
+                                    value={item.packagingNote}
+                                    onChange={(event) =>
+                                      updateItem(index, { packagingNote: event.target.value })
+                                    }
+                                  />
+                                </label>
+                              </div>
+                              <p className="mt-2 text-[11px] text-zinc-400">
+                                参考金额：{header.currency} {lineAmount(item).toFixed(2)}
+                                （MOQ × 首档价，仅内部参考，不进入报价单 PDF）
+                              </p>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null,
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2416,45 +2675,13 @@ export function QuoteEditorDrawer({
                   <span className="text-[11px] text-zinc-400">
                     {canPrice ? "" : "当前账号没有成本与毛利率权限，利润率列不展示；已有利润率不会被覆盖。"}
                   </span>
-                  <div className="flex flex-wrap items-end gap-3">
-                    <label className="w-[150px]">
-                      <span className={fieldLabel}>附加项说明（英文）</span>
-                      <input
-                        className={input}
-                        maxLength={120}
-                        placeholder="Freight / Other charges"
-                        value={header.additionalLabel}
-                        onChange={(event) =>
-                          setHeader((current) => ({ ...current, additionalLabel: event.target.value }))
-                        }
-                      />
-                    </label>
-                    <label className="w-[120px]">
-                      <span className={fieldLabel}>附加金额</span>
-                      <input
-                        className={`${input} text-right tabular-nums`}
-                        inputMode="decimal"
-                        placeholder="0.00"
-                        value={header.additionalAmount}
-                        onChange={(event) =>
-                          setHeader((current) => ({ ...current, additionalAmount: event.target.value }))
-                        }
-                      />
-                    </label>
-                    <div className="pb-1 text-right">
-                      <p className="text-[11px] text-zinc-500">
-                        小计{" "}
-                        <span className="ml-1 tabular-nums text-zinc-700">
-                          {header.currency} {total.toFixed(2)}
-                        </span>
-                      </p>
-                      <p className="text-[13px] text-zinc-600">
-                        合计{" "}
-                        <span className="ml-1 text-[15px] font-semibold tabular-nums text-zinc-900">
-                          {header.currency} {grandTotal.toFixed(2)}
-                        </span>
-                      </p>
-                    </div>
+                  <div className="pb-1 text-right">
+                    <p className="text-[11px] text-zinc-500">
+                      内部参考金额（MOQ × 首档价，不进入报价单 PDF）
+                    </p>
+                    <p className="text-[15px] font-semibold tabular-nums text-zinc-900">
+                      {header.currency} {total.toFixed(2)}
+                    </p>
                   </div>
                 </div>
                 </div>

@@ -904,6 +904,13 @@
       "when": 1799006400000,
       "tag": "0128_quote_contract_dictionary_options",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1799092800000,
+      "tag": "0129_quote_contract_outward_upgrade",
+      "breakpoints": true
     }
   ]
 }

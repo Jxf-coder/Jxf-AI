@@ -38,6 +38,11 @@ import type { ReminderRuleConfig } from "@/lib/crm/reminder-rules";
 
 import { ReminderRulesClient } from "../reminders/rules/ReminderRulesClient";
 import {
+  ContractTradeSettings,
+  type PaymentAccountView,
+  type TermTemplateView,
+} from "./ContractTradeSettings";
+import {
   deleteDedupDomain,
   deleteDictionaryItem,
   disableDictionaryItem,
@@ -61,6 +66,8 @@ export interface DictionaryItem {
   dictType: string;
   code: string;
   label: string;
+  /** 对外单据使用的英文名称 */
+  labelEn: string;
   sort: number;
   enabled: boolean;
   /** 客户档案里引用该编码的记录数 */
@@ -169,6 +176,10 @@ export function CrmSettingsClient({
   dictTypes,
   codeRules,
   dedupDomains,
+  paymentAccounts,
+  termTemplates,
+  paymentMethodOptions,
+  currencyOptions,
   reminderRules,
   reminderDepartmentName,
   canDict,
@@ -185,6 +196,10 @@ export function CrmSettingsClient({
   dictTypes: string[];
   codeRules: CodeRuleRow[];
   dedupDomains: DedupDomainRow[];
+  paymentAccounts: PaymentAccountView[];
+  termTemplates: TermTemplateView[];
+  paymentMethodOptions: Array<{ value: string; label: string }>;
+  currencyOptions: Array<{ value: string; label: string }>;
   reminderRules: ReminderRuleConfig[];
   reminderDepartmentName: string;
   canDict: boolean;
@@ -219,6 +234,7 @@ export function CrmSettingsClient({
   const [dictType, setDictType] = useState("");
   const [dictCode, setDictCode] = useState("");
   const [dictLabel, setDictLabel] = useState("");
+  const [dictLabelEn, setDictLabelEn] = useState("");
   const [dictSort, setDictSort] = useState("0");
   const [dictEnabled, setDictEnabled] = useState(true);
   const [dictDeleteTarget, setDictDeleteTarget] = useState<DictionaryItem | null>(null);
@@ -389,6 +405,7 @@ export function CrmSettingsClient({
     setDictType(dictSheetType ?? CRM_DICTIONARY_TYPES[0]?.key ?? "");
     setDictCode("");
     setDictLabel("");
+    setDictLabelEn("");
     setDictSort("0");
     setDictEnabled(true);
     setDictDialog({ mode: "create" });
@@ -408,6 +425,7 @@ export function CrmSettingsClient({
         dictType: item.dictType,
         code: "",
         label: item.label,
+        labelEn: item.labelEn,
         sort: item.sort,
         enabled: !item.enabled,
       });
@@ -426,6 +444,7 @@ export function CrmSettingsClient({
     setDictType(item.dictType);
     setDictCode(item.code);
     setDictLabel(item.label);
+    setDictLabelEn(item.labelEn);
     setDictSort(String(item.sort));
     setDictEnabled(item.enabled);
     setDictDialog({ mode: "edit", item });
@@ -440,6 +459,7 @@ export function CrmSettingsClient({
         // 编码没动过就留空，交给服务端沿用旧值（换类型时自动换前缀）
         code: editing && dictCode.trim() === editing.code ? "" : dictCode,
         label: dictLabel,
+        labelEn: dictLabelEn,
         sort: Number(dictSort || 0),
         enabled: dictEnabled,
       });
@@ -731,10 +751,29 @@ export function CrmSettingsClient({
               </section>
             </div>
 
+            {isL1 ? (
+              <div className="mt-6 space-y-4">
+                <div className={sectionHead}>
+                  <div>
+                    <h2 className={sectionTitle}>收款账户与合同条款模板</h2>
+                    <p className={sectionDesc}>
+                      合同对外 PDF 的固定收款信息与英文条款来源；仅 L1 可维护，保存后新合同生效。
+                    </p>
+                  </div>
+                </div>
+                <ContractTradeSettings
+                  accounts={paymentAccounts}
+                  templates={termTemplates}
+                  paymentMethods={paymentMethodOptions}
+                  currencies={currencyOptions}
+                />
+              </div>
+            ) : null}
+
           </section>
         ) : null}
 
-      {tab === "code" && canDict ? (
+        {tab === "code" && canDict ? (
         <section className="mt-6">
           <div className={sectionHead}>
             <div>
@@ -1010,6 +1049,17 @@ export function CrmSettingsClient({
                         maxLength={80}
                         placeholder="如：A 级（重点客户）"
                       />
+                    </label>
+                    <label>
+                      <span className={fieldLabel}>英文名称</span>
+                      <input
+                        className={input}
+                        value={dictLabelEn}
+                        onChange={(event) => setDictLabelEn(event.target.value)}
+                        maxLength={120}
+                        placeholder="如：Grade A；用于报价单 / 合同 PDF"
+                      />
+                      <span className={meta}>对外单据优先使用英文名称，留空则使用显示名称。</span>
                     </label>
                     <label>
                       <span className={fieldLabel}>排序</span>

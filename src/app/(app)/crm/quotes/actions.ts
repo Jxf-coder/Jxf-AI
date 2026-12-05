@@ -15,6 +15,14 @@ import {
   type CompanyLetterhead,
 } from "@/lib/crm/letterheads";
 import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
+import { formatMoneyValue, specWithUnit } from "@/lib/crm/outward-format";
+import {
+  firstTierPrice,
+  normalizeQuoteTiers,
+  sortQuoteTiers,
+  tierRangeLabel,
+  validateQuoteTiers,
+} from "@/lib/crm/quote-tiers";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { loadMailSecret, loadSendAccount, sendMailCore } from "@/lib/mail/send";
 import { toPermissionMessage } from "@/lib/permissions/guard";
@@ -44,6 +52,11 @@ export interface QuoteItemInput {
   moq: string;
   cartonSpec: string;
   unit: string;
+  color: string;
+  moqQty: string;
+  priceTiers: Array<{ minQty: string; maxQty: string; unitPrice: string }>;
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   packQty: string;
@@ -231,7 +244,7 @@ interface QuoteContentSignature {
   header: Record<string, string | number | null>;
   customer: Record<string, string>;
   letterhead: Record<string, string>;
-  lines: Array<Record<string, string | number | null>>;
+  lines: Array<Record<string, unknown>>;
 }
 
 /**
@@ -310,7 +323,10 @@ async function snapshotRevision(
                   'spec_cn', i.spec_cn, 'model', i.model, 'material', i.material,
                   'brand', i.brand, 'lead_time', i.lead_time, 'moq', i.moq,
                   'carton_spec', i.carton_spec,
-                  'unit', i.unit, 'unit_price', i.unit_price,
+                  'unit', i.unit, 'color', i.color, 'moq_qty', i.moq_qty,
+                  'price_tiers', i.price_tiers, 'packaging_type', i.packaging_type,
+                  'packaging_note', i.packaging_note,
+                  'unit_price', i.unit_price,
                   'currency', i.currency, 'qty', i.qty, 'amount', i.amount,
                   'pack_qty', i.pack_qty, 'pack_unit', i.pack_unit,
                   'carton_qty', i.carton_qty, 'carton_unit', i.carton_unit,
@@ -395,9 +411,32 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
       if (productId && !UUID_PATTERN.test(productId)) {
         throw new Error(`第 ${line} 行产品标识格式不正确`);
       }
-      const unitPrice = requiredNumber(item.unitPrice, `第 ${line} 行单价`, 999999999);
-      const qty = requiredNumber(item.qty, `第 ${line} 行数量`, 999999999);
+      const tiers = sortQuoteTiers(normalizeQuoteTiers(item.priceTiers));
+      const unit = text(item.unit, 24);
+      const rawMoqQty = text(item.moqQty, 40);
+      const derivedMoq = rawMoqQty || (tiers.length > 0 ? tiers[0].minQty : "");
+      if (derivedMoq) {
+        const parsedMoq = Number(derivedMoq);
+        if (!Number.isFinite(parsedMoq) || parsedMoq <= 0) {
+          throw new Error(`第 ${line} 行 MOQ 必须是大于 0 的数字`);
+        }
+      }
+      if (tiers.length > 0) {
+        const tierError = validateQuoteTiers(tiers, { moqQty: derivedMoq });
+        if (tierError) {
+          throw new Error(`第 ${line} 行：${tierError}`);
+        }
+      }
+      const unitPrice =
+        tiers.length > 0
+          ? requiredNumber(firstTierPrice(tiers, item.unitPrice), `第 ${line} 行首档单价`, 999999999)
+          : requiredNumber(item.unitPrice, `第 ${line} 行单价`, 999999999);
+      const qty =
+        tiers.length > 0
+          ? requiredNumber(derivedMoq, `第 ${line} 行 MOQ`, 999999999)
+          : requiredNumber(item.qty, `第 ${line} 行数量`, 999999999);
       const amount = Math.round(unitPrice * qty * 100) / 100;
+      const moqText = derivedMoq ? `${derivedMoq}${unit ? ` ${unit}` : ""}` : text(item.moq, 80);
       return {
         id: rowId || null,
         lineNo: line,
@@ -412,9 +451,14 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
         material: text(item.material, 120),
         brand: text(item.brand, 120),
         leadTime: text(item.leadTime, 80),
-        moq: text(item.moq, 80),
+        moq: moqText,
         cartonSpec: text(item.cartonSpec, 120),
-        unit: text(item.unit, 24),
+        unit,
+        color: text(item.color, 80),
+        moqQty: derivedMoq,
+        priceTiers: tiers,
+        packagingType: text(item.packagingType, 40),
+        packagingNote: text(item.packagingNote, 500),
         unitPrice,
         qty,
         amount,
@@ -595,6 +639,11 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
           moq: string | null;
           carton_spec: string | null;
           unit: string | null;
+          color: string | null;
+          moq_qty: string | null;
+          price_tiers: unknown;
+          packaging_type: string | null;
+          packaging_note: string | null;
           unit_price: string;
           qty: string;
           currency: string;
@@ -614,7 +663,9 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
         }>(
           `select line_no, product_id, product_code, customer_sku, hs_code, name_cn,
                   name_en, spec_cn, model, material, brand, lead_time, moq, carton_spec,
-                  unit, unit_price::text as unit_price, qty::text as qty,
+                  unit, color, moq_qty::text as moq_qty, price_tiers,
+                  packaging_type, packaging_note,
+                  unit_price::text as unit_price, qty::text as qty,
                   currency, amount::text as amount,
                   pack_qty::text as pack_qty, pack_unit, carton_qty::text as carton_qty,
                   carton_unit, gross_weight::text as gross_weight,
@@ -669,6 +720,11 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
               moq: line.moq ?? "",
               cartonSpec: line.carton_spec ?? "",
               unit: line.unit ?? "",
+              color: line.color ?? "",
+              moqQty: line.moq_qty ?? "",
+              priceTiers: normalizeQuoteTiers(line.price_tiers),
+              packagingType: line.packaging_type ?? "",
+              packagingNote: line.packaging_note ?? "",
               unitPrice: toNumber(line.unit_price),
               qty: toNumber(line.qty),
               currency: line.currency.trim().toUpperCase(),
@@ -728,6 +784,11 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
               moq: item.moq,
               cartonSpec: item.cartonSpec,
               unit: item.unit,
+              color: item.color,
+              moqQty: item.moqQty,
+              priceTiers: item.priceTiers,
+              packagingType: item.packagingType,
+              packagingNote: item.packagingNote,
               unitPrice: item.unitPrice,
               qty: item.qty,
               currency,
@@ -892,8 +953,10 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
                     unit_price = $16, currency = $17, qty = $18, amount = $19,
                     pack_qty = $20, pack_unit = $21, carton_qty = $22, carton_unit = $23,
                     gross_weight = $24, net_weight = $25, length = $26, width = $27,
-                    height = $28, volume = $29, image_key = $30, remark = $31
-              where id = $32 and quote_id = $33 and tenant_id = $34
+                    height = $28, volume = $29, image_key = $30, remark = $31,
+                    color = $32, moq_qty = $33, price_tiers = $34::jsonb,
+                    packaging_type = $35, packaging_note = $36
+              where id = $37 and quote_id = $38 and tenant_id = $39
               returning id`,
             [
               item.lineNo,
@@ -927,6 +990,11 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
               item.volume,
               item.imageKey || null,
               item.remark || null,
+              item.color || null,
+              item.moqQty ? Number(item.moqQty) : null,
+              JSON.stringify(item.priceTiers),
+              item.packagingType || null,
+              item.packagingNote || null,
               item.id,
               savedId,
               context.tenantId,
@@ -946,11 +1014,12 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
                hs_code, name_cn, name_en, spec_cn, model, material, brand, lead_time,
                moq, carton_spec, unit, unit_price, currency, qty, amount,
                pack_qty, pack_unit, carton_qty, carton_unit, gross_weight, net_weight,
-               length, width, height, volume, image_key, remark
+               length, width, height, volume, image_key, remark,
+               color, moq_qty, price_tiers, packaging_type, packaging_note
              ) values (
                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
                $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29,
-               $30, $31, $32, $33
+               $30, $31, $32, $33, $34, $35, $36::jsonb, $37, $38
              )
              returning id`,
             [
@@ -987,6 +1056,11 @@ export async function saveQuote(input: QuoteInput): Promise<QuoteActionResult> {
               item.volume,
               item.imageKey || null,
               item.remark || null,
+              item.color || null,
+              item.moqQty ? Number(item.moqQty) : null,
+              JSON.stringify(item.priceTiers),
+              item.packagingType || null,
+              item.packagingNote || null,
             ],
           );
           const newId = insertedItem.rows[0]?.id;
@@ -1232,13 +1306,15 @@ export async function duplicateQuote(quoteId: string): Promise<QuoteActionResult
            hs_code, name_cn, name_en, spec_cn, model, material, brand, lead_time,
            moq, carton_spec, unit, unit_price, currency, qty, amount,
            pack_qty, pack_unit, carton_qty, carton_unit, gross_weight, net_weight,
-           length, width, height, volume, image_key, remark
+           length, width, height, volume, image_key, remark,
+           color, moq_qty, price_tiers, packaging_type, packaging_note
          )
          select tenant_id, $1, product_id, line_no, product_code, customer_sku,
                 hs_code, name_cn, name_en, spec_cn, model, material, brand, lead_time,
                 moq, carton_spec, unit, unit_price, currency, qty, amount,
                 pack_qty, pack_unit, carton_qty, carton_unit, gross_weight, net_weight,
-                length, width, height, volume, image_key, remark
+                length, width, height, volume, image_key, remark,
+                color, moq_qty, price_tiers, packaging_type, packaging_note
            from quote_items
           where quote_id = $2 and tenant_id = $3`,
         [newId, id, context.tenantId],
@@ -1288,6 +1364,7 @@ interface QuoteEmailItem {
   line_no: number;
   product_code: string | null;
   customer_sku: string | null;
+  hs_code: string | null;
   name_cn: string | null;
   name_en: string | null;
   spec_cn: string | null;
@@ -1298,6 +1375,9 @@ interface QuoteEmailItem {
   moq: string | null;
   carton_spec: string | null;
   unit: string | null;
+  color: string | null;
+  moq_qty: string | null;
+  price_tiers: unknown;
   unit_price: string;
   qty: string;
   amount: string;
@@ -1309,32 +1389,60 @@ function buildQuoteEmailContent(
   items: QuoteEmailItem[],
   intro: string,
 ): { html: string; plain: string } {
-  const itemLines = items.map((item) => {
-    const name = item.name_cn || item.name_en || item.product_code || "";
-    const extras = [item.spec_cn, item.model, item.material, item.brand].filter(Boolean).join(" / ");
-    return [item.line_no, item.product_code || "", name, extras, item.unit || "", item.qty, item.unit_price, item.amount];
-  });
+  // 与 PDF / Excel 保持一致：产品块 + 阶梯价，不再输出数量、金额与合计。
+  const displayTiers = (item: QuoteEmailItem) => {
+    const tiers = normalizeQuoteTiers(item.price_tiers);
+    if (tiers.length > 0) {
+      return sortQuoteTiers(tiers);
+    }
+    return [{ minQty: item.moq_qty || item.qty, maxQty: "", unitPrice: item.unit_price }];
+  };
+  const productTitle = (item: QuoteEmailItem) => item.name_en || item.name_cn || item.product_code || "—";
+  const productSpec = (item: QuoteEmailItem) =>
+    [specWithUnit(item.spec_cn || "", item.unit || ""), item.model, item.material, item.brand]
+      .filter((value): value is string => Boolean(value))
+      .join(" / ");
+  const productMeta = (item: QuoteEmailItem) =>
+    [
+      item.customer_sku ? `SKU ${item.customer_sku}` : "",
+      item.hs_code ? `HS Code ${item.hs_code}` : "",
+      item.color ? `Color ${item.color}` : "",
+      item.carton_spec || "",
+    ]
+      .filter((value): value is string => Boolean(value))
+      .join(" / ");
+  const rangeLabel = (tier: { minQty: string; maxQty: string; unitPrice: string }, item: QuoteEmailItem) =>
+    tier.minQty ? tierRangeLabel(tier, item.unit || "") : "Unit Price";
 
   const htmlRows = items
     .map((item) => {
-      const name = escapeHtml(item.name_cn || item.name_en || item.product_code || "—");
-      const extras = [item.spec_cn, item.model, item.material, item.brand]
-        .filter((value): value is string => Boolean(value))
-        .map(escapeHtml)
-        .join(" / ");
-      return `<tr>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;">${item.line_no}</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(item.product_code || "—")}${
-    item.customer_sku ? `<br><span style="color:#888;font-size:11px;">客户货号 ${escapeHtml(item.customer_sku)}</span>` : ""
+      const tiers = displayTiers(item);
+      const spec = productSpec(item);
+      const meta = productMeta(item);
+      return tiers
+        .map((tier, index) => {
+          const productCell =
+            index === 0
+              ? `<td rowspan="${tiers.length}" style="padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;"><strong>${escapeHtml(
+                  productTitle(item),
+                )}</strong>${
+                  spec ? `<br><span style="color:#666;font-size:11px;">${escapeHtml(spec)}</span>` : ""
+                }${meta ? `<br><span style="color:#888;font-size:11px;">${escapeHtml(meta)}</span>` : ""}${
+                  item.remark ? `<br><span style="color:#999;font-size:11px;">${escapeHtml(item.remark)}</span>` : ""
+                }</td>`
+              : "";
+          return `<tr>
+  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;vertical-align:top;">${
+    index === 0 ? item.line_no : ""
   }</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;">${name}${
-    extras ? `<br><span style="color:#666;font-size:11px;">${extras}</span>` : ""
-  }${item.remark ? `<br><span style="color:#999;font-size:11px;">${escapeHtml(item.remark)}</span>` : ""}</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center;">${escapeHtml(item.unit || "—")}</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(item.qty)}</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(item.unit_price)}</td>
-  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(item.amount)}</td>
+  ${productCell}
+  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(rangeLabel(tier, item))}</td>
+  <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(
+    header.currency,
+  )} ${escapeHtml(formatMoneyValue(tier.unitPrice))}</td>
 </tr>`;
+        })
+        .join("");
     })
     .join("");
 
@@ -1371,27 +1479,29 @@ ${introHtml}
   <thead>
     <tr style="background:#f6f7f9;">
       <th style="padding:7px 8px;text-align:center;border-bottom:1px solid #ddd;">#</th>
-      <th style="padding:7px 8px;text-align:left;border-bottom:1px solid #ddd;">产品代码</th>
-      <th style="padding:7px 8px;text-align:left;border-bottom:1px solid #ddd;">品名 / 规格</th>
-      <th style="padding:7px 8px;text-align:center;border-bottom:1px solid #ddd;">单位</th>
-      <th style="padding:7px 8px;text-align:right;border-bottom:1px solid #ddd;">数量</th>
+      <th style="padding:7px 8px;text-align:left;border-bottom:1px solid #ddd;">产品信息</th>
+      <th style="padding:7px 8px;text-align:right;border-bottom:1px solid #ddd;">数量区间</th>
       <th style="padding:7px 8px;text-align:right;border-bottom:1px solid #ddd;">单价</th>
-      <th style="padding:7px 8px;text-align:right;border-bottom:1px solid #ddd;">金额</th>
     </tr>
   </thead>
-  <tbody>${htmlRows || `<tr><td colspan="7" style="padding:12px;text-align:center;color:#999;">暂无明细</td></tr>`}</tbody>
-  <tfoot>
-    <tr>
-      <td colspan="6" style="padding:8px;text-align:right;font-weight:600;border-top:1px solid #ddd;">合计</td>
-      <td style="padding:8px;text-align:right;font-weight:600;border-top:1px solid #ddd;">${escapeHtml(
-        header.currency,
-      )} ${escapeHtml(header.total_amount)}</td>
-    </tr>
-  </tfoot>
+  <tbody>${htmlRows || `<tr><td colspan="4" style="padding:12px;text-align:center;color:#999;">暂无明细</td></tr>`}</tbody>
 </table>
 ${termLines.length ? `<div style="margin-top:14px;font-size:12px;color:#555;">${termLines.map(escapeHtml).join("<br>")}</div>` : ""}
 <p style="margin:18px 0 0;font-size:12px;color:#888;">本报价由系统生成，金额以双方书面确认为准。</p>
 </div>`;
+
+  const plainItems = items
+    .map((item) => {
+      const tiers = displayTiers(item);
+      const head = [String(item.line_no), productTitle(item), productSpec(item), productMeta(item), item.remark || ""]
+        .filter((value) => value !== "")
+        .join(" | ");
+      return [
+        head,
+        ...tiers.map((tier) => `  ${rangeLabel(tier, item)} | ${header.currency} ${formatMoneyValue(tier.unitPrice)}`),
+      ].join("\n");
+    })
+    .join("\n\n");
 
   const plain = [
     intro || `您好${header.contact_name ? ` ${header.contact_name}` : ""}，以下是我们的正式报价，请查收。`,
@@ -1401,11 +1511,8 @@ ${termLines.length ? `<div style="margin-top:14px;font-size:12px;color:#555;">${
     `有效期至：${header.valid_until || "—"}`,
     `客户：${header.account_name || "—"}`,
     "",
-    ...itemLines.map((line) =>
-      [line[0], line[1], line[2], line[3], line[4], line[5], line[6], line[7]].filter((value) => value !== "").join(" | "),
-    ),
+    plainItems,
     "",
-    `合计：${header.currency} ${header.total_amount}`,
     ...termLines,
     "",
     "本报价由系统生成，金额以双方书面确认为准。",
@@ -1495,8 +1602,9 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
       }
 
       const items = await client.query<QuoteEmailItem>(
-        `select line_no, product_code, customer_sku, name_cn, name_en, spec_cn,
-                model, material, brand, lead_time, moq, carton_spec, unit,
+        `select line_no, product_code, customer_sku, hs_code, name_cn, name_en, spec_cn,
+                model, material, brand, lead_time, moq, carton_spec, unit, color,
+                moq_qty::text as moq_qty, price_tiers,
                 unit_price::text as unit_price, qty::text as qty, amount::text as amount, remark
            from quote_items
           where quote_id = $1 and tenant_id = $2
@@ -1737,13 +1845,27 @@ export async function convertQuoteToContract(quoteId: string): Promise<QuoteActi
            customer_sku, hs_code, name_cn, name_en, spec_cn, model, material, brand,
            lead_time, moq, carton_spec, unit, unit_price, currency, qty, amount,
            shipped_qty, remaining_qty, pack_qty, pack_unit, carton_qty, carton_unit,
-           gross_weight, net_weight, length, width, height, volume, image_key, remark
+           gross_weight, net_weight, length, width, height, volume, image_key, remark,
+           color, packaging_type, packaging_note
          )
          select tenant_id, $1, id, product_id, line_no, product_code, customer_sku,
                 hs_code, name_cn, name_en, spec_cn, model, material, brand, lead_time,
-                moq, carton_spec, unit, unit_price, currency, qty, amount,
-                0, qty, pack_qty, pack_unit, carton_qty, carton_unit, gross_weight,
-                net_weight, length, width, height, volume, image_key, remark
+                moq, carton_spec, unit,
+                case when jsonb_array_length(price_tiers) > 0
+                     then (price_tiers->0->>'unitPrice')::numeric
+                     else unit_price end,
+                currency,
+                coalesce(moq_qty, qty),
+                round(
+                  coalesce(moq_qty, qty) *
+                  case when jsonb_array_length(price_tiers) > 0
+                       then (price_tiers->0->>'unitPrice')::numeric
+                       else unit_price end,
+                  2
+                ),
+                0, coalesce(moq_qty, qty), pack_qty, pack_unit, carton_qty, carton_unit,
+                gross_weight, net_weight, length, width, height, volume, image_key, remark,
+                color, packaging_type, packaging_note
            from quote_items
           where quote_id = $2 and tenant_id = $3`,
         [contractId, id, context.tenantId],

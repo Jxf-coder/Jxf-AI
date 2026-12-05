@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import { crmCurrencyValue } from "@/lib/crm/dictionary";
 import { getDefaultCompanyLetterhead, listCompanyLetterheads } from "@/lib/crm/letterheads";
 import { listSelectableQuoteContacts } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -76,6 +77,7 @@ function mapLetterheadSnapshot(raw: unknown): ContractLetterheadSnapshot | null 
     name: text("name"),
     companyName: text("companyName"),
     address: text("address"),
+    addressEn: text("addressEn"),
     website: text("website"),
     logoKey: typeof source.logoKey === "string" && source.logoKey ? source.logoKey : null,
     logoMime: typeof source.logoMime === "string" && source.logoMime ? source.logoMime : null,
@@ -126,18 +128,78 @@ export async function loadContractFormOptions(): Promise<ContractFormOptions> {
       [context.tenantId],
     );
 
-    const dictionaries = await client.query<{ dict_type: string; label: string }>(
-      `select dict_type, label
+    const dictionaries = await client.query<{
+      dict_type: string;
+      label: string;
+      label_en: string | null;
+    }>(
+      `select dict_type, label, label_en
          from trade_dictionaries
         where tenant_id = $1 and enabled
-          and dict_type in ('port_of_loading', 'port_of_discharge', 'payment_term')
+          and dict_type in (
+            'currency', 'price_term', 'payment_term', 'payment_method',
+            'shipping_method', 'port_of_loading', 'port_of_discharge',
+            'packaging_type'
+          )
         order by dict_type, sort, code`,
       [context.tenantId],
     );
     const labels = (type: string) =>
       dictionaries.rows
         .filter((row) => row.dict_type === type)
-        .map((row) => ({ value: row.label, label: row.label }));
+        .map((row) => ({
+          value: row.label,
+          label: row.label_en || row.label,
+        }));
+    // 币种显示名可带中文（USD 美元），合同落库只要 3 位代码，按 value 去重
+    const currencyOptions = [
+      ...new Map(
+        dictionaries.rows
+          .filter((row) => row.dict_type === "currency")
+          .map((row) => {
+            const value = crmCurrencyValue(row.label);
+            return [value, { value, label: row.label_en || row.label }] as const;
+          }),
+      ).values(),
+    ];
+
+    const paymentAccounts = await client.query<{
+      id: string;
+      method: string;
+      currency: string | null;
+      beneficiary: string | null;
+      bank_name: string | null;
+      bank_address: string | null;
+      account_number: string | null;
+      swift_code: string | null;
+      paypal_email: string | null;
+      wu_receiver_name: string | null;
+      wu_receiver_country: string | null;
+      wu_receiver_phone: string | null;
+      is_default: boolean;
+    }>(
+      `select id, method, currency, beneficiary, bank_name, bank_address,
+              account_number, swift_code, paypal_email, wu_receiver_name,
+              wu_receiver_country, wu_receiver_phone, is_default
+         from company_payment_accounts
+        where tenant_id = $1 and enabled
+        order by method, is_default desc, sort, created_at`,
+      [context.tenantId],
+    );
+
+    const termTemplates = await client.query<{
+      id: string;
+      name: string;
+      sections: Record<string, string> | null;
+      is_default: boolean;
+      legal_approved: boolean;
+    }>(
+      `select id, name, sections, is_default, legal_approved
+         from contract_term_templates
+        where tenant_id = $1 and status = 'active'
+        order by is_default desc, sort, created_at`,
+      [context.tenantId],
+    );
 
     return {
       accounts: accounts.rows.map((row) => ({
@@ -152,10 +214,37 @@ export async function loadContractFormOptions(): Promise<ContractFormOptions> {
         departmentName: row.department_name,
       })) satisfies ContractMemberOption[],
       dictionaries: {
+        currency: currencyOptions,
+        priceTerm: labels("price_term"),
         portLoading: labels("port_of_loading"),
         portDestination: labels("port_of_discharge"),
         paymentTerm: labels("payment_term"),
+        paymentMethod: labels("payment_method"),
+        transportMode: labels("shipping_method"),
+        packagingType: labels("packaging_type"),
       },
+      paymentAccounts: paymentAccounts.rows.map((row) => ({
+        id: row.id,
+        method: row.method,
+        currency: row.currency ?? "",
+        beneficiary: row.beneficiary ?? "",
+        bankName: row.bank_name ?? "",
+        bankAddress: row.bank_address ?? "",
+        accountNumber: row.account_number ?? "",
+        swiftCode: row.swift_code ?? "",
+        paypalEmail: row.paypal_email ?? "",
+        wuReceiverName: row.wu_receiver_name ?? "",
+        wuReceiverCountry: row.wu_receiver_country ?? "",
+        wuReceiverPhone: row.wu_receiver_phone ?? "",
+        isDefault: row.is_default,
+      })),
+      termTemplates: termTemplates.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        sections: row.sections ?? {},
+        isDefault: row.is_default,
+        legalApproved: row.legal_approved,
+      })),
     } satisfies ContractFormOptions;
   });
 }
@@ -180,6 +269,7 @@ export async function loadContractLetterheads(): Promise<ContractLetterheadOptio
         name: record.name,
         companyName: record.companyName,
         address: record.address,
+        addressEn: record.addressEn,
         website: record.website,
         isDefault: record.isDefault,
         status: record.status,
@@ -368,6 +458,15 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       price_term: string | null;
       price_term_note: string | null;
       payment_term: string | null;
+      payment_method: string | null;
+      payment_account_id: string | null;
+      payment_snapshot: unknown;
+      subtotal_amount: string;
+      discount_amount: string;
+      freight_amount: string;
+      other_charges_amount: string;
+      terms_template_id: string | null;
+      buyer_snapshot: unknown;
       bank_account: string | null;
       bank_name: string | null;
       shipping_deadline: string | null;
@@ -390,6 +489,12 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
               exporter_phone, transport_mode, customs_code, execution_status,
               port_loading, port_destination, currency,
               fx_rate::text as fx_rate, price_term, price_term_note, payment_term,
+              payment_method, payment_account_id, payment_snapshot,
+              subtotal_amount::text as subtotal_amount,
+              discount_amount::text as discount_amount,
+              freight_amount::text as freight_amount,
+              other_charges_amount::text as other_charges_amount,
+              terms_template_id, buyer_snapshot,
               bank_account, bank_name, shipping_deadline, documents_note, inspection_note,
               special_note, remark, expected_ratio::text as expected_ratio,
               exporter_signature, importer_signature, display_info, terms, other_info,
@@ -419,6 +524,9 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       moq: string | null;
       carton_spec: string | null;
       unit: string | null;
+      color: string | null;
+      packaging_type: string | null;
+      packaging_note: string | null;
       unit_price: string;
       qty: string;
       amount: string;
@@ -439,6 +547,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
     }>(
       `select id, product_id, product_code, customer_sku, hs_code, name_cn, name_en, spec_cn,
               model, material, brand, lead_time, moq, carton_spec, unit,
+              color, packaging_type, packaging_note,
               unit_price::text as unit_price, qty::text as qty, amount::text as amount,
               shipped_qty::text as shipped_qty, remaining_qty::text as remaining_qty,
               pack_qty::text as pack_qty, pack_unit, carton_qty::text as carton_qty,
@@ -587,6 +696,9 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       moq: item.moq ?? "",
       cartonSpec: item.carton_spec ?? "",
       unit: item.unit ?? "",
+      color: item.color ?? "",
+      packagingType: item.packaging_type ?? "",
+      packagingNote: item.packaging_note ?? "",
       unitPrice: item.unit_price,
       qty: item.qty,
       amount: item.amount,
@@ -636,6 +748,21 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       priceTerm: row.price_term ?? "",
       priceTermNote: row.price_term_note ?? "",
       paymentTerm: row.payment_term ?? "",
+      paymentMethod: row.payment_method ?? "",
+      paymentAccountId: row.payment_account_id ?? "",
+      paymentSnapshot:
+        row.payment_snapshot && typeof row.payment_snapshot === "object"
+          ? (row.payment_snapshot as Record<string, unknown>)
+          : null,
+      subtotalAmount: row.subtotal_amount,
+      discountAmount: row.discount_amount,
+      freightAmount: row.freight_amount,
+      otherChargesAmount: row.other_charges_amount,
+      termsTemplateId: row.terms_template_id ?? "",
+      buyerSnapshot:
+        row.buyer_snapshot && typeof row.buyer_snapshot === "object"
+          ? (row.buyer_snapshot as Record<string, string>)
+          : null,
       bankAccount: row.bank_account ?? "",
       bankName: row.bank_name ?? "",
       shippingDeadline: row.shipping_deadline ?? "",

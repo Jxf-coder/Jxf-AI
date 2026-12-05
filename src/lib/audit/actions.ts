@@ -244,6 +244,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // 交易（产品 / 报价 / 合同 / 收款）
   // -------------------------------------------------------------------------
   "trade.product.created": "新增产品",
+  "trade.product.imported": "导入产品",
   "trade.product.updated": "修改产品",
   "trade.product.deleted": "删除产品",
   "trade.product.image_updated": "更新产品图片",

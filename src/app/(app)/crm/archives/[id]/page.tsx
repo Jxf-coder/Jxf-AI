@@ -25,9 +25,11 @@ interface AccountQueryRow {
   code: string;
   name: string;
   company_name: string | null;
+  company_name_en: string | null;
   region: string | null;
   country: string | null;
   address: string | null;
+  address_en: string | null;
   email: string | null;
   phone: string | null;
   website: string | null;
@@ -737,9 +739,11 @@ export default async function CrmArchiveDetailPage({
     code: data.account.code,
     name: data.account.name,
     companyName: data.account.company_name ?? "",
+    companyNameEn: data.account.company_name_en ?? "",
     region: data.account.region ?? "",
     country: data.account.country ?? "",
     address: data.account.address ?? "",
+    addressEn: data.account.address_en ?? "",
     email: data.account.email ?? "",
     phone: data.account.phone ?? "",
     website: data.account.website ?? "",

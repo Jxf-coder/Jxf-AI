@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { useEffect, useRef, useState, useTransition, type ChangeEvent } from "react";
 
-import { ChevronDown, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Download, SlidersHorizontal } from "lucide-react";
 
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -51,10 +51,15 @@ import {
   checkAccountDedup,
   commitAccountImport,
   createAccount,
+  extractAccountImportFile,
   previewAccountImport,
   type ImportPreview,
 } from "../accounts/actions";
 import type { DedupField, DedupWarning } from "@/lib/crm/dedup";
+
+/** 批量导入模板表头，须与 accounts/actions.ts 的 IMPORT_COLUMNS 中文列名保持一致 */
+const ACCOUNT_IMPORT_TEMPLATE_HEADER =
+  "客户名称,公司名称,国家,区域,客户来源,客户等级,客户类型,邮箱,网址,备注";
 
 export interface ArchiveRow {
   id: string;
@@ -545,17 +550,56 @@ export function ArchivesClient({
     );
   }
 
-  function handleFile(event: ChangeEvent<HTMLInputElement>) {
+  /** 下载仅含表头的 CSV 模板，避免示例行被误导入 */
+  function downloadImportTemplate() {
+    const blob = new Blob(["\ufeff", `${ACCOUNT_IMPORT_TEMPLATE_HEADER}\r\n`], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "客户导入模板.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) {
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setCsvText(String(reader.result ?? ""));
-      setImportPreview(null);
-    };
-    reader.readAsText(file, "utf-8");
+    // 允许重复选择同一个文件
+    event.target.value = "";
+
+    const isXlsx = /\.xlsx$/i.test(file.name);
+    if (!isXlsx && !/\.csv$/i.test(file.name)) {
+      toast("仅支持 .csv 或 .xlsx 文件", "error");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast(`${isXlsx ? "XLSX" : "CSV"} 文件不能超过 5 MB`, "error");
+      return;
+    }
+
+    setImportPreview(null);
+    if (isXlsx) {
+      // XLSX 交给服务端解析成 CSV 文本，复用既有预览与确认链路
+      startTransition(async () => {
+        const body = new FormData();
+        body.append("file", file);
+        const result = await extractAccountImportFile(body);
+        if (!result.ok) {
+          toast(result.message, "error");
+          return;
+        }
+        setCsvText(result.csv);
+        toast(`已读取 ${result.fileName}，请预览校验`);
+      });
+      return;
+    }
+    setCsvText(await file.text());
   }
 
   function handlePreviewImport() {
@@ -1248,7 +1292,7 @@ export function ArchivesClient({
       <Modal
         open={importOpen && canWrite}
         title="批量导入客户"
-        description="CSV 预览后确认写入 · 单次最多 500 行"
+        description="CSV/XLSX 预览后确认写入 · 单次最多 500 行"
         pending={pending}
         onClose={() => {
           if (!pending) {
@@ -1279,13 +1323,30 @@ export function ArchivesClient({
         }
       >
         <p className={`${cardDesc} mb-3`}>
-          支持选择 CSV 文件或直接粘贴。必填列：客户名称、邮箱、客户等级、客户类型；可选列：公司名称、国家、区域、客户来源、网址、备注。先预览校验，确认后再写入。
+          支持选择 CSV / XLSX 文件或直接粘贴。必填列：客户名称、邮箱、客户等级、客户类型；可选列：公司名称、国家、区域、客户来源、网址、备注。先预览校验，确认后再写入。下载的 CSV 模板可用 Excel 填写后另存为 XLSX 再上传。
         </p>
         <div className="space-y-3">
-          <label className="block">
-            <span className={fieldLabel}>选择 CSV 文件</span>
-            <input type="file" accept=".csv,text/csv" className={fileInput} onChange={handleFile} />
-          </label>
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={`${fieldLabel} mb-0`}>选择 CSV / XLSX 文件</span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-[11px] text-apple-blue hover:underline"
+                onClick={downloadImportTemplate}
+              >
+                <Download className="h-3.5 w-3.5" />
+                下载 CSV 模板
+              </button>
+            </div>
+            <label className="mt-1.5 block">
+              <input
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className={fileInput}
+                onChange={handleFile}
+              />
+            </label>
+          </div>
           <label className="block">
             <span className={fieldLabel}>或直接粘贴 CSV</span>
             <textarea

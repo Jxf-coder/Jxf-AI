@@ -63,22 +63,44 @@ import type {
   ContractProductOption,
 } from "./types";
 
-const CURRENCY_OPTIONS = ["USD", "EUR", "CNY", "GBP", "JPY", "AUD", "CAD", "HKD"];
-const PRICE_TERM_OPTIONS = ["FOB", "CIF", "CFR", "EXW", "FCA", "DDP", "DAP"];
-const TRANSPORT_OPTIONS = ["海运", "空运", "陆运", "快递", "多式联运"];
 /** 字典选项超过该数量才启用可搜索下拉，少量选项用普通下拉即可 */
 const SEARCHABLE_DICTIONARY_MIN = 10;
 /** 选项未加载完成时的空字典，避免每个下拉各自判空 */
 const EMPTY_DICTIONARIES: ContractFormOptions["dictionaries"] = {
+  currency: [],
+  priceTerm: [],
   portLoading: [],
   portDestination: [],
   paymentTerm: [],
+  paymentMethod: [],
+  transportMode: [],
+  packagingType: [],
 };
 const EXECUTION_LABEL: Record<string, string> = {
   not_started: "未执行",
   partial: "部分出运",
   completed: "出运完成",
 };
+
+/** 英文合同条款段落：新模板 11 段 + 历史合同的旧字段，保证旧数据仍可编辑 */
+const TERM_FIELDS: Array<{ key: string; label: string }> = [
+  { key: "productSpecsQuality", label: "产品规格与质量" },
+  { key: "quantityTolerance", label: "数量与溢短装" },
+  { key: "pricePayment", label: "价格与付款" },
+  { key: "deliveryShipment", label: "交货与装运" },
+  { key: "packagingMarking", label: "包装与唛头" },
+  { key: "inspectionAcceptance", label: "检验与验收" },
+  { key: "claimsLiability", label: "索赔与责任" },
+  { key: "forceMajeure", label: "不可抗力" },
+  { key: "governingLaw", label: "适用法律" },
+  { key: "disputeResolution", label: "争议解决" },
+  { key: "otherAgreements", label: "其他约定" },
+  { key: "quality", label: "质量条款（历史）" },
+  { key: "packing", label: "包装条款（历史）" },
+  { key: "insurance", label: "保险条款" },
+  { key: "inspection", label: "检验条款（历史）" },
+  { key: "arbitration", label: "仲裁与争议（历史）" },
+];
 
 /** 历史快照在下拉框里的哨兵值：快照对应的抬头已被删除时仍可展示 */
 const SNAPSHOT_LETTERHEAD = "__snapshot__";
@@ -130,6 +152,9 @@ interface EditableItem {
   moq: string;
   cartonSpec: string;
   unit: string;
+  color: string;
+  packagingType: string;
+  packagingNote: string;
   unitPrice: string;
   qty: string;
   shippedQty: string;
@@ -156,6 +181,8 @@ interface HeaderState {
   contactId: string;
   salesUserId: string;
   accountAddress: string;
+  buyerCompanyName: string;
+  buyerAddressEn: string;
   letterheadId: string;
   contactUserId: string;
   exporter: string;
@@ -171,6 +198,13 @@ interface HeaderState {
   priceTerm: string;
   priceTermNote: string;
   paymentTerm: string;
+  paymentMethod: string;
+  paymentAccountId: string;
+  subtotalAmount: string;
+  discountAmount: string;
+  freightAmount: string;
+  otherChargesAmount: string;
+  termsTemplateId: string;
   bankAccount: string;
   bankName: string;
   shippingDeadline: string;
@@ -196,6 +230,8 @@ function emptyHeader(): HeaderState {
     contactId: "",
     salesUserId: "",
     accountAddress: "",
+    buyerCompanyName: "",
+    buyerAddressEn: "",
     letterheadId: "",
     contactUserId: "",
     exporter: "",
@@ -211,6 +247,13 @@ function emptyHeader(): HeaderState {
     priceTerm: "FOB",
     priceTermNote: "",
     paymentTerm: "",
+    paymentMethod: "",
+    paymentAccountId: "",
+    subtotalAmount: "",
+    discountAmount: "",
+    freightAmount: "",
+    otherChargesAmount: "",
+    termsTemplateId: "",
     bankAccount: "",
     bankName: "",
     shippingDeadline: "",
@@ -241,6 +284,9 @@ function emptyItem(): EditableItem {
     moq: "",
     cartonSpec: "",
     unit: "",
+    color: "",
+    packagingType: "",
+    packagingNote: "",
     unitPrice: "",
     qty: "1",
     shippedQty: "0",
@@ -278,6 +324,9 @@ function toEditable(detail: ContractDetail): EditableItem[] {
     moq: item.moq,
     cartonSpec: item.cartonSpec,
     unit: item.unit,
+    color: item.color,
+    packagingType: item.packagingType,
+    packagingNote: item.packagingNote,
     unitPrice: item.unitPrice,
     qty: item.qty,
     shippedQty: item.shippedQty,
@@ -358,6 +407,8 @@ export function ContractEditorDrawer({
     accounts: [],
     members: [],
     dictionaries: EMPTY_DICTIONARIES,
+    paymentAccounts: [],
+    termTemplates: [],
   });
   const [letterheads, setLetterheads] = useState<ContractLetterheadOption[]>([]);
   const [letterheadLoading, setLetterheadLoading] = useState(false);
@@ -464,6 +515,8 @@ export function ContractEditorDrawer({
             contactId: contractDetail.contactId,
             salesUserId: contractDetail.salesUserId,
             accountAddress: contractDetail.accountAddress,
+            buyerCompanyName: contractDetail.buyerSnapshot?.companyName ?? "",
+            buyerAddressEn: contractDetail.buyerSnapshot?.address ?? "",
             letterheadId: initialLetterheadId,
             contactUserId: initialContactUserId,
             exporter: contractDetail.exporter,
@@ -479,6 +532,13 @@ export function ContractEditorDrawer({
             priceTerm: contractDetail.priceTerm,
             priceTermNote: contractDetail.priceTermNote,
             paymentTerm: contractDetail.paymentTerm,
+            paymentMethod: contractDetail.paymentMethod,
+            paymentAccountId: contractDetail.paymentAccountId,
+            subtotalAmount: contractDetail.subtotalAmount,
+            discountAmount: contractDetail.discountAmount,
+            freightAmount: contractDetail.freightAmount,
+            otherChargesAmount: contractDetail.otherChargesAmount,
+            termsTemplateId: contractDetail.termsTemplateId,
             bankAccount: contractDetail.bankAccount,
             bankName: contractDetail.bankName,
             shippingDeadline: contractDetail.shippingDeadline,
@@ -543,6 +603,57 @@ export function ContractEditorDrawer({
     [items],
   );
 
+  // 金额区：小计取明细合计，折扣/运费/其他费用在合同上单独列示
+  const amountSummary = useMemo(() => {
+    const subtotal = total;
+    const discount = Number(header.discountAmount) || 0;
+    const freight = Number(header.freightAmount) || 0;
+    const other = Number(header.otherChargesAmount) || 0;
+    return {
+      subtotal,
+      discount,
+      freight,
+      other,
+      grandTotal: Math.round((subtotal - discount + freight + other) * 100) / 100,
+    };
+  }, [total, header.discountAmount, header.freightAmount, header.otherChargesAmount]);
+
+  // 收款账户按付款方式过滤；切换付款方式时自动带出该方式的默认账户
+  const methodPaymentAccounts = useMemo(
+    () =>
+      options.paymentAccounts.filter(
+        (account) => !header.paymentMethod || account.method === header.paymentMethod,
+      ),
+    [options.paymentAccounts, header.paymentMethod],
+  );
+  const selectedPaymentAccount = useMemo(
+    () => options.paymentAccounts.find((account) => account.id === header.paymentAccountId) ?? null,
+    [options.paymentAccounts, header.paymentAccountId],
+  );
+  const termFields = useMemo(() => {
+    const known = new Set(TERM_FIELDS.map((field) => field.key));
+    const extras = Object.keys(termsInfo)
+      .filter((key) => key && !known.has(key))
+      .map((key) => ({ key, label: key }));
+    return [...TERM_FIELDS, ...extras];
+  }, [termsInfo]);
+
+  function changePaymentMethod(method: string) {
+    setHeader((current) => {
+      const candidates = options.paymentAccounts.filter((account) => account.method === method);
+      const next = candidates.find((account) => account.isDefault) ?? candidates[0];
+      return { ...current, paymentMethod: method, paymentAccountId: next?.id ?? "" };
+    });
+  }
+
+  function applyTermTemplate(templateId: string) {
+    setHeader((current) => ({ ...current, termsTemplateId: templateId }));
+    const template = options.termTemplates.find((item) => item.id === templateId);
+    if (template && Object.keys(template.sections).length > 0) {
+      setTermsInfo({ ...template.sections });
+    }
+  }
+
   const dirtySignature = useMemo(
     () =>
       contractSignature(header, items, displayInfo, termsInfo, otherInfo, milestones, paymentPlans),
@@ -598,8 +709,8 @@ export function ContractEditorDrawer({
     if (!header.expectedRatio.trim() || !Number.isFinite(ratio) || ratio <= 0) {
       return 0;
     }
-    return Math.round(total * ratio) / 100;
-  }, [header.expectedRatio, total]);
+    return Math.round(amountSummary.grandTotal * ratio) / 100;
+  }, [header.expectedRatio, amountSummary.grandTotal]);
 
   function updateItem(index: number, patch: Partial<EditableItem>) {
     setItems((current) => current.map((item, rowIndex) => (rowIndex === index ? { ...item, ...patch } : item)));
@@ -831,6 +942,10 @@ export function ContractEditorDrawer({
       ...header,
       // 哨兵值表示沿用历史快照：传空串让服务端回退当前默认抬头重新固化
       letterheadId: header.letterheadId === SNAPSHOT_LETTERHEAD ? "" : header.letterheadId,
+      buyerSnapshot: {
+        companyName: header.buyerCompanyName,
+        address: header.buyerAddressEn,
+      },
       displayInfo,
       terms: termsInfo,
       otherInfo,
@@ -850,6 +965,9 @@ export function ContractEditorDrawer({
         moq: item.moq,
         cartonSpec: item.cartonSpec,
         unit: item.unit,
+        color: item.color,
+        packagingType: item.packagingType,
+        packagingNote: item.packagingNote,
         unitPrice: item.unitPrice,
         qty: item.qty,
         packQty: item.packQty,
@@ -1588,6 +1706,32 @@ export function ContractEditorDrawer({
                   />
                 </label>
                 <label>
+                  <span className={fieldLabel}>买方英文名称（合同用）</span>
+                  <input
+                    className={input}
+                    maxLength={200}
+                    placeholder="留空时取客户档案英文名称"
+                    disabled={readonly}
+                    value={header.buyerCompanyName}
+                    onChange={(event) =>
+                      setHeader((current) => ({ ...current, buyerCompanyName: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className={fieldLabel}>买方英文地址（合同用）</span>
+                  <input
+                    className={input}
+                    maxLength={300}
+                    placeholder="留空时取客户档案英文地址"
+                    disabled={readonly}
+                    value={header.buyerAddressEn}
+                    onChange={(event) =>
+                      setHeader((current) => ({ ...current, buyerAddressEn: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
                   <span className={fieldLabel}>联系人</span>
                   <Select
                     field
@@ -1629,7 +1773,15 @@ export function ContractEditorDrawer({
                     disabled={readonly}
                     value={header.transportMode}
                     onValueChange={(value) => setHeader((current) => ({ ...current, transportMode: value }))}
-                    options={TRANSPORT_OPTIONS.map((mode) => ({ value: mode, label: mode }))}
+                    options={[
+                      ...(header.transportMode &&
+                      !options.dictionaries.transportMode.some(
+                        (option) => option.value === header.transportMode,
+                      )
+                        ? [{ value: header.transportMode, label: `${header.transportMode}（历史值）` }]
+                        : []),
+                      ...options.dictionaries.transportMode,
+                    ]}
                   />
                 </label>
                 <label>
@@ -1731,7 +1883,13 @@ export function ContractEditorDrawer({
                     disabled={readonly}
                     value={header.currency}
                     onValueChange={(value) => setHeader((current) => ({ ...current, currency: value }))}
-                    options={CURRENCY_OPTIONS.map((currency) => ({ value: currency, label: currency }))}
+                    options={[
+                      ...(header.currency &&
+                      !options.dictionaries.currency.some((option) => option.value === header.currency)
+                        ? [{ value: header.currency, label: `${header.currency}（历史值）` }]
+                        : []),
+                      ...options.dictionaries.currency,
+                    ]}
                   />
                 </label>
                 <label>
@@ -1750,9 +1908,54 @@ export function ContractEditorDrawer({
                   </span>
                 </label>
                 <label>
-                  <span className={fieldLabel}>合同总金额</span>
+                  <span className={fieldLabel}>产品小计 Subtotal</span>
                   <div className={`${input} flex items-center tabular-nums text-zinc-500`}>
-                    {header.currency} {total.toFixed(2)}
+                    {header.currency} {amountSummary.subtotal.toFixed(2)}
+                  </div>
+                </label>
+                <label>
+                  <span className={fieldLabel}>折扣 Discount</span>
+                  <input
+                    className={input}
+                    inputMode="decimal"
+                    placeholder="0"
+                    disabled={readonly}
+                    value={header.discountAmount}
+                    onChange={(event) =>
+                      setHeader((current) => ({ ...current, discountAmount: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className={fieldLabel}>运费 Freight</span>
+                  <input
+                    className={input}
+                    inputMode="decimal"
+                    placeholder="0"
+                    disabled={readonly}
+                    value={header.freightAmount}
+                    onChange={(event) =>
+                      setHeader((current) => ({ ...current, freightAmount: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className={fieldLabel}>其他费用 Other Charges</span>
+                  <input
+                    className={input}
+                    inputMode="decimal"
+                    placeholder="0"
+                    disabled={readonly}
+                    value={header.otherChargesAmount}
+                    onChange={(event) =>
+                      setHeader((current) => ({ ...current, otherChargesAmount: event.target.value }))
+                    }
+                  />
+                </label>
+                <label>
+                  <span className={fieldLabel}>合同总金额 Grand Total</span>
+                  <div className={`${input} flex items-center tabular-nums text-zinc-500`}>
+                    {header.currency} {amountSummary.grandTotal.toFixed(2)}
                   </div>
                 </label>
                 <label>
@@ -1783,7 +1986,14 @@ export function ContractEditorDrawer({
                     disabled={readonly}
                     value={header.priceTerm}
                     onValueChange={(value) => setHeader((current) => ({ ...current, priceTerm: value }))}
-                    options={[{ value: "", label: "不指定" }, ...PRICE_TERM_OPTIONS.map((term) => ({ value: term, label: term }))]}
+                    options={[
+                      { value: "", label: "不指定" },
+                      ...(header.priceTerm &&
+                      !options.dictionaries.priceTerm.some((option) => option.value === header.priceTerm)
+                        ? [{ value: header.priceTerm, label: `${header.priceTerm}（历史值）` }]
+                        : []),
+                      ...options.dictionaries.priceTerm,
+                    ]}
                   />
                 </label>
                 <label>
@@ -1797,19 +2007,102 @@ export function ContractEditorDrawer({
                   />
                 </label>
                 <label>
-                  <span className={fieldLabel}>付款方式</span>
+                  <span className={fieldLabel}>付款条件 Payment Terms</span>
                   <ComboInput
                     value={header.paymentTerm}
                     onValueChange={(value) =>
                       setHeader((current) => ({ ...current, paymentTerm: value }))
                     }
                     options={options.dictionaries.paymentTerm}
-                    ariaLabel="付款方式"
-                    placeholder="选择或输入付款方式"
+                    ariaLabel="付款条件"
+                    placeholder="如 T/T 30% deposit, balance before shipment"
                     maxLength={120}
                     disabled={readonly}
                   />
                 </label>
+                <label>
+                  <span className={fieldLabel}>付款方式 Payment Method</span>
+                  <Select
+                    field
+                    className="w-full"
+                    disabled={readonly}
+                    value={header.paymentMethod}
+                    onValueChange={changePaymentMethod}
+                    options={[
+                      { value: "", label: "不指定" },
+                      ...(header.paymentMethod &&
+                      !options.dictionaries.paymentMethod.some(
+                        (option) => option.value === header.paymentMethod,
+                      )
+                        ? [{ value: header.paymentMethod, label: `${header.paymentMethod}（历史值）` }]
+                        : []),
+                      ...options.dictionaries.paymentMethod,
+                    ]}
+                  />
+                </label>
+                <label>
+                  <span className={fieldLabel}>收款账户（固定配置，只读）</span>
+                  <Select
+                    field
+                    className="w-full"
+                    disabled={readonly || methodPaymentAccounts.length === 0}
+                    value={header.paymentAccountId}
+                    onValueChange={(value) =>
+                      setHeader((current) => ({ ...current, paymentAccountId: value }))
+                    }
+                    options={[
+                      {
+                        value: "",
+                        label:
+                          methodPaymentAccounts.length === 0
+                            ? "该付款方式还没有配置收款账户"
+                            : "请选择收款账户",
+                      },
+                      ...methodPaymentAccounts.map((account) => ({
+                        value: account.id,
+                        label:
+                          [
+                            account.beneficiary || account.method,
+                            account.accountNumber || account.paypalEmail || account.wuReceiverName,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || account.method,
+                      })),
+                    ]}
+                  />
+                </label>
+                {selectedPaymentAccount ? (
+                  <div className="rounded-xl bg-apple-canvas px-3 py-2 text-[11px] leading-5 text-zinc-600 md:col-span-2 xl:col-span-4">
+                    {[
+                      selectedPaymentAccount.beneficiary
+                        ? `Beneficiary: ${selectedPaymentAccount.beneficiary}`
+                        : "",
+                      selectedPaymentAccount.bankName ? `Bank: ${selectedPaymentAccount.bankName}` : "",
+                      selectedPaymentAccount.bankAddress
+                        ? `Bank Address: ${selectedPaymentAccount.bankAddress}`
+                        : "",
+                      selectedPaymentAccount.accountNumber
+                        ? `Account No.: ${selectedPaymentAccount.accountNumber}`
+                        : "",
+                      selectedPaymentAccount.swiftCode
+                        ? `SWIFT: ${selectedPaymentAccount.swiftCode}`
+                        : "",
+                      selectedPaymentAccount.paypalEmail
+                        ? `PayPal: ${selectedPaymentAccount.paypalEmail}`
+                        : "",
+                      selectedPaymentAccount.wuReceiverName
+                        ? `WU Receiver: ${selectedPaymentAccount.wuReceiverName}${
+                            selectedPaymentAccount.wuReceiverCountry
+                              ? ` · ${selectedPaymentAccount.wuReceiverCountry}`
+                              : ""
+                          }`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join("   ")}
+                    <span className="ml-2 text-zinc-400">保存后固定写入合同 PDF，不允许手改。</span>
+                  </div>
+                ) : null}
                 <label>
                   <span className={fieldLabel}>装运期限</span>
                   <input
@@ -1818,26 +2111,6 @@ export function ContractEditorDrawer({
                     disabled={readonly}
                     value={header.shippingDeadline}
                     onChange={(event) => setHeader((current) => ({ ...current, shippingDeadline: event.target.value }))}
-                  />
-                </label>
-                <label>
-                  <span className={fieldLabel}>收款账号</span>
-                  <input
-                    className={input}
-                    maxLength={160}
-                    disabled={readonly}
-                    value={header.bankAccount}
-                    onChange={(event) => setHeader((current) => ({ ...current, bankAccount: event.target.value }))}
-                  />
-                </label>
-                <label>
-                  <span className={fieldLabel}>开户行</span>
-                  <input
-                    className={input}
-                    maxLength={160}
-                    disabled={readonly}
-                    value={header.bankName}
-                    onChange={(event) => setHeader((current) => ({ ...current, bankName: event.target.value }))}
                   />
                 </label>
                 <label className="md:col-span-2">
@@ -2003,6 +2276,7 @@ export function ContractEditorDrawer({
                       <th className={`${th} w-14 text-center`}>图片</th>
                       <th className={`${th} w-[110px]`}>客户方货号</th>
                       <th className={`${th} w-[100px]`}>海关代码</th>
+                      <th className={`${th} w-[90px]`}>颜色</th>
                       <th className={`${th} w-[150px]`}>中文品名</th>
                       <th className={`${th} w-[140px]`}>英文品名</th>
                       <th className={`${th} w-[130px]`}>中文规格</th>
@@ -2016,6 +2290,8 @@ export function ContractEditorDrawer({
                           <th className={`${th} w-[92px]`}>交货期</th>
                           <th className={`${th} w-[80px]`}>起订量</th>
                           <th className={`${th} w-[96px]`}>箱规</th>
+                          <th className={`${th} w-[140px]`}>包装方式</th>
+                          <th className={`${th} w-[140px]`}>包装要求</th>
                         </>
                       ) : null}
                       <th className={`${th} w-[64px]`}>单位</th>
@@ -2068,6 +2344,15 @@ export function ContractEditorDrawer({
                             disabled={readonly}
                             value={item.hsCode}
                             onChange={(event) => updateItem(index, { hsCode: event.target.value })}
+                          />
+                        </td>
+                        <td className="px-1 py-1">
+                          <input
+                            className={cellInput}
+                            maxLength={80}
+                            disabled={readonly}
+                            value={item.color}
+                            onChange={(event) => updateItem(index, { color: event.target.value })}
                           />
                         </td>
                         <td className="px-1 py-1">
@@ -2135,6 +2420,33 @@ export function ContractEditorDrawer({
                             <td className="px-1 py-1">
                               <input className={cellInput} maxLength={120} disabled={readonly} value={item.cartonSpec} onChange={(event) => updateItem(index, { cartonSpec: event.target.value })} />
                             </td>
+                            <td className="px-1 py-1">
+                              <Select
+                                field
+                                className="w-full"
+                                disabled={readonly}
+                                value={item.packagingType}
+                                onValueChange={(value) => updateItem(index, { packagingType: value })}
+                                options={[
+                                  { value: "", label: "不指定" },
+                                  ...(item.packagingType &&
+                                  !options.dictionaries.packagingType.some(
+                                    (option) => option.value === item.packagingType,
+                                  )
+                                    ? [
+                                        {
+                                          value: item.packagingType,
+                                          label: `${item.packagingType}（历史值）`,
+                                        },
+                                      ]
+                                    : []),
+                                  ...options.dictionaries.packagingType,
+                                ]}
+                              />
+                            </td>
+                            <td className="px-1 py-1">
+                              <input className={cellInput} maxLength={500} disabled={readonly} value={item.packagingNote} onChange={(event) => updateItem(index, { packagingNote: event.target.value })} />
+                            </td>
                           </>
                         ) : null}
                         <td className="px-1 py-1">
@@ -2195,11 +2507,11 @@ export function ContractEditorDrawer({
               </div>
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-400">合同金额为转合同时的签约快照。</span>
+                <span className="text-[11px] text-zinc-400">明细合计为签约快照；折扣、运费与其他费用在金额区维护。</span>
                 <span className="text-[13px] text-zinc-600">
-                  合计：
+                  合计 Grand Total：
                   <span className="ml-1 text-[15px] font-semibold tabular-nums text-zinc-900">
-                    {header.currency} {total.toFixed(2)}
+                    {header.currency} {amountSummary.grandTotal.toFixed(2)}
                   </span>
                 </span>
               </div>
@@ -2241,18 +2553,28 @@ export function ContractEditorDrawer({
               <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
                 <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                   <h3 className="text-[13px] font-semibold text-zinc-900">合同条款</h3>
-                  <span className={meta}>质量、包装、保险、检验、不可抗力与仲裁</span>
+                  <span className={meta}>英文条款，随合同保存为快照</span>
+                  <div className="ml-auto flex items-center gap-2">
+                    <span className="text-[11px] text-zinc-500">条款模板</span>
+                    <Select
+                      field
+                      className="w-[240px]"
+                      disabled={readonly}
+                      value={header.termsTemplateId}
+                      onValueChange={applyTermTemplate}
+                      options={[
+                        { value: "", label: "不使用模板（手动编辑）" },
+                        ...options.termTemplates.map((template) => ({
+                          value: template.id,
+                          label: `${template.name}${template.legalApproved ? "" : "（未法务审核）"}`,
+                        })),
+                      ]}
+                    />
+                  </div>
                 </div>
                 <div className="px-4 py-4">
                 <div className="grid gap-3.5 md:grid-cols-2">
-                  {[
-                    { key: "quality", label: "质量条款" },
-                    { key: "packing", label: "包装条款" },
-                    { key: "insurance", label: "保险条款" },
-                    { key: "inspection", label: "检验条款" },
-                    { key: "forceMajeure", label: "不可抗力" },
-                    { key: "arbitration", label: "仲裁与争议" },
-                  ].map((field) => (
+                  {termFields.map((field) => (
                     <label key={field.key}>
                       <span className={fieldLabel}>{field.label}</span>
                       <textarea

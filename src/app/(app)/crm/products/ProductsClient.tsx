@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ChangeEvent, type ReactNode } from "react";
 
 import {
   Check,
@@ -19,6 +19,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
@@ -38,14 +39,18 @@ import {
   badgeActive,
   btnBlue,
   btnGhost,
+  cardDesc,
+  cardHead,
   cardHover,
   cardSurface,
   cardTitle,
   fieldLabel,
+  fileInput,
   input,
   pageSubtitle,
   pageTitle,
   pageWrap,
+  meta,
   segmented,
   segmentedActive,
   segmentedIdle,
@@ -60,11 +65,15 @@ import {
   type ProductColumnKey,
 } from "./columns";
 import {
+  commitProductImport,
   deleteProduct,
   deleteProducts,
+  extractProductImportFile,
   loadProductPricing,
   loadProductPrices,
+  previewProductImport,
   saveProduct,
+  type ProductImportPreview,
   type ProductInput,
   type ProductPricing,
 } from "./actions";
@@ -76,6 +85,12 @@ const IMAGE_COMPRESS_THRESHOLD = 1.5 * 1024 * 1024;
 const IMAGE_COMPRESS_MAX_SIDE = 2000;
 const IMAGE_UPLOAD_TIMEOUT_MS = 60_000;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/** 批量导入模板表头，须与 actions.ts 的 IMPORT_COLUMNS 中文列名保持一致 */
+const IMPORT_TEMPLATE_HEADER =
+  "产品代码,产品名称,规格,产品类别,计价单位,包装方式,包装单位,包装数量,参考售价,币种,产品重量,每箱毛重,体积,海关代码,描述,备注,状态";
+const IMPORT_TEMPLATE_SAMPLE =
+  "BD200,不锈钢保温杯,500ml,日用品,Piece,纸箱,Carton,24,12.5,USD,0.4,10.5,0.06,7323930000,,,启用";
 
 interface StagedImage {
   key: string;
@@ -448,6 +463,10 @@ export function ProductsClient({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [qrTarget, setQrTarget] = useState<{ name: string; payload: string } | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCsv, setImportCsv] = useState("");
+  const [importPreview, setImportPreview] = useState<ProductImportPreview | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
   const canSendMail = mailAccounts.some((account) => account.canSend);
@@ -875,6 +894,93 @@ export function ProductsClient({
     });
   }
 
+  async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    // 允许重复选择同一个文件
+    event.target.value = "";
+
+    const isXlsx = /\.xlsx$/i.test(file.name);
+    if (!isXlsx && !/\.csv$/i.test(file.name)) {
+      toast("仅支持 .csv 或 .xlsx 文件", "error");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast(`${isXlsx ? "XLSX" : "CSV"} 文件不能超过 5 MB`, "error");
+      return;
+    }
+
+    setImportPreview(null);
+    if (isXlsx) {
+      // XLSX 交给服务端解析成 CSV 文本，复用既有预览与确认链路
+      setImportBusy(true);
+      try {
+        const body = new FormData();
+        body.append("file", file);
+        const result = await extractProductImportFile(body);
+        if (!result.ok) {
+          toast(result.message, "error");
+          return;
+        }
+        setImportCsv(result.csv);
+        toast(`已读取 ${result.fileName}，请预览校验`);
+      } finally {
+        setImportBusy(false);
+      }
+      return;
+    }
+    setImportCsv(await file.text());
+  }
+
+  /** 下载仅含表头的 CSV 模板，避免示例行被误导入；完整示例仍保留在粘贴区占位提示中 */
+  function downloadImportTemplate() {
+    const blob = new Blob(["\ufeff", `${IMPORT_TEMPLATE_HEADER}\r\n`], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "产品导入模板.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handlePreviewImport() {
+    if (!importCsv.trim()) return;
+    setImportBusy(true);
+    startTransition(async () => {
+      const result = await previewProductImport({ csv: importCsv });
+      setImportBusy(false);
+      if (!result.ok) {
+        setImportPreview(null);
+        toast(result.message, "error");
+        return;
+      }
+      setImportPreview(result.preview);
+      toast(`校验完成：可导入 ${result.preview.summary.ok} 行`);
+    });
+  }
+
+  function handleCommitImport() {
+    if (!importCsv.trim()) return;
+    setImportBusy(true);
+    startTransition(async () => {
+      const result = await commitProductImport({ csv: importCsv });
+      setImportBusy(false);
+      if (!result.ok) {
+        toast(result.message, "error");
+        return;
+      }
+      toast(result.message);
+      setImportOpen(false);
+      setImportCsv("");
+      setImportPreview(null);
+      router.refresh();
+    });
+  }
+
   function copySelected() {
     const source = products.find((row) => selected.has(row.id));
     if (!source) return;
@@ -1073,6 +1179,12 @@ export function ProductsClient({
           <Link href="/crm/products/categories" className={btnGhost}>
             类别设置
           </Link>
+          {canWrite ? (
+            <button type="button" className={btnGhost} onClick={() => setImportOpen(true)}>
+              <Upload className="h-4 w-4" />
+              批量上传
+            </button>
+          ) : null}
           {canWrite ? (
             <button type="button" className={btnBlue} onClick={openCreate}>
               <Plus className="h-4 w-4" />
@@ -1957,6 +2069,119 @@ export function ProductsClient({
             <p className="max-w-full break-all rounded-xl bg-apple-canvas px-3 py-2 text-[11px] text-zinc-600">
               {qrTarget.payload}
             </p>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={importOpen && canWrite}
+        title="批量导入产品"
+        description="CSV 预览后确认写入 · 单次最多 500 行"
+        pending={importBusy}
+        onClose={() => {
+          if (!importBusy) {
+            setImportOpen(false);
+          }
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={() => setImportOpen(false)}
+              disabled={importBusy}
+            >
+              关闭
+            </button>
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={handlePreviewImport}
+              disabled={importBusy || !importCsv.trim()}
+            >
+              {importBusy ? "校验中…" : "预览校验"}
+            </button>
+            {importPreview && importPreview.summary.ok > 0 && importCsv.trim() ? (
+              <button type="button" className={btnBlue} onClick={handleCommitImport} disabled={importBusy}>
+                {importBusy ? "导入中…" : `确认导入 ${importPreview.summary.ok} 条`}
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <p className={`${cardDesc} mb-3`}>
+          支持选择 CSV / XLSX 文件或直接粘贴。必填列：产品代码、产品名称；可选列：规格、产品类别、计价单位、包装方式、包装单位、包装数量、参考售价、币种、产品重量、每箱毛重、体积、海关代码、描述、备注、状态。产品类别按类别编码或名称匹配，已是库内编码的行会被标记为重复跳过。下载的 CSV 模板可用 Excel 填写后另存为 XLSX 再上传。
+        </p>
+        <div className="space-y-3">
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={`${fieldLabel} mb-0`}>选择 CSV / XLSX 文件</span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-[11px] text-apple-blue hover:underline"
+                onClick={downloadImportTemplate}
+              >
+                <Download className="h-3.5 w-3.5" />
+                下载 CSV 模板
+              </button>
+            </div>
+            <label className="mt-1.5 block">
+              <input
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className={fileInput}
+                onChange={handleImportFile}
+              />
+            </label>
+          </div>
+          <label className="block">
+            <span className={fieldLabel}>或直接粘贴 CSV</span>
+            <textarea
+              className={`${input} !min-h-[168px] font-mono text-[12px]`}
+              value={importCsv}
+              onChange={(event) => {
+                setImportCsv(event.target.value);
+                setImportPreview(null);
+              }}
+              placeholder={`${IMPORT_TEMPLATE_HEADER}\n${IMPORT_TEMPLATE_SAMPLE}`}
+            />
+          </label>
+        </div>
+
+        {importPreview ? (
+          <div className="mt-4">
+            <div className={cardHead}>
+              <h3 className="text-[13px] font-semibold text-zinc-900">逐行回执</h3>
+              <span className={meta}>
+                共 {importPreview.summary.total} 行 · 可导入 {importPreview.summary.ok} · 重复跳过{" "}
+                {importPreview.summary.conflict} · 异常 {importPreview.summary.error}
+              </span>
+            </div>
+            <ul className="mt-2 max-h-72 divide-y divide-black/[0.04] overflow-auto">
+              {importPreview.rows.map((row) => (
+                <li
+                  key={`${row.line}-${row.code}`}
+                  className={`flex items-start gap-3 py-2 text-[12px] ${
+                    row.status === "conflict" ? "bg-amber-50/40" : ""
+                  }`}
+                >
+                  <span className="w-10 shrink-0 tabular-nums text-zinc-400">#{row.line}</span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-700">
+                    {row.code || "（空代码）"}
+                    {row.name ? ` · ${row.name}` : ""}
+                  </span>
+                  {row.status === "conflict" ? (
+                    <span className="shrink-0 text-amber-600">重复跳过 · 产品代码已存在</span>
+                  ) : row.status === "ok" ? (
+                    <span className="shrink-0 text-emerald-600">可导入</span>
+                  ) : (
+                    <span className="max-w-[48%] shrink-0 text-right text-rose-600">
+                      {row.errors.join("；")}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         ) : null}
       </Modal>

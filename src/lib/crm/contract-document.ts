@@ -21,6 +21,18 @@ import {
 } from "pdf-lib";
 
 import { getDefaultCompanyLetterhead, type CompanyLetterhead } from "@/lib/crm/letterheads";
+import {
+  amountInWords,
+} from "@/lib/crm/number-to-words";
+import {
+  englishCountryName,
+  englishShippingMode,
+  formatContractDate,
+  formatMoneyValue,
+  moneyText as formatMoneyText,
+  paymentDetailLines,
+  specWithUnit,
+} from "@/lib/crm/outward-format";
 import { websiteDisplay } from "@/lib/crm/website";
 import { withUserContext, type UserContext } from "@/lib/db/user-context";
 import { requireContextPermission } from "@/lib/permissions/server";
@@ -31,6 +43,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export interface ContractDocumentLetterhead {
   companyName: string;
   address: string;
+  addressEn: string;
   website: string;
   contactName: string;
   contactEmail: string;
@@ -42,6 +55,7 @@ export interface ContractDocumentLetterhead {
 export interface ContractDocumentCustomer {
   companyName: string;
   address: string;
+  country: string;
   contactName: string;
   email: string;
   phone: string;
@@ -51,12 +65,16 @@ export interface ContractDocumentItem {
   lineNo: number;
   productCode: string;
   customerSku: string;
+  hsCode: string;
   nameCn: string;
   nameEn: string;
   specCn: string;
   model: string;
   material: string;
   unit: string;
+  color: string;
+  packagingType: string;
+  packagingNote: string;
   qty: string;
   unitPrice: string;
   amount: string;
@@ -85,6 +103,13 @@ export interface ContractDocumentData {
   priceTerm: string;
   priceTermNote: string;
   paymentTerm: string;
+  paymentMethod: string;
+  paymentSnapshot: Record<string, string> | null;
+  subtotalAmount: string;
+  discountAmount: string;
+  freightAmount: string;
+  otherChargesAmount: string;
+  terms: Record<string, string>;
   bankName: string;
   bankAccount: string;
   shippingDeadline: string;
@@ -109,6 +134,7 @@ function mapLetterheadSnapshot(raw: unknown): ContractDocumentLetterhead | null 
   return {
     companyName: text("companyName"),
     address: text("address"),
+    addressEn: text("addressEn"),
     website: text("website"),
     contactName: text("contactName"),
     contactEmail: text("contactEmail"),
@@ -122,6 +148,7 @@ function toLetterheadFallback(record: CompanyLetterhead): ContractDocumentLetter
   return {
     companyName: record.companyName,
     address: record.address,
+    addressEn: record.addressEn,
     website: record.website,
     // 对外联系方式不随抬头固定；历史合同无联系方式时留空
     contactName: "",
@@ -158,7 +185,11 @@ export async function loadContractDocumentData(
       department_id: string;
       sales_user_id: string | null;
       account_name: string | null;
+      account_company: string | null;
+      account_company_en: string | null;
       account_address: string | null;
+      account_address_en: string | null;
+      account_country: string | null;
       contact_name: string | null;
       contact_email: string | null;
       contact_phone: string | null;
@@ -171,6 +202,14 @@ export async function loadContractDocumentData(
       price_term: string | null;
       price_term_note: string | null;
       payment_term: string | null;
+      payment_method: string | null;
+      payment_snapshot: unknown;
+      subtotal_amount: string;
+      discount_amount: string;
+      freight_amount: string;
+      other_charges_amount: string;
+      terms: unknown;
+      buyer_snapshot: unknown;
       bank_name: string | null;
       bank_account: string | null;
       shipping_deadline: string | null;
@@ -186,11 +225,20 @@ export async function loadContractDocumentData(
               c.currency, c.total_amount::text as total_amount, c.quote_code,
               su.name as sales_name, c.account_id, c.contact_id,
               c.department_id, c.sales_user_id,
-              a.name as account_name, c.account_address,
+              a.name as account_name, a.company_name as account_company,
+              a.company_name_en as account_company_en,
+              c.account_address, a.address as account_address_en,
+              a.country as account_country,
               ct.name as contact_name, ct.email as contact_email, ct.phone as contact_phone,
               c.exporter, c.exporter_address, c.exporter_phone, c.transport_mode,
               c.port_loading, c.port_destination, c.price_term, c.price_term_note,
-              c.payment_term, c.bank_name, c.bank_account, c.shipping_deadline,
+              c.payment_term, c.payment_method, c.payment_snapshot,
+              c.subtotal_amount::text as subtotal_amount,
+              c.discount_amount::text as discount_amount,
+              c.freight_amount::text as freight_amount,
+              c.other_charges_amount::text as other_charges_amount,
+              c.terms, c.buyer_snapshot,
+              c.bank_name, c.bank_account, c.shipping_deadline,
               c.documents_note, c.inspection_note, c.special_note, c.remark,
               c.letterhead_snapshot
          from contracts c
@@ -215,19 +263,24 @@ export async function loadContractDocumentData(
       line_no: number;
       product_code: string | null;
       customer_sku: string | null;
+      hs_code: string | null;
       name_cn: string | null;
       name_en: string | null;
       spec_cn: string | null;
       model: string | null;
       material: string | null;
       unit: string | null;
+      color: string | null;
+      packaging_type: string | null;
+      packaging_note: string | null;
       qty: string;
       unit_price: string;
       amount: string;
       remark: string | null;
     }>(
-      `select line_no, product_code, customer_sku, name_cn, name_en, spec_cn, model,
-              material, unit, qty::text as qty, unit_price::text as unit_price,
+      `select line_no, product_code, customer_sku, hs_code, name_cn, name_en, spec_cn, model,
+              material, unit, color, packaging_type, packaging_note,
+              qty::text as qty, unit_price::text as unit_price,
               amount::text as amount, remark
          from contract_items
         where contract_id = $1 and tenant_id = $2
@@ -237,6 +290,30 @@ export async function loadContractDocumentData(
 
     const snapshot = mapLetterheadSnapshot(row.letterhead_snapshot);
     const fallback = snapshot ? null : await getDefaultCompanyLetterhead(client, context.tenantId);
+    const buyerSnapshot =
+      row.buyer_snapshot && typeof row.buyer_snapshot === "object"
+        ? (row.buyer_snapshot as Record<string, unknown>)
+        : {};
+    const buyerText = (key: string) =>
+      typeof buyerSnapshot[key] === "string" ? String(buyerSnapshot[key]) : "";
+    const paymentSnapshot =
+      row.payment_snapshot && typeof row.payment_snapshot === "object"
+        ? Object.fromEntries(
+            Object.entries(row.payment_snapshot as Record<string, unknown>).map(([key, value]) => [
+              key,
+              typeof value === "string" ? value : "",
+            ]),
+          )
+        : null;
+    const terms =
+      row.terms && typeof row.terms === "object" && !Array.isArray(row.terms)
+        ? Object.fromEntries(
+            Object.entries(row.terms as Record<string, unknown>).map(([key, value]) => [
+              key,
+              typeof value === "string" ? value : "",
+            ]),
+          )
+        : {};
 
     return {
       id: row.id,
@@ -254,12 +331,19 @@ export async function loadContractDocumentData(
       exporter: row.exporter ?? "",
       exporterAddress: row.exporter_address ?? "",
       exporterPhone: row.exporter_phone ?? "",
-      transportMode: row.transport_mode ?? "",
+      transportMode: englishShippingMode(row.transport_mode ?? ""),
       portLoading: row.port_loading ?? "",
       portDestination: row.port_destination ?? "",
       priceTerm: row.price_term ?? "",
       priceTermNote: row.price_term_note ?? "",
       paymentTerm: row.payment_term ?? "",
+      paymentMethod: row.payment_method ?? "",
+      paymentSnapshot,
+      subtotalAmount: row.subtotal_amount,
+      discountAmount: row.discount_amount,
+      freightAmount: row.freight_amount,
+      otherChargesAmount: row.other_charges_amount,
+      terms,
       bankName: row.bank_name ?? "",
       bankAccount: row.bank_account ?? "",
       shippingDeadline: row.shipping_deadline ?? "",
@@ -269,8 +353,14 @@ export async function loadContractDocumentData(
       remark: row.remark ?? "",
       letterhead: snapshot ?? (fallback ? toLetterheadFallback(fallback) : null),
       customer: {
-        companyName: row.account_name ?? "",
-        address: row.account_address ?? "",
+        companyName:
+          buyerText("companyName") ||
+          row.account_company_en ||
+          row.account_company ||
+          row.account_name ||
+          "",
+        address: buyerText("address") || row.account_address_en || row.account_address || "",
+        country: englishCountryName(buyerText("country") || row.account_country || ""),
         contactName: row.contact_name ?? "",
         email: row.contact_email ?? "",
         phone: row.contact_phone ?? "",
@@ -279,12 +369,16 @@ export async function loadContractDocumentData(
         lineNo: item.line_no,
         productCode: item.product_code ?? "",
         customerSku: item.customer_sku ?? "",
+        hsCode: item.hs_code ?? "",
         nameCn: item.name_cn ?? "",
         nameEn: item.name_en ?? "",
         specCn: item.spec_cn ?? "",
         model: item.model ?? "",
         material: item.material ?? "",
         unit: item.unit ?? "",
+        color: item.color ?? "",
+        packagingType: item.packaging_type ?? "",
+        packagingNote: item.packaging_note ?? "",
         qty: item.qty,
         unitPrice: item.unit_price,
         amount: item.amount,
@@ -292,6 +386,21 @@ export async function loadContractDocumentData(
       })),
     } satisfies ContractDocumentData;
   });
+}
+
+/**
+ * 对外收款信息：优先使用固定收款账户快照；
+ * 历史合同没有快照时回退到手工填写的开户行 / 账号，避免 PDF 缺信息。
+ */
+export function contractPaymentLines(data: ContractDocumentData): Array<{ label: string; value: string }> {
+  const lines = paymentDetailLines(data.paymentSnapshot);
+  if (lines.length > 0) {
+    return lines;
+  }
+  return [
+    ...(data.bankName ? [{ label: "Bank Name", value: data.bankName }] : []),
+    ...(data.bankAccount ? [{ label: "Account No.", value: data.bankAccount }] : []),
+  ];
 }
 
 export function contractPdfFilename(data: ContractDocumentData): string {
@@ -326,7 +435,8 @@ let contractFontBytes: Uint8Array | null = null;
 
 async function loadContractFontBytes(): Promise<Uint8Array> {
   if (!contractFontBytes) {
-    const fontPath = path.join(process.cwd(), "assets", "fonts", "NotoSansSC-Regular.otf");
+    // 与报价单共用 HarmonyOS Sans SC（TrueType），subset 后中文不会丢字形。
+    const fontPath = path.join(process.cwd(), "assets", "fonts", "HarmonyOS_Sans_SC_Regular.ttf");
     contractFontBytes = new Uint8Array(await readFile(fontPath));
   }
   return contractFontBytes;
@@ -395,7 +505,7 @@ function formatMoney(value: string): string {
     : "0.00";
 }
 
-export async function renderContractPdf(data: ContractDocumentData): Promise<Uint8Array> {
+async function renderContractPdfLegacy(data: ContractDocumentData): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(await loadContractFontBytes(), { subset: true });
@@ -622,7 +732,7 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
   }
 
   function rowHeight(item: ContractDocumentItem): number {
-    const description = [item.nameCn || item.nameEn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const lines = wrapText(description || "—", 7.2, TABLE_COLUMNS[2].width - 6, font).length;
@@ -639,7 +749,7 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
       drawTableHeader();
     }
     const top = y;
-    const description = [item.nameCn || item.nameEn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const values = [
@@ -761,7 +871,7 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
 
 /* --------------------------------- XLSX ---------------------------------- */
 
-export async function renderContractXlsx(data: ContractDocumentData): Promise<Uint8Array> {
+async function renderContractXlsxLegacy(data: ContractDocumentData): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = data.letterhead?.companyName || data.exporter || "JXF-AI";
   workbook.created = new Date();
@@ -879,7 +989,7 @@ export async function renderContractXlsx(data: ContractDocumentData): Promise<Ui
   rowIndex += 1;
 
   for (const item of data.items) {
-    const description = [item.nameCn || item.nameEn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const row = sheet.getRow(rowIndex);
@@ -928,6 +1038,601 @@ export async function renderContractXlsx(data: ContractDocumentData): Promise<Ui
     sheet.getCell(`B${rowIndex}`).font = bodyFont;
     sheet.getCell(`B${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
     rowIndex += 1;
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  return new Uint8Array(buffer);
+}
+
+/* ------------------------------ 正式英文合同 ------------------------------ */
+
+const TERM_SECTION_LABELS: Array<[string, string]> = [
+  ["productSpecsQuality", "Product Specifications and Quality"],
+  ["quality", "Product Specifications and Quality"],
+  ["quantityTolerance", "Quantity and Tolerance"],
+  ["pricePayment", "Price and Payment Terms"],
+  ["deliveryShipment", "Delivery and Shipment"],
+  ["packagingMarking", "Packaging and Marking"],
+  ["packing", "Packaging and Marking"],
+  ["inspectionAcceptance", "Inspection and Acceptance"],
+  ["inspection", "Inspection and Acceptance"],
+  ["claimsLiability", "Claims and Liability"],
+  ["forceMajeure", "Force Majeure"],
+  ["governingLaw", "Governing Law"],
+  ["arbitration", "Dispute Resolution"],
+  ["disputeResolution", "Dispute Resolution"],
+  ["otherAgreements", "Other Agreements"],
+  ["insurance", "Insurance"],
+];
+
+export async function renderContractPdf(data: ContractDocumentData): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(await loadContractFontBytes(), { subset: true });
+  doc.setTitle(`Sales Contract ${data.code}`);
+  doc.setAuthor(data.letterhead?.companyName || data.exporter || "");
+  doc.setSubject("Sales Contract");
+
+  const pages: PDFPage[] = [];
+  let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  pages.push(page);
+  let y = PAGE_HEIGHT - MARGIN;
+
+  function newPage(): void {
+    page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+    pages.push(page);
+    y = PAGE_HEIGHT - MARGIN;
+  }
+
+  function drawText(
+    target: PDFPage,
+    value: string,
+    x: number,
+    baseline: number,
+    size: number,
+    color: RGB,
+    align: Align = "left",
+    width = 0,
+  ): void {
+    const content = String(value ?? "");
+    if (!content) {
+      return;
+    }
+    const textWidth = font.widthOfTextAtSize(content, size);
+    let drawX = x;
+    if (align === "right") {
+      drawX = x + width - textWidth;
+    } else if (align === "center") {
+      drawX = x + (width - textWidth) / 2;
+    }
+    target.drawText(content, { x: drawX, y: baseline, size, font, color });
+  }
+
+  function ensureSpace(height: number): void {
+    if (y - height < CONTENT_BOTTOM) {
+      newPage();
+    }
+  }
+
+  function drawWrapped(
+    value: string,
+    x: number,
+    width: number,
+    size: number,
+    color: RGB,
+    startY: number,
+  ): number {
+    let cursor = startY;
+    for (const line of wrapText(value, size, width, font)) {
+      ensureSpace(size + 2);
+      cursor -= size;
+      drawText(page, line, x, cursor, size, color);
+      cursor -= size * 0.3;
+    }
+    return cursor;
+  }
+
+  // 页眉
+  const letterhead = data.letterhead;
+  let logo: PDFImage | null = null;
+  if (letterhead?.logoKey) {
+    try {
+      const object = await getObject(letterhead.logoKey);
+      const mime = (letterhead.logoMime || object.contentType || "").toLowerCase();
+      if (mime.includes("png")) {
+        logo = await doc.embedPng(object.body);
+      } else if (mime.includes("jpeg") || mime.includes("jpg")) {
+        logo = await doc.embedJpg(object.body);
+      }
+    } catch {
+      logo = null;
+    }
+  }
+
+  const headerTop = y;
+  let textX = MARGIN;
+  if (logo) {
+    const scale = Math.min(110 / logo.width, 40 / logo.height);
+    const logoWidth = logo.width * scale;
+    const logoHeight = logo.height * scale;
+    page.drawImage(logo, { x: MARGIN, y: headerTop - logoHeight, width: logoWidth, height: logoHeight });
+    textX = MARGIN + logoWidth + 12;
+  }
+  const leftWidth = Math.max(180, 320 - (textX - MARGIN));
+  let textY = headerTop - 12;
+  const sellerCompany = letterhead?.companyName || data.exporter || "";
+  const sellerAddress = letterhead?.addressEn || letterhead?.address || data.exporterAddress || "";
+  const sellerPhone = letterhead?.contactPhone || data.exporterPhone || "";
+  const sellerEmail = letterhead?.contactEmail || "";
+  const sellerWebsite = letterhead ? websiteDisplay(letterhead.website) : "";
+  if (sellerCompany) {
+    drawText(page, sellerCompany, textX, textY, 12, COLOR_DARK);
+    textY -= 15;
+  }
+  for (const line of [sellerAddress, sellerPhone ? `Tel: ${sellerPhone}` : "", sellerEmail ? `Email: ${sellerEmail}` : "", sellerWebsite].filter(Boolean)) {
+    textY = drawWrapped(line, textX, leftWidth, 7.5, COLOR_TEXT, textY);
+    textY -= 1;
+  }
+  drawText(page, "SALES CONTRACT", PAGE_WIDTH - MARGIN - 220, headerTop - 18, 20, COLOR_DARK, "right", 220);
+  drawText(page, `Contract No.: ${data.code}`, PAGE_WIDTH - MARGIN - 220, headerTop - 34, 8.5, COLOR_MUTED, "right", 220);
+  drawText(page, `Contract Date: ${formatContractDate(data.contractDate)}`, PAGE_WIDTH - MARGIN - 220, headerTop - 46, 8.5, COLOR_MUTED, "right", 220);
+  y = Math.min(textY, headerTop - 50) - 8;
+  page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 1, color: COLOR_DARK });
+  y -= 14;
+
+  // 买卖双方
+  const infoTop = y;
+  const columnWidth = CONTENT_WIDTH / 2 - 12;
+  const sellerLines = [
+    "SELLER",
+    sellerCompany || "—",
+    sellerAddress,
+    sellerPhone ? `Tel: ${sellerPhone}` : "",
+    sellerEmail ? `Email: ${sellerEmail}` : "",
+    sellerWebsite,
+  ].filter(Boolean);
+  let sellerY = infoTop;
+  sellerLines.forEach((line, index) => {
+    const size = index === 0 ? 7 : index === 1 ? 9.5 : 7.5;
+    const color = index === 0 ? COLOR_MUTED : index === 1 ? COLOR_DARK : COLOR_TEXT;
+    for (const part of wrapText(line, size, columnWidth, font)) {
+      sellerY -= size;
+      drawText(page, part, MARGIN, sellerY, size, color);
+      sellerY -= size * 0.3;
+    }
+  });
+
+  const buyerX = PAGE_WIDTH - MARGIN - columnWidth;
+  const buyerLines = [
+    "BUYER",
+    data.customer.companyName || "—",
+    data.customer.address,
+    data.customer.country,
+    data.customer.contactName ? `Attn: ${data.customer.contactName}` : "",
+    data.customer.email ? `Email: ${data.customer.email}` : "",
+    data.customer.phone ? `Tel: ${data.customer.phone}` : "",
+  ].filter(Boolean);
+  let buyerY = infoTop;
+  buyerLines.forEach((line, index) => {
+    const size = index === 0 ? 7 : index === 1 ? 9.5 : 7.5;
+    const color = index === 0 ? COLOR_MUTED : index === 1 ? COLOR_DARK : COLOR_TEXT;
+    for (const part of wrapText(line, size, columnWidth, font)) {
+      buyerY -= size;
+      drawText(page, part, buyerX, buyerY, size, color);
+      buyerY -= size * 0.3;
+    }
+  });
+  y = Math.min(sellerY, buyerY) - 10;
+  page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.6, color: COLOR_LINE });
+  y -= 10;
+
+  // 合同基础信息
+  const metaRows: Array<[string, string]> = [
+    ["Contract Date", formatContractDate(data.contractDate) || "—"],
+    ["Latest Shipment Date", formatContractDate(data.latestShipDate) || "—"],
+    ["Currency", data.currency],
+    ["Trade Terms", [data.priceTerm, data.priceTermNote].filter(Boolean).join(" · ") || "—"],
+    ["Payment Method", data.paymentMethod || "—"],
+    ["Payment Terms", data.paymentTerm || "—"],
+    ["Mode of Transport", data.transportMode || "—"],
+    ["Port of Loading", data.portLoading || "—"],
+    ["Port of Destination", data.portDestination || "—"],
+  ];
+  const metaColumnWidth = CONTENT_WIDTH / 2;
+  for (let index = 0; index < metaRows.length; index += 2) {
+    ensureSpace(14);
+    y -= 8;
+    let rowLines = 1;
+    for (let col = 0; col < 2; col += 1) {
+      const row = metaRows[index + col];
+      if (!row) {
+        continue;
+      }
+      const x = MARGIN + col * metaColumnWidth;
+      const lines = wrapText(row[1], 7.5, metaColumnWidth - 104, font);
+      rowLines = Math.max(rowLines, lines.length);
+      drawText(page, row[0], x, y, 7, COLOR_MUTED, "left", 100);
+      lines.forEach((line, lineIndex) => {
+        drawText(page, line, x + 100, y - lineIndex * 9.2, 7.5, COLOR_DARK, "left", metaColumnWidth - 104);
+      });
+    }
+    y -= (rowLines - 1) * 9.2 + 4;
+  }
+  y -= 8;
+
+  // 收款账户：使用保存时固化的快照，合同上不允许手改
+  const payLines = contractPaymentLines(data);
+  if (payLines.length > 0) {
+    ensureSpace(20 + payLines.length * 11);
+    drawText(page, "BENEFICIARY BANK DETAILS", MARGIN, y - 9, 8, COLOR_DARK);
+    y -= 16;
+    payLines.forEach((line) => {
+      drawText(page, line.label, MARGIN, y, 7, COLOR_MUTED, "left", 100);
+      drawText(page, line.value, MARGIN + 100, y, 7.5, COLOR_TEXT, "left", CONTENT_WIDTH - 104);
+      y -= 11;
+    });
+    y -= 4;
+  }
+
+  // 产品明细
+  const columns: TableColumn[] = [
+    { label: "#", width: 18, align: "center" },
+    { label: "Product Code", width: 46, align: "left" },
+    { label: "Product Description / Specification", width: 128, align: "left" },
+    { label: "Buyer's Item No.", width: 42, align: "left" },
+    { label: "HS Code", width: 38, align: "left" },
+    { label: "Colour", width: 38, align: "left" },
+    { label: "Packaging", width: 52, align: "left" },
+    { label: "Qty", width: 40, align: "right" },
+    { label: "Unit", width: 26, align: "center" },
+    { label: "Unit Price", width: 44, align: "right" },
+    { label: "Amount", width: 43, align: "right" },
+  ];
+  const columnLeft = (index: number) => {
+    let x = MARGIN;
+    for (let i = 0; i < index; i += 1) {
+      x += columns[i].width;
+    }
+    return x;
+  };
+
+  function drawTableHeader(): void {
+    const height = 18;
+    page.drawRectangle({
+      x: MARGIN,
+      y: y - height,
+      width: CONTENT_WIDTH,
+      height,
+      color: rgb(0.955, 0.955, 0.965),
+    });
+    columns.forEach((column, index) => {
+      drawText(page, column.label, columnLeft(index) + 2, y - height + 6, 6.4, COLOR_DARK, column.align, column.width - 4);
+    });
+    y -= height;
+    page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.6, color: COLOR_LINE });
+  }
+
+  ensureSpace(50);
+  drawTableHeader();
+
+  for (const item of data.items) {
+    const descriptionLines = [
+      item.nameEn || item.nameCn || "—",
+      specWithUnit(item.specCn, item.unit),
+      item.packagingType ? `Packaging: ${item.packagingType}` : "",
+      item.packagingNote,
+      item.remark,
+    ].filter(Boolean);
+    const values = [
+      String(item.lineNo),
+      item.productCode || "—",
+      descriptionLines.join("\n"),
+      item.customerSku || "—",
+      item.hsCode || "—",
+      item.color || "—",
+      item.packagingType || item.packagingNote || "—",
+      formatMoneyValue(item.qty),
+      item.unit || "—",
+      formatMoneyValue(item.unitPrice),
+      formatMoneyValue(item.amount),
+    ];
+    const wrapped = values.map((value, index) =>
+      wrapText(value, 6.8, columns[index].width - 4, font),
+    );
+    const lineCount = Math.max(...wrapped.map((lines) => lines.length), 1);
+    const rowHeight = Math.max(16, lineCount * 8 + 6);
+    if (y - rowHeight < CONTENT_BOTTOM) {
+      newPage();
+      drawTableHeader();
+    }
+    const top = y;
+    wrapped.forEach((lines, index) => {
+      lines.forEach((line, lineIndex) => {
+        drawText(
+          page,
+          line,
+          columnLeft(index) + 2,
+          top - 8 - lineIndex * 8,
+          6.8,
+          index === 0 ? COLOR_MUTED : COLOR_TEXT,
+          columns[index].align,
+          columns[index].width - 4,
+        );
+      });
+    });
+    y = top - rowHeight;
+    page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.4, color: COLOR_LINE });
+  }
+
+  // 金额
+  const subtotal = Number(data.subtotalAmount) || data.items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const discount = Number(data.discountAmount) || 0;
+  const freight = Number(data.freightAmount) || 0;
+  const other = Number(data.otherChargesAmount) || 0;
+  const grandTotal = Number(data.totalAmount) || subtotal - discount + freight + other;
+  const summaryRows: Array<[string, string]> = [
+    ["Subtotal", formatMoneyText(subtotal, data.currency)],
+    ["Discount", formatMoneyText(discount, data.currency)],
+    ["Freight", formatMoneyText(freight, data.currency)],
+    ["Other Charges", formatMoneyText(other, data.currency)],
+    ["Grand Total", formatMoneyText(grandTotal, data.currency)],
+  ];
+  ensureSpace(24 + summaryRows.length * 12 + 18);
+  y -= 10;
+  summaryRows.forEach((row, index) => {
+    const baseline = y - 10 - index * 12;
+    const strong = row[0] === "Grand Total";
+    drawText(page, row[0], MARGIN + CONTENT_WIDTH - 230, baseline, strong ? 9 : 7.5, strong ? COLOR_DARK : COLOR_TEXT, "right", 140);
+    drawText(page, row[1], MARGIN + CONTENT_WIDTH - 90, baseline, strong ? 9 : 7.5, strong ? COLOR_DARK : COLOR_TEXT, "right", 90);
+  });
+  y -= summaryRows.length * 12 + 4;
+  drawText(page, "Amount in Words", MARGIN, y - 8, 7, COLOR_MUTED);
+  y = drawWrapped(amountInWords(grandTotal, data.currency), MARGIN + 90, CONTENT_WIDTH - 90, 7.5, COLOR_TEXT, y) - 4;
+  page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.8, color: COLOR_LINE });
+  y -= 14;
+
+  // 条款
+  const seenLabels = new Set<string>();
+  const termBlocks = TERM_SECTION_LABELS.map(([key, label]) => {
+    const value = data.terms[key] ?? "";
+    if (!value || seenLabels.has(label)) {
+      return null;
+    }
+    seenLabels.add(label);
+    return { label, value };
+  }).filter((item): item is { label: string; value: string } => Boolean(item));
+  if (termBlocks.length > 0) {
+    ensureSpace(24);
+    drawText(page, "TERMS AND CONDITIONS", MARGIN, y - 9, 8, COLOR_DARK);
+    y -= 18;
+    termBlocks.forEach((item, index) => {
+      ensureSpace(28);
+      drawText(page, `${index + 1}. ${item.label}`, MARGIN, y - 8, 7.5, COLOR_DARK);
+      y -= 12;
+      y = drawWrapped(item.value, MARGIN, CONTENT_WIDTH, 7.5, COLOR_TEXT, y) - 4;
+    });
+  }
+
+  // 签署
+  ensureSpace(110);
+  y -= 10;
+  const signatureTop = y;
+  const half = CONTENT_WIDTH / 2 - 24;
+  drawText(page, "SELLER", MARGIN, signatureTop, 8, COLOR_MUTED);
+  drawText(page, sellerCompany || "—", MARGIN, signatureTop - 12, 8.5, COLOR_DARK);
+  drawText(page, "Authorized Signatory: ____________________", MARGIN, signatureTop - 34, 7.5, COLOR_TEXT);
+  drawText(page, "Signature / Company Stamp", MARGIN, signatureTop - 50, 7, COLOR_MUTED);
+  drawText(page, `Date: ${formatContractDate(data.contractDate) || "____________"}`, MARGIN, signatureTop - 66, 7.5, COLOR_TEXT);
+
+  const buyerSignatureX = MARGIN + half + 48;
+  drawText(page, "BUYER", buyerSignatureX, signatureTop, 8, COLOR_MUTED);
+  drawText(page, data.customer.companyName || "—", buyerSignatureX, signatureTop - 12, 8.5, COLOR_DARK);
+  drawText(page, "Authorized Signatory: ____________________", buyerSignatureX, signatureTop - 34, 7.5, COLOR_TEXT);
+  drawText(page, "Signature / Company Stamp", buyerSignatureX, signatureTop - 50, 7, COLOR_MUTED);
+  drawText(page, "Date: ____________________", buyerSignatureX, signatureTop - 66, 7.5, COLOR_TEXT);
+  for (const x of [MARGIN, buyerSignatureX]) {
+    page.drawLine({
+      start: { x, y: signatureTop - 82 },
+      end: { x: x + half, y: signatureTop - 82 },
+      thickness: 0.6,
+      color: COLOR_LINE,
+    });
+  }
+  y = signatureTop - 96;
+
+  // 页脚
+  pages.forEach((target, index) => {
+    const baseline = MARGIN - 12;
+    target.drawLine({
+      start: { x: MARGIN, y: baseline + 7 },
+      end: { x: MARGIN + CONTENT_WIDTH, y: baseline + 7 },
+      thickness: 0.4,
+      color: COLOR_LINE,
+    });
+    drawText(target, "This contract is system generated. Please sign and return one copy for confirmation.", MARGIN, baseline, 6.5, COLOR_MUTED);
+    drawText(target, `Page ${index + 1} of ${pages.length}`, PAGE_WIDTH - MARGIN - 90, baseline, 6.5, COLOR_MUTED, "right", 90);
+  });
+
+  return await doc.save();
+}
+
+/* ------------------------------ 英文合同 Excel ------------------------------ */
+
+export async function renderContractXlsx(data: ContractDocumentData): Promise<Uint8Array> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = data.letterhead?.companyName || data.exporter || "JXF-AI";
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet("Contract", {
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1 },
+  });
+  sheet.columns = [
+    { width: 6 },
+    { width: 18 },
+    { width: 42 },
+    { width: 16 },
+    { width: 12 },
+    { width: 12 },
+    { width: 18 },
+    { width: 12 },
+    { width: 8 },
+    { width: 14 },
+    { width: 16 },
+  ];
+
+  const titleFont = { name: "Arial", size: 16, bold: true };
+  const labelFont = { name: "Arial", size: 9, color: { argb: "FF6B7280" } };
+  const bodyFont = { name: "Arial", size: 9 };
+
+  sheet.mergeCells("A1:K1");
+  sheet.getCell("A1").value = "SALES CONTRACT";
+  sheet.getCell("A1").font = titleFont;
+  sheet.getCell("A1").alignment = { horizontal: "center" };
+
+  const metaRows: Array<[string, string]> = [
+    ["Contract No.", data.code],
+    ["Contract Date", formatContractDate(data.contractDate)],
+    ["Latest Shipment Date", formatContractDate(data.latestShipDate)],
+    ["Currency", data.currency],
+    ["Trade Terms", [data.priceTerm, data.priceTermNote].filter(Boolean).join(" · ")],
+    ["Payment Method", data.paymentMethod],
+    ["Payment Terms", data.paymentTerm],
+    ["Mode of Transport", data.transportMode],
+    ["Port of Loading", data.portLoading],
+    ["Port of Destination", data.portDestination],
+  ];
+  let rowIndex = 3;
+  for (const [label, value] of metaRows) {
+    sheet.getCell(`A${rowIndex}`).value = label;
+    sheet.getCell(`A${rowIndex}`).font = labelFont;
+    sheet.mergeCells(`B${rowIndex}:E${rowIndex}`);
+    sheet.getCell(`B${rowIndex}`).value = value || "—";
+    sheet.getCell(`B${rowIndex}`).font = bodyFont;
+    rowIndex += 1;
+  }
+
+  rowIndex += 1;
+  const payLines = contractPaymentLines(data);
+  if (payLines.length > 0) {
+    sheet.getCell(`A${rowIndex}`).value = "BENEFICIARY BANK DETAILS";
+    sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 10, bold: true };
+    rowIndex += 1;
+    for (const line of payLines) {
+      sheet.getCell(`A${rowIndex}`).value = line.label;
+      sheet.getCell(`A${rowIndex}`).font = labelFont;
+      sheet.mergeCells(`B${rowIndex}:E${rowIndex}`);
+      sheet.getCell(`B${rowIndex}`).value = line.value;
+      sheet.getCell(`B${rowIndex}`).font = bodyFont;
+      rowIndex += 1;
+    }
+    rowIndex += 1;
+  }
+  sheet.getCell(`A${rowIndex}`).value = "SELLER";
+  sheet.getCell(`A${rowIndex}`).font = labelFont;
+  sheet.getCell(`F${rowIndex}`).value = "BUYER";
+  sheet.getCell(`F${rowIndex}`).font = labelFont;
+  rowIndex += 1;
+  sheet.mergeCells(`A${rowIndex}:E${rowIndex}`);
+  sheet.getCell(`A${rowIndex}`).value = [
+    data.letterhead?.companyName || data.exporter,
+    data.letterhead?.addressEn || data.letterhead?.address || data.exporterAddress,
+    data.letterhead?.contactPhone || data.exporterPhone,
+    data.letterhead?.contactEmail,
+    data.letterhead ? websiteDisplay(data.letterhead.website) : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  sheet.getCell(`A${rowIndex}`).font = bodyFont;
+  sheet.getCell(`A${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
+  sheet.mergeCells(`F${rowIndex}:K${rowIndex}`);
+  sheet.getCell(`F${rowIndex}`).value = [
+    data.customer.companyName,
+    data.customer.address,
+    data.customer.country,
+    data.customer.contactName ? `Attn: ${data.customer.contactName}` : "",
+    data.customer.email ? `Email: ${data.customer.email}` : "",
+    data.customer.phone ? `Tel: ${data.customer.phone}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  sheet.getCell(`F${rowIndex}`).font = bodyFont;
+  sheet.getCell(`F${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
+  rowIndex += 2;
+
+  const headerRow = sheet.getRow(rowIndex);
+  ["#", "Product Code", "Description / Specification", "Buyer's Item No.", "HS Code", "Colour", "Packaging", "Qty", "Unit", "Unit Price", "Amount"].forEach(
+    (label, index) => {
+      const cell = headerRow.getCell(index + 1);
+      cell.value = label;
+      cell.font = { name: "Arial", size: 9, bold: true };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
+      cell.alignment = { vertical: "middle", horizontal: index === 2 ? "left" : "center" };
+    },
+  );
+  rowIndex += 1;
+
+  for (const item of data.items) {
+    const row = sheet.getRow(rowIndex);
+    row.values = [
+      item.lineNo,
+      item.productCode,
+      [item.nameEn || item.nameCn, specWithUnit(item.specCn, item.unit), item.remark].filter(Boolean).join("\n"),
+      item.customerSku,
+      item.hsCode,
+      item.color,
+      [item.packagingType, item.packagingNote].filter(Boolean).join(" · "),
+      Number(item.qty) || item.qty,
+      item.unit,
+      Number(item.unitPrice) || item.unitPrice,
+      Number(item.amount) || item.amount,
+    ];
+    row.font = bodyFont;
+    row.alignment = { wrapText: true, vertical: "top" };
+    row.getCell(10).numFmt = "#,##0.00";
+    row.getCell(11).numFmt = "#,##0.00";
+    rowIndex += 1;
+  }
+
+  const subtotal = Number(data.subtotalAmount) || data.items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const discount = Number(data.discountAmount) || 0;
+  const freight = Number(data.freightAmount) || 0;
+  const other = Number(data.otherChargesAmount) || 0;
+  const grandTotal = Number(data.totalAmount) || subtotal - discount + freight + other;
+  const summaryRows: Array<[string, string]> = [
+    ["Subtotal", formatMoneyText(subtotal, data.currency)],
+    ["Discount", formatMoneyText(discount, data.currency)],
+    ["Freight", formatMoneyText(freight, data.currency)],
+    ["Other Charges", formatMoneyText(other, data.currency)],
+    ["Grand Total", formatMoneyText(grandTotal, data.currency)],
+    ["Amount in Words", amountInWords(grandTotal, data.currency)],
+  ];
+  for (const [label, value] of summaryRows) {
+    const row = sheet.getRow(rowIndex);
+    row.getCell(10).value = label;
+    row.getCell(10).font = { name: "Arial", size: 9, bold: label === "Grand Total" };
+    row.getCell(10).alignment = { horizontal: "right" };
+    row.getCell(11).value = value;
+    row.getCell(11).font = { name: "Arial", size: 9, bold: label === "Grand Total" };
+    row.getCell(11).alignment = { horizontal: "right", wrapText: label === "Amount in Words" };
+    rowIndex += 1;
+  }
+
+  rowIndex += 1;
+  const termBlocks = TERM_SECTION_LABELS.map(([key, label]) => ({ label, value: data.terms[key] ?? "" }))
+    .filter((item) => item.value)
+    .filter((item, index, array) => array.findIndex((other) => other.label === item.label) === index);
+  if (termBlocks.length > 0) {
+    sheet.getCell(`A${rowIndex}`).value = "TERMS AND CONDITIONS";
+    sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 10, bold: true };
+    rowIndex += 1;
+    termBlocks.forEach((item, index) => {
+      sheet.getCell(`A${rowIndex}`).value = `${index + 1}. ${item.label}`;
+      sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 9, bold: true };
+      sheet.mergeCells(`B${rowIndex}:K${rowIndex}`);
+      sheet.getCell(`B${rowIndex}`).value = item.value;
+      sheet.getCell(`B${rowIndex}`).font = bodyFont;
+      sheet.getCell(`B${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
+      rowIndex += 1;
+    });
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
