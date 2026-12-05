@@ -9,8 +9,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * 读取企业抬头 LOGO：报价单信纸通过 `<img src="/api/crm/quotes/letterhead-logo?key=...">` 渲染。
- * - 需要登录且具备报价读取权限；
+ * 读取企业抬头 LOGO：报价单与合同信纸通过 `<img src="/api/crm/quotes/letterhead-logo?key=...">` 渲染。
+ * - 需要登录，且具备报价或合同读取权限；
  * - key 必须落在当前租户的 company-logos 目录下，否则一律 404，避免探测他人文件。
  */
 export async function GET(request: Request) {
@@ -37,11 +37,20 @@ export async function GET(request: Request) {
 
   try {
     await withUserContext(context, async (client) => {
-      await requireContextPermission(client, context, "trade:quote_read", {
-        kind: "department",
+      const scope = {
+        kind: "department" as const,
         id: context.activeDepartmentId ?? undefined,
         departmentId: context.activeDepartmentId ?? null,
-      });
+      };
+      try {
+        await requireContextPermission(client, context, "trade:quote_read", scope);
+      } catch (error) {
+        if (!(error instanceof PermissionDeniedError)) {
+          throw error;
+        }
+        // 合同页同样需要展示抬头 LOGO
+        await requireContextPermission(client, context, "trade:contract_read", scope);
+      }
     });
   } catch (error) {
     if (error instanceof PermissionDeniedError) {

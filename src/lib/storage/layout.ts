@@ -142,6 +142,42 @@ export function assertQuoteFileKey(
   return key;
 }
 
+/* ------------------------------- 合同文件 ------------------------------- */
+
+export function contractFilePrefix(tenantId: string, contractId: string): string {
+  return (
+    ["uploads", tenantSegment(tenantId), "contracts", safeSegment(contractId, "contract"), "exports"].join(
+      "/",
+    ) + "/"
+  );
+}
+
+/** 固定名导出 key：同一合同重复导出或挂载邮件附件时覆盖同名文件 */
+export function contractExportFixedKey(input: {
+  tenantId: string;
+  contractId: string;
+  filename: string;
+}): string {
+  return buildKey(
+    [
+      "uploads",
+      tenantSegment(input.tenantId),
+      "contracts",
+      safeSegment(input.contractId, "contract"),
+      "exports",
+    ],
+    sanitizeFilename(input.filename, "export"),
+  );
+}
+
+/** 读取前的归属校验：必须落在该租户、该合同的 exports 目录下 */
+export function assertContractFileKey(key: string, tenantId: string, contractId: string): string {
+  if (!isUnderStoragePrefix(key, contractFilePrefix(tenantId, contractId))) {
+    throw new Error("合同导出文件不在允许的存储目录内");
+  }
+  return key;
+}
+
 /* ------------------------------- 邮件附件 -------------------------------- */
 
 const MAIL_STORAGE_PREFIX = "uploads/mail/";

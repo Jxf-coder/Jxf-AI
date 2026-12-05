@@ -154,6 +154,7 @@ grant select (
   price_term_note, payment_term, bank_account, bank_name, latest_ship_date,
   shipping_deadline, documents_note, inspection_note, special_note, remark,
   status, revision_no, submitted_at, approved_at, approved_by, rejected_reason,
+  letterhead_snapshot,
   created_by, created_at, updated_at
 ) on contracts to jxf_app;
 revoke insert (internal_fx_rate) on contracts from jxf_app;

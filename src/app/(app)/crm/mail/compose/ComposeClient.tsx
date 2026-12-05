@@ -38,6 +38,24 @@ const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** 反向隧道 / 弱网下请求可能长时间不返回，超时后恢复按钮，避免一直停在「发送中」 */
+const REQUEST_TIMEOUT_MS = 180_000;
+
+function withRequestTimeout<T>(task: Promise<T>, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), REQUEST_TIMEOUT_MS);
+    task.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 function defaultScheduleValue(): string {
   const when = new Date(Date.now() + 10 * 60 * 1000);
@@ -124,6 +142,7 @@ export function ComposeClient({
   initial,
   notice,
   quoteId = "",
+  contractId = "",
   initialAttachments = [],
   noticeToast,
   allCustomers = false,
@@ -134,6 +153,8 @@ export function ComposeClient({
   notice?: string;
   /** 报价来源：发送时回传 quoteId 供服务端复核审批状态 */
   quoteId?: string;
+  /** 合同来源：发送时回传 contractId 供服务端复核审批状态 */
+  contractId?: string;
   /** 服务端已落盘的默认附件（报价单 PDF） */
   initialAttachments?: ComposeAttachment[];
   /** 进入页面时的一次性非阻塞提示（无绑定发件箱、PDF 生成失败等） */
@@ -164,10 +185,10 @@ export function ComposeClient({
   const [savedAttachments, setSavedAttachments] = useState<ComposeAttachment[]>(() =>
     dedupeAttachments(initialAttachments),
   );
-  const [submitting, setSubmitting] = useState(false);
-  const submittingRef = useRef(false);
+  const [pendingAction, setPendingAction] = useState<"draft" | "send" | null>(null);
+  const actionRef = useRef(false);
   /** 请求中：按钮统一禁用并显示进度，避免重复提交与“看起来没反应” */
-  const busy = pending || submitting;
+  const busy = pending || pendingAction !== null;
   const [dragActive, setDragActive] = useState(false);
   const [dsnRequested, setDsnRequested] = useState(initial.dsnRequested);
   const [mdnRequested, setMdnRequested] = useState(initial.mdnRequested);
@@ -448,11 +469,27 @@ export function ComposeClient({
         ),
       );
     }
+    if (contractId) {
+      formData.set("contractId", contractId);
+      if (savedAttachments.length > 0) {
+        formData.set(
+          "contractAttachments",
+          JSON.stringify(
+            savedAttachments.map((item) => ({
+              name: item.name,
+              mime: item.mime,
+              sizeBytes: item.sizeBytes,
+              storageKey: item.storageKey,
+            })),
+          ),
+        );
+      }
+    }
     return formData;
   }
 
   function submit(saveDraft: boolean): void {
-    if (submittingRef.current) {
+    if (actionRef.current) {
       return;
     }
     if (!accountId) {
@@ -497,13 +534,16 @@ export function ComposeClient({
       }
     }
 
-    submittingRef.current = true;
-    setSubmitting(true);
+    actionRef.current = true;
+    setPendingAction(saveDraft ? "draft" : "send");
     const hadDraft = Boolean(draftId);
     startTransition(async () => {
       try {
         if (saveDraft) {
-          const result = await saveMailDraft(buildFormData({ includeSignature: false }));
+          const result = await withRequestTimeout(
+            saveMailDraft(buildFormData({ includeSignature: false })),
+            "保存草稿超时，请刷新页面确认是否已保存",
+          );
           toast(result.message, result.ok ? "success" : "error");
           if (!result.ok) {
             return;
@@ -522,7 +562,10 @@ export function ComposeClient({
           }
           return;
         }
-        const result = await sendMail(buildFormData());
+        const result = await withRequestTimeout(
+          sendMail(buildFormData()),
+          "发送超时，请到邮件中心确认是否已经发出",
+        );
         toast(result.message, result.ok ? "success" : "error");
         if (!result.ok) {
           return;
@@ -543,15 +586,16 @@ export function ComposeClient({
         }, 600);
       } catch (error) {
         // 网络中断 / 服务端异常时给出明确反馈，避免按钮一直停在“发送中”且没有任何提示
+        const prefix = saveDraft ? "保存草稿失败" : "发送失败";
         toast(
           error instanceof Error && error.message
-            ? `发送失败：${error.message}`
-            : "发送失败，请检查网络后重试",
+            ? `${prefix}：${error.message}`
+            : `${prefix}，请检查网络后重试`,
           "error",
         );
       } finally {
-        submittingRef.current = false;
-        setSubmitting(false);
+        actionRef.current = false;
+        setPendingAction(null);
       }
     });
   }
@@ -567,7 +611,7 @@ export function ComposeClient({
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className={btnGhost} disabled={busy} onClick={() => submit(true)}>
-            {busy ? "处理中…" : draftId ? "更新草稿" : "保存草稿"}
+            {pendingAction === "draft" ? "保存中…" : draftId ? "更新草稿" : "保存草稿"}
           </button>
           <button
             type="button"
@@ -575,8 +619,12 @@ export function ComposeClient({
             disabled={busy || !hasAccount}
             onClick={() => submit(false)}
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {busy ? "发送中…" : "发送"}
+            {pendingAction === "send" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Send className="h-3.5 w-3.5" />
+            )}
+            {pendingAction === "send" ? "发送中…" : "发送"}
           </button>
         </div>
       </div>
@@ -806,7 +854,7 @@ export function ComposeClient({
                     <FileText className="h-3.5 w-3.5 shrink-0 text-apple-blue" />
                     <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-700">{item.name}</span>
                     <span className="shrink-0 rounded-full bg-apple-blue-soft px-1.5 py-0.5 text-[10px] text-apple-blue">
-                      {quoteId ? "报价单 PDF" : "已保存附件"}
+                      {quoteId ? "报价单 PDF" : contractId ? "合同附件" : "已保存附件"}
                     </span>
                     <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
                       {formatMailSize(item.sizeBytes)}

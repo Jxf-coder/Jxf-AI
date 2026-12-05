@@ -257,6 +257,8 @@ export default async function CrmContractsPage({
       canWrite={data.canWrite}
       canApprove={data.canApprove}
       canExport={data.canExport}
+      accessLevel={context.accessLevel}
+      currentUserId={context.userId}
     />
   );
 }

@@ -3,6 +3,8 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import { getDefaultCompanyLetterhead, listCompanyLetterheads } from "@/lib/crm/letterheads";
+import { listSelectableQuoteContacts } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { requireContextPermission } from "@/lib/permissions/server";
 
@@ -14,6 +16,9 @@ import type {
   ContractDetailItem,
   ContractDocumentItem,
   ContractFormOptions,
+  ContractLetterheadContactOption,
+  ContractLetterheadOptions,
+  ContractLetterheadSnapshot,
   ContractMemberOption,
   ContractProductOption,
   ContractRevisionItem,
@@ -56,6 +61,32 @@ function likePattern(value: string): string {
   return `%${value.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
 }
 
+/** jsonb → 合同抬头快照；历史合同为空时返回 null，由默认抬头兜底 */
+function mapLetterheadSnapshot(raw: unknown): ContractLetterheadSnapshot | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const text = (key: string) => (typeof source[key] === "string" ? (source[key] as string) : "");
+  if (!text("companyName") && !text("letterheadId")) {
+    return null;
+  }
+  return {
+    letterheadId: text("letterheadId"),
+    name: text("name"),
+    companyName: text("companyName"),
+    address: text("address"),
+    website: text("website"),
+    logoKey: typeof source.logoKey === "string" && source.logoKey ? source.logoKey : null,
+    logoMime: typeof source.logoMime === "string" && source.logoMime ? source.logoMime : null,
+    capturedAt: text("capturedAt"),
+    contactUserId: text("contactUserId"),
+    contactName: text("contactName"),
+    contactEmail: text("contactEmail"),
+    contactPhone: text("contactPhone"),
+  };
+}
+
 export async function loadContractFormOptions(): Promise<ContractFormOptions> {
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -95,6 +126,19 @@ export async function loadContractFormOptions(): Promise<ContractFormOptions> {
       [context.tenantId],
     );
 
+    const dictionaries = await client.query<{ dict_type: string; label: string }>(
+      `select dict_type, label
+         from trade_dictionaries
+        where tenant_id = $1 and enabled
+          and dict_type in ('port_of_loading', 'port_of_discharge', 'payment_term')
+        order by dict_type, sort, code`,
+      [context.tenantId],
+    );
+    const labels = (type: string) =>
+      dictionaries.rows
+        .filter((row) => row.dict_type === type)
+        .map((row) => ({ value: row.label, label: row.label }));
+
     return {
       accounts: accounts.rows.map((row) => ({
         id: row.id,
@@ -107,7 +151,70 @@ export async function loadContractFormOptions(): Promise<ContractFormOptions> {
         name: row.name,
         departmentName: row.department_name,
       })) satisfies ContractMemberOption[],
+      dictionaries: {
+        portLoading: labels("port_of_loading"),
+        portDestination: labels("port_of_discharge"),
+        paymentTerm: labels("payment_term"),
+      },
     } satisfies ContractFormOptions;
+  });
+}
+
+/** 合同可选抬头：返回精简字段，停用抬头仍展示但不可选 */
+export async function loadContractLetterheads(): Promise<ContractLetterheadOptions> {
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+
+  return await withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "trade:contract_write", {
+      kind: "contract",
+      departmentId: context.activeDepartmentId ?? null,
+      ownerUserId: context.userId,
+    });
+    const records = await listCompanyLetterheads(client, context.tenantId);
+    const fallback = await getDefaultCompanyLetterhead(client, context.tenantId);
+    return {
+      letterheads: records.map((record) => ({
+        id: record.id,
+        name: record.name,
+        companyName: record.companyName,
+        address: record.address,
+        website: record.website,
+        isDefault: record.isDefault,
+        status: record.status,
+        logoKey: record.logoKey,
+        logoMime: record.logoMime,
+      })),
+      defaultId: fallback?.id ?? null,
+    } satisfies ContractLetterheadOptions;
+  });
+}
+
+/**
+ * 合同「对外联系方式」候选成员，与报价单同一权限口径：
+ * L3 仅本人；L2 本人 + 同部门 L3；L1 为全租户在岗成员（前端支持检索）。
+ */
+export async function loadContractContactMembers(): Promise<ContractLetterheadContactOption[]> {
+  const session = await requireSession();
+  const requestId = (await headers()).get("x-request-id") ?? undefined;
+  const context = await resolveUserContext(session.userId, requestId);
+
+  return await withUserContext(context, async (client) => {
+    await requireContextPermission(client, context, "trade:contract_write", {
+      kind: "contract",
+      departmentId: context.activeDepartmentId ?? null,
+      ownerUserId: context.userId,
+    });
+    const members = await listSelectableQuoteContacts(client, context);
+    return members.map((member) => ({
+      id: member.id,
+      name: member.name,
+      email: member.email,
+      phone: member.phone,
+      departmentName: member.departmentName,
+      level: member.level,
+    })) satisfies ContractLetterheadContactOption[];
   });
 }
 
@@ -274,6 +381,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       display_info: unknown;
       terms: unknown;
       other_info: unknown;
+      letterhead_snapshot: unknown;
       approval_required: boolean;
     }>(
       `select id, code, status, revision_no, from_quote_id, quote_code,
@@ -285,7 +393,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
               bank_account, bank_name, shipping_deadline, documents_note, inspection_note,
               special_note, remark, expected_ratio::text as expected_ratio,
               exporter_signature, importer_signature, display_info, terms, other_info,
-              approval_required
+              letterhead_snapshot, approval_required
          from contracts
         where id = $1 and tenant_id = $2`,
       [contractId, context.tenantId],
@@ -543,6 +651,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       otherInfo: stringRecord(row.other_info),
       approvalRequired: row.approval_required,
       executionStatus: row.execution_status,
+      letterhead: mapLetterheadSnapshot(row.letterhead_snapshot),
       items: detailItems,
       documents: documents.rows.map((item) => ({
         id: item.id,
@@ -665,10 +774,11 @@ export async function loadContractAudit(contractId: string): Promise<ContractAud
     const events = await client.query<{
       id: string;
       action: string;
+      payload: Record<string, unknown> | null;
       created_at: Date;
       actor_name: string | null;
     }>(
-      `select a.id, a.action, a.created_at, u.name as actor_name
+      `select a.id, a.action, a.payload, a.created_at, u.name as actor_name
          from audit_events a
          left join users u on u.id = a.actor_user_id
         where a.tenant_id = $1
@@ -679,13 +789,20 @@ export async function loadContractAudit(contractId: string): Promise<ContractAud
       [context.tenantId, contractId],
     );
 
-    return events.rows.map((event) => ({
-      id: event.id,
-      action: event.action,
-      actionLabel: CONTRACT_ACTION_LABEL[event.action] ?? event.action,
-      actorName: event.actor_name ?? "系统",
-      createdAt: event.created_at.toISOString(),
-    })) satisfies ContractAuditItem[];
+    return events.rows.map((event) => {
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      const text = (key: string) => (typeof payload[key] === "string" ? (payload[key] as string) : "");
+      return {
+        id: event.id,
+        action: event.action,
+        actionLabel: CONTRACT_ACTION_LABEL[event.action] ?? event.action,
+        actorName: event.actor_name ?? "系统",
+        fromStatus: text("from"),
+        toStatus: text("to"),
+        note: text("reason"),
+        createdAt: event.created_at.toISOString(),
+      } satisfies ContractAuditItem;
+    });
   });
 }
 

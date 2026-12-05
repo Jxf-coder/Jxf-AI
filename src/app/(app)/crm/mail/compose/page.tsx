@@ -6,6 +6,14 @@ import { buildSignatureBlock } from "@/components/mail/composeHtml";
 import { requireSession } from "@/lib/auth/session";
 import { composeAccountScopeSql } from "@/lib/crm/account-scope";
 import {
+  contractPdfFilename,
+  contractXlsxFilename,
+  loadContractDocumentData,
+  renderContractPdf,
+  renderContractXlsx,
+  type ContractDocumentData,
+} from "@/lib/crm/contract-document";
+import {
   loadQuoteDocumentData,
   quotePdfFilename,
   renderQuotePdf,
@@ -15,7 +23,7 @@ import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { loadMailComposeLibrary } from "@/lib/mail/library";
 import { toMailSyncSummary } from "@/lib/mail/summary";
 import type { MailAccountOption, MailComposeLibrary } from "@/lib/mail/types";
-import { quoteExportFixedKey } from "@/lib/storage/layout";
+import { contractExportFixedKey, quoteExportFixedKey } from "@/lib/storage/layout";
 import { putObject } from "@/lib/storage/local";
 
 import { ComposeClient, type ComposeAttachment } from "./ComposeClient";
@@ -154,7 +162,61 @@ function QuoteComposeError({ message, quoteId }: { message: string; quoteId: str
   );
 }
 
-/** 回复/转发引用块：保留原邮件富文本，缺失时回退纯文本 */
+/** 合同的不可写信状态：明确提示原因并提供返回入口 */
+function ContractComposeError({ message, contractId }: { message: string; contractId: string }) {
+  return (
+    <section className={pageWrap}>
+      <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-6 text-[13px] leading-relaxed text-rose-700">
+        <p className="text-[14px] font-semibold">无法从该合同发起邮件</p>
+        <p className="mt-1">{message}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-4">
+          {contractId ? (
+            <Link
+              href={`/crm/contracts/${contractId}/edit`}
+              className="font-medium text-apple-blue hover:underline"
+            >
+              返回合同
+            </Link>
+          ) : null}
+          <Link href="/crm/contracts" className="font-medium text-apple-blue hover:underline">
+            合同列表
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** 合同邮件默认英文草稿：单号、金额、交期取自合同快照 */
+function buildContractMailBody(contract: ContractDocumentData): string {
+  const parsedTotal = Number(contract.totalAmount);
+  const amountText = `${
+    Number.isFinite(parsedTotal)
+      ? parsedTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : contract.totalAmount
+  }`;
+  const greetingName = contract.customer.contactName.trim() || "Sir or Madam";
+  const summary = [
+    `Contract No.: ${contract.code}`,
+    `Total Amount: ${contract.currency} ${amountText}`,
+    contract.latestShipDate ? `Latest Shipment: ${contract.latestShipDate}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const signature = ["Best regards,", contract.salesName || contract.letterhead?.companyName || ""]
+    .filter(Boolean)
+    .join("\n");
+  return [
+    `Dear ${greetingName},`,
+    `Please find attached our sales contract ${contract.code} for your kind review.`,
+    summary,
+    "Please confirm the contract details and let us know if you have any questions. We look forward to your reply.",
+    signature,
+  ].join("\n\n");
+}
+
+/** 已审批或进入执行期的合同才允许对外发送 */
+const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "shipping", "completed"]);
 function quoteHtml(
   label: string,
   original: { subject: string; fromAddr: string; toAddrs: string[]; at: string | null; bodyHtml: string; bodyText: string },
@@ -260,6 +322,40 @@ export default async function MailComposePage({
     }
   }
 
+  // 合同来源（contractId）：仅已审批或进入执行期的合同可发送；L1 例外（管理员兜底）
+  const rawContract = readParam(params.contractId);
+  const contractId = UUID_PATTERN.test(rawContract) ? rawContract : "";
+  if (rawContract && !contractId) {
+    return <ContractComposeError message="合同标识格式不正确，请从合同页面重新发起。" contractId="" />;
+  }
+  if (quoteId && contractId) {
+    return <ContractComposeError message="不能同时从报价单和合同发起邮件，请分别发送。" contractId="" />;
+  }
+  let contractDocument: ContractDocumentData | null = null;
+  if (contractId) {
+    try {
+      contractDocument = await loadContractDocumentData(context, contractId);
+    } catch (error) {
+      return (
+        <ContractComposeError
+          message={error instanceof Error ? error.message : "合同不存在或你无权访问。"}
+          contractId={contractId}
+        />
+      );
+    }
+    if (!contractDocument) {
+      return <ContractComposeError message="合同不存在或你无权访问。" contractId={contractId} />;
+    }
+    if (!CONTRACT_SENDABLE_STATUSES.has(contractDocument.status) && context.accessLevel !== "L1") {
+      return (
+        <ContractComposeError
+          message="该合同尚未审批通过，请先完成审批（L3→L2 或 L2→L1）后再发送；仅 L1 可直接发送。"
+          contractId={contractId}
+        />
+      );
+    }
+  }
+
   const data = await withUserContext(context, async (client) => {
     // 同一事务连接上严格顺序 await
     const accounts = await client.query<AccountRow>(
@@ -355,9 +451,9 @@ export default async function MailComposePage({
     null;
   const defaultAccountId = defaultAccount?.id ?? "";
 
-  // 报价来源：优先本人绑定的发件箱，无绑定时回退第一个可用发件箱并提示
+  // 单据来源：优先本人绑定的发件箱，无绑定时回退第一个可用发件箱并提示
   let quoteFallbackNotice = "";
-  if (quoteDocument && defaultAccount) {
+  if ((quoteDocument || contractDocument) && defaultAccount) {
     const defaultRow = data.accounts.find((row) => row.id === defaultAccount?.id);
     if (!defaultRow || defaultRow.owner_user_id !== context.userId) {
       quoteFallbackNotice = `当前账号没有绑定的发件邮箱，已默认使用 ${defaultAccount.email}，如需更换可在页面切换。`;
@@ -466,6 +562,19 @@ export default async function MailComposePage({
     crmContactId = quoteDocument.contactId;
   }
 
+  if (contractDocument) {
+    // 合同来源：收件人、主题与正文由合同快照带入
+    const customerEmail = contractDocument.customer.email.trim().toLowerCase();
+    to = customerEmail ? [customerEmail] : [];
+    cc = "";
+    subject = `Sales Contract ${contractDocument.code}${
+      contractDocument.customer.companyName ? ` - ${contractDocument.customer.companyName}` : ""
+    }`;
+    bodyHtml = textToHtml(buildContractMailBody(contractDocument));
+    crmAccountId = contractDocument.accountId ?? crmAccountId;
+    crmContactId = contractDocument.contactId ?? "";
+  }
+
   // 「收件人名字」变量需要真实姓名：按收件人邮箱回查客户联系人
   const toNames: Record<string, string> = {};
   // 「客户名字」变量：优先来源客户，其次按收件人邮箱匹配客户档案
@@ -523,6 +632,9 @@ export default async function MailComposePage({
   if (quoteDocument) {
     customerName = quoteDocument.customer.companyName || customerName;
   }
+  if (contractDocument) {
+    customerName = contractDocument.customer.companyName || customerName;
+  }
 
   // 报价来源默认挂 PDF：固定文件名覆盖写入 exports 目录，重复进入不会堆积垃圾文件
   let initialAttachments: ComposeAttachment[] = [];
@@ -569,6 +681,51 @@ export default async function MailComposePage({
     }
   }
 
+  if (contractDocument) {
+    try {
+      const pdfBytes = await renderContractPdf(contractDocument);
+      const xlsxBytes = await renderContractXlsx(contractDocument);
+      const pdfKey = contractExportFixedKey({
+        tenantId: context.tenantId,
+        contractId: contractDocument.id,
+        filename: contractPdfFilename(contractDocument),
+      });
+      const xlsxKey = contractExportFixedKey({
+        tenantId: context.tenantId,
+        contractId: contractDocument.id,
+        filename: contractXlsxFilename(contractDocument),
+      });
+      await putObject(pdfKey, pdfBytes);
+      await putObject(xlsxKey, xlsxBytes);
+      initialAttachments = [
+        {
+          name: contractPdfFilename(contractDocument),
+          mime: "application/pdf",
+          sizeBytes: pdfBytes.byteLength,
+          storageKey: pdfKey,
+        },
+        {
+          name: contractXlsxFilename(contractDocument),
+          mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          sizeBytes: xlsxBytes.byteLength,
+          storageKey: xlsxKey,
+        },
+      ];
+    } catch (error) {
+      noticeToast = {
+        message: `合同 PDF / Excel 生成失败：${
+          error instanceof Error ? error.message : "未知错误"
+        }。你仍可手动添加附件后发送。`,
+        tone: "error",
+      };
+    }
+    if (quoteFallbackNotice) {
+      noticeToast = noticeToast
+        ? { message: `${noticeToast.message}；${quoteFallbackNotice}`, tone: noticeToast.tone }
+        : { message: quoteFallbackNotice, tone: "info" };
+    }
+  }
+
   const signature = buildSignature(data.library, defaultAccountId);
 
   return (
@@ -597,6 +754,7 @@ export default async function MailComposePage({
       }}
       notice={notice}
       quoteId={quoteDocument?.id ?? ""}
+      contractId={contractDocument?.id ?? ""}
       initialAttachments={initialAttachments}
       noticeToast={noticeToast}
       allCustomers={context.accessLevel === "L1"}

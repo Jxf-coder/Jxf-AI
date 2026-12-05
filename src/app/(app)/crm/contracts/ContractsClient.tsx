@@ -171,6 +171,8 @@ export function ContractsClient({
   canWrite,
   canApprove,
   canExport,
+  accessLevel,
+  currentUserId,
 }: {
   contracts: ContractListRow[];
   filters: ContractListFilters;
@@ -182,6 +184,8 @@ export function ContractsClient({
   canWrite: boolean;
   canApprove: boolean;
   canExport: boolean;
+  accessLevel: string;
+  currentUserId: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -568,7 +572,7 @@ export function ContractsClient({
             列设置
           </button>
           {canWrite ? (
-            <button type="button" className={btnBlue} onClick={() => openEditor(null)}>
+            <button type="button" className={btnBlue} onClick={() => router.push("/crm/contracts/new")}>
               <FilePlus2 className="h-4 w-4" />
               新建合同
             </button>
@@ -974,6 +978,8 @@ export function ContractsClient({
         open={editor.open}
         contractId={editor.contractId}
         canApprove={canApprove}
+        currentUserLevel={accessLevel}
+        currentUserId={currentUserId}
         onClose={() => setEditor({ open: false, contractId: null })}
         onSaved={() => {
           setEditor({ open: false, contractId: null });

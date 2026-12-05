@@ -11,6 +11,12 @@ import {
   clampRejectReason,
   isRejectReasonFilled,
 } from "@/lib/crm/approval-reason";
+import {
+  getCompanyLetterhead,
+  getDefaultCompanyLetterhead,
+  toLetterheadSnapshot,
+} from "@/lib/crm/letterheads";
+import { resolveSelectableQuoteContact } from "@/lib/crm/quote-contact";
 import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/user-context";
 import { loadNotifyEmail, notifyApprovalDecision } from "@/lib/notifications/approval";
 import { authorize } from "@/lib/permissions/authorize";
@@ -100,6 +106,10 @@ export interface ContractInput {
   terms: Record<string, string>;
   otherInfo: Record<string, string>;
   approvalRequired: boolean;
+  /** 公司抬头 id：服务端按 id 读取并固化为快照；为空时使用当前默认抬头 */
+  letterheadId: string;
+  /** 对外联系方式（成员 id）：不传时默认当前用户 */
+  contactUserId?: string;
   items: ContractItemInput[];
 }
 
@@ -403,6 +413,48 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         }
       }
 
+      // 抬头快照：按所选 id 在库内读取后固化；未选择时使用当前默认抬头兜底
+      const requestedLetterheadId = text(input.letterheadId, 64);
+      const contactUserId = text(input.contactUserId, 64);
+      if (contactUserId && !UUID_PATTERN.test(contactUserId)) {
+        throw new Error("对外联系方式格式不正确");
+      }
+      // 对外联系方式：按当前账号等级校验（L3 本人 / L2 本人+同部门 L3 / L1 全租户），
+      // 只写入本单据快照，不回写员工主档
+      const contactMember = await resolveSelectableQuoteContact(
+        client,
+        context,
+        contactUserId || context.userId,
+      );
+      let letterheadSnapshot: string | null = null;
+      if (requestedLetterheadId) {
+        if (!UUID_PATTERN.test(requestedLetterheadId)) {
+          throw new Error("公司抬头标识格式不正确");
+        }
+        const record = await getCompanyLetterhead(client, context.tenantId, requestedLetterheadId);
+        if (!record) {
+          throw new Error("公司抬头不存在或不可用");
+        }
+        letterheadSnapshot = JSON.stringify({
+          ...toLetterheadSnapshot(record),
+          contactUserId: contactMember.id,
+          contactName: contactMember.name,
+          contactEmail: contactMember.email,
+          contactPhone: contactMember.phone,
+        });
+      } else {
+        const fallback = await getDefaultCompanyLetterhead(client, context.tenantId);
+        if (fallback) {
+          letterheadSnapshot = JSON.stringify({
+            ...toLetterheadSnapshot(fallback),
+            contactUserId: contactMember.id,
+            contactName: contactMember.name,
+            contactEmail: contactMember.email,
+            contactPhone: contactMember.phone,
+          });
+        }
+      }
+
       const header = {
         contractDate,
         latestShipDate,
@@ -569,8 +621,8 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
         `update contracts
             set expected_ratio = $1, exporter_signature = $2, importer_signature = $3,
                 display_info = $4::jsonb, terms = $5::jsonb, other_info = $6::jsonb,
-                approval_required = $7
-          where id = $8 and tenant_id = $9`,
+                approval_required = $7, letterhead_snapshot = $8::jsonb
+          where id = $9 and tenant_id = $10`,
         [
           header.expectedRatio,
           header.exporterSignature,
@@ -579,6 +631,7 @@ export async function saveContract(input: ContractInput): Promise<ContractAction
           JSON.stringify(header.terms),
           JSON.stringify(header.otherInfo),
           header.approvalRequired,
+          letterheadSnapshot,
           savedId,
           context.tenantId,
         ],

@@ -33,7 +33,7 @@ import { errorMessage, log } from "@/lib/logger";
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 import { decryptSecret } from "@/lib/settings/crypto";
-import { assertQuoteFileKey } from "@/lib/storage/layout";
+import { assertContractFileKey, assertQuoteFileKey } from "@/lib/storage/layout";
 import { deleteObject, getObject } from "@/lib/storage/local";
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
@@ -224,7 +224,8 @@ interface QuoteAttachmentRef {
   storageKey: string;
 }
 
-function parseQuoteAttachments(raw: unknown): QuoteAttachmentRef[] {
+/** 解析前端回传的已落盘附件引用；label 只用于错误提示（报价单 / 合同） */
+function parseStoredAttachments(raw: unknown, label: string): QuoteAttachmentRef[] {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) {
     return [];
@@ -233,10 +234,10 @@ function parseQuoteAttachments(raw: unknown): QuoteAttachmentRef[] {
   try {
     parsed = JSON.parse(value);
   } catch {
-    throw new Error("报价单附件参数格式不正确");
+    throw new Error(`${label}附件参数格式不正确`);
   }
   if (!Array.isArray(parsed)) {
-    throw new Error("报价单附件参数格式不正确");
+    throw new Error(`${label}附件参数格式不正确`);
   }
   const items: QuoteAttachmentRef[] = [];
   for (const entry of parsed.slice(0, MAX_ATTACHMENTS)) {
@@ -487,7 +488,7 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
     // 报价来源：前端可能绕过页面伪造，服务端只要带有 quoteId 就必须复核审批状态
     const rawQuoteId = text(formData.get("quoteId"));
     const quoteId = rawQuoteId && UUID_PATTERN.test(rawQuoteId) ? rawQuoteId : "";
-    const quoteAttachments = quoteId ? parseQuoteAttachments(formData.get("quoteAttachments")) : [];
+    const quoteAttachments = quoteId ? parseStoredAttachments(formData.get("quoteAttachments"), "报价单") : [];
     if (quoteId) {
       await withUserContext(context, async (client) => {
         const { rows } = await client.query<{
@@ -540,6 +541,75 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
           throw new Error("报价单 PDF 附件超过大小限制，请压缩后再发送");
         }
         const filename = ref.name.replace(/[\\/]/g, "_").slice(0, 200) || "Quotation.pdf";
+        attachments.push({
+          filename,
+          mime: ref.mime || object.contentType || "application/pdf",
+          bytes: object.body,
+          sha256: createHash("sha256").update(object.body).digest("hex"),
+        });
+        seenNames.add(filename);
+      }
+    }
+
+    // 合同来源：与报价单同样口径，服务端复核状态与附件归属，防止前端伪造
+    const rawContractId = text(formData.get("contractId"));
+    const contractId = rawContractId && UUID_PATTERN.test(rawContractId) ? rawContractId : "";
+    const contractAttachments = contractId
+      ? parseStoredAttachments(formData.get("contractAttachments"), "合同")
+      : [];
+    const CONTRACT_SENDABLE = new Set(["approved", "approved_group", "shipping", "completed"]);
+    if (contractId) {
+      await withUserContext(context, async (client) => {
+        const { rows } = await client.query<{
+          department_id: string;
+          sales_user_id: string | null;
+          status: string;
+        }>(
+          `select department_id, sales_user_id, status
+             from contracts
+            where id = $1 and tenant_id = $2`,
+          [contractId, context.tenantId],
+        );
+        const contract = rows[0];
+        if (!contract) {
+          throw new Error("合同不存在或你无权发送");
+        }
+        await requireContextPermission(client, context, "trade:contract_read", {
+          kind: "contract",
+          id: contractId,
+          departmentId: contract.department_id,
+          ownerUserId: contract.sales_user_id,
+        });
+        // 未审批不得对外发送；L1 例外（与合同页、发送入口口径一致）
+        if (!CONTRACT_SENDABLE.has(contract.status) && context.accessLevel !== "L1") {
+          throw new Error("该合同尚未审批通过，不能发送合同邮件（L1 除外）");
+        }
+      });
+    }
+    if (contractId && contractAttachments.length > 0) {
+      const seenNames = new Set(attachments.map((item) => item.filename));
+      const seenKeys = new Set<string>();
+      for (const ref of contractAttachments) {
+        if (attachments.length >= MAX_ATTACHMENTS) {
+          break;
+        }
+        if (seenKeys.has(ref.storageKey) || seenNames.has(ref.name)) {
+          continue;
+        }
+        seenKeys.add(ref.storageKey);
+        let object: { body: Uint8Array; contentType: string };
+        try {
+          const key = assertContractFileKey(ref.storageKey, context.tenantId, contractId);
+          object = await getObject(key);
+        } catch {
+          throw new Error("合同附件不存在或已被清理，请从合同页面重新发起发送");
+        }
+        const totalBytes =
+          attachments.reduce((sum, item) => sum + item.bytes.byteLength, 0) + object.body.byteLength;
+        if (object.body.byteLength > MAX_ATTACHMENT_BYTES || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+          throw new Error("合同附件超过大小限制，请压缩后再发送");
+        }
+        const filename = ref.name.replace(/[\\/]/g, "_").slice(0, 200) || "Contract.pdf";
         attachments.push({
           filename,
           mime: ref.mime || object.contentType || "application/pdf",

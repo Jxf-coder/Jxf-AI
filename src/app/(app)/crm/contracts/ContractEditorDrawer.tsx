@@ -1,27 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
+  Check,
   Download,
+  FileSpreadsheet,
   History,
   PackageCheck,
   Paperclip,
   Plus,
   Search,
+  Send,
   Trash2,
   Upload,
+  XCircle,
 } from "lucide-react";
 
+import { ComboInput } from "@/components/ui/combo-input";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { btnBlue, btnGhost, fieldLabel, input, meta } from "@/components/knowledge/tokens";
+import { badge, btnBlue, btnGhost, fieldLabel, input, meta, type Tone } from "@/components/knowledge/tokens";
 
 import {
   deleteContractDocument,
@@ -35,27 +44,75 @@ import {
 import { ContractHistoryModal } from "./ContractHistoryModal";
 import { ContractShipmentModal } from "./ContractShipmentModal";
 import {
+  loadContractAudit,
+  loadContractContactMembers,
   loadContractContacts,
   loadContractDetail,
   loadContractDocuments,
   loadContractFormOptions,
+  loadContractLetterheads,
   searchContractProducts,
 } from "./form-actions";
 import type {
+  ContractAuditItem,
   ContractContactOption,
   ContractDetail,
   ContractFormOptions,
+  ContractLetterheadContactOption,
+  ContractLetterheadOption,
   ContractProductOption,
 } from "./types";
 
 const CURRENCY_OPTIONS = ["USD", "EUR", "CNY", "GBP", "JPY", "AUD", "CAD", "HKD"];
 const PRICE_TERM_OPTIONS = ["FOB", "CIF", "CFR", "EXW", "FCA", "DDP", "DAP"];
 const TRANSPORT_OPTIONS = ["海运", "空运", "陆运", "快递", "多式联运"];
+/** 字典选项超过该数量才启用可搜索下拉，少量选项用普通下拉即可 */
+const SEARCHABLE_DICTIONARY_MIN = 10;
+/** 选项未加载完成时的空字典，避免每个下拉各自判空 */
+const EMPTY_DICTIONARIES: ContractFormOptions["dictionaries"] = {
+  portLoading: [],
+  portDestination: [],
+  paymentTerm: [],
+};
 const EXECUTION_LABEL: Record<string, string> = {
   not_started: "未执行",
   partial: "部分出运",
   completed: "出运完成",
 };
+
+/** 历史快照在下拉框里的哨兵值：快照对应的抬头已被删除时仍可展示 */
+const SNAPSHOT_LETTERHEAD = "__snapshot__";
+
+const CONTRACT_BADGE: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: "草稿", tone: "muted" },
+  revising: { label: "修改中", tone: "warn" },
+  pending_approval: { label: "待审批", tone: "warn" },
+  approved: { label: "已审批", tone: "ok" },
+  rejected: { label: "审批退回", tone: "error" },
+  shipping: { label: "出货中", tone: "blue" },
+  completed: { label: "已完成", tone: "ok" },
+  cancelled: { label: "已作废", tone: "muted" },
+  archived: { label: "已归档", tone: "muted" },
+};
+
+/** 审批记录只展示状态流转类事件 */
+const APPROVAL_ACTIONS = new Set([
+  "trade.contract.submit",
+  "trade.contract.approve",
+  "trade.contract.reject",
+  "trade.contract.reopen",
+]);
+
+/** 可对外发送合同的审批状态，与服务端发送校验一致 */
+const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "shipping", "completed"]);
+
+function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
 
 interface EditableItem {
   id?: string;
@@ -99,6 +156,8 @@ interface HeaderState {
   contactId: string;
   salesUserId: string;
   accountAddress: string;
+  letterheadId: string;
+  contactUserId: string;
   exporter: string;
   exporterAddress: string;
   exporterPhone: string;
@@ -137,6 +196,8 @@ function emptyHeader(): HeaderState {
     contactId: "",
     salesUserId: "",
     accountAddress: "",
+    letterheadId: "",
+    contactUserId: "",
     exporter: "",
     exporterAddress: "",
     exporterPhone: "",
@@ -246,19 +307,44 @@ function lineAmount(item: EditableItem): number {
   return Math.round(price * qty * 100) / 100;
 }
 
+/** 整页模式用来判断是否有未保存修改：表单所有可编辑部分一起参与比较 */
+function contractSignature(
+  header: HeaderState,
+  items: EditableItem[],
+  displayInfo: Record<string, string>,
+  termsInfo: Record<string, string>,
+  otherInfo: Record<string, string>,
+  milestones: ContractMilestoneInput[],
+  paymentPlans: ContractPaymentPlanInput[],
+): string {
+  return JSON.stringify({ header, items, displayInfo, termsInfo, otherInfo, milestones, paymentPlans });
+}
+
 export function ContractEditorDrawer({
   open,
   contractId,
   onClose,
   onSaved,
   canApprove = false,
+  currentUserLevel = "",
+  currentUserId = "",
+  page = false,
 }: {
   open: boolean;
   contractId: string | null;
-  onClose: () => void;
-  onSaved: () => void;
+  onClose?: () => void;
+  onSaved?: () => void;
   canApprove?: boolean;
+  /** 当前用户等级：仅用于 L1 放开「未审批也可发送」的入口提示，服务端仍会复核 */
+  currentUserLevel?: string;
+  /** 当前用户 id：对外联系方式默认选中本人 */
+  currentUserId?: string;
+  /** 整页模式：与报价单编辑器一致，返回列表而非关闭抽屉 */
+  page?: boolean;
 }) {
+  const router = useRouter();
+  const baselineRef = useRef("");
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [approvalPending, startApproval] = useTransition();
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -268,7 +354,16 @@ export function ContractEditorDrawer({
   const [notice, setNotice] = useState("");
   const [header, setHeader] = useState<HeaderState>(emptyHeader);
   const [items, setItems] = useState<EditableItem[]>([emptyItem()]);
-  const [options, setOptions] = useState<ContractFormOptions>({ accounts: [], members: [] });
+  const [options, setOptions] = useState<ContractFormOptions>({
+    accounts: [],
+    members: [],
+    dictionaries: EMPTY_DICTIONARIES,
+  });
+  const [letterheads, setLetterheads] = useState<ContractLetterheadOption[]>([]);
+  const [letterheadLoading, setLetterheadLoading] = useState(false);
+  const [contactMembers, setContactMembers] = useState<ContractLetterheadContactOption[]>([]);
+  const [contactKeyword, setContactKeyword] = useState("");
+  const [auditLogs, setAuditLogs] = useState<ContractAuditItem[]>([]);
   const [contacts, setContacts] = useState<ContractContactOption[]>([]);
   const [showExtra, setShowExtra] = useState(false);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
@@ -280,7 +375,6 @@ export function ContractEditorDrawer({
   const [documentBusy, setDocumentBusy] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shipmentOpen, setShipmentOpen] = useState(false);
-  const [tab, setTab] = useState<"items" | "display" | "terms" | "other" | "plans" | "paymentPlans" | "docs" | "shipments">("items");
   const [displayInfo, setDisplayInfo] = useState<Record<string, string>>({});
   const [termsInfo, setTermsInfo] = useState<Record<string, string>>({});
   const [otherInfo, setOtherInfo] = useState<Record<string, string>>({});
@@ -298,19 +392,24 @@ export function ContractEditorDrawer({
     setProductKeyword("");
     setProductResults([]);
     setProductPickerOpen(false);
-    setTab("items");
+    setContactKeyword("");
     setLoading(true);
+    setLetterheadLoading(true);
 
     (async () => {
       try {
-        const [formOptions, contractDetail] = await Promise.all([
+        const [formOptions, letterheadOptions, contractDetail, contactMemberList] = await Promise.all([
           loadContractFormOptions(),
+          loadContractLetterheads().catch(() => ({ letterheads: [], defaultId: null })),
           contractId ? loadContractDetail(contractId) : Promise.resolve(null),
+          loadContractContactMembers().catch(() => [] as ContractLetterheadContactOption[]),
         ]);
         if (cancelled) {
           return;
         }
         setOptions(formOptions);
+        setLetterheads(letterheadOptions.letterheads);
+        setContactMembers(contactMemberList);
         if (contractId) {
           if (!contractDetail) {
             setLoadingError("合同不存在或你无权查看");
@@ -342,6 +441,22 @@ export function ContractEditorDrawer({
               remark: item.remark,
             })),
           );
+          // 抬头：已有快照优先；快照抬头已从抬头库删除时用哨兵值保留原快照展示
+          const snapshotLetterheadId = contractDetail.letterhead?.letterheadId ?? "";
+          const snapshotStillExists =
+            snapshotLetterheadId !== "" &&
+            letterheadOptions.letterheads.some((item) => item.id === snapshotLetterheadId);
+          const initialLetterheadId = contractDetail.letterhead
+            ? snapshotStillExists
+              ? snapshotLetterheadId
+              : SNAPSHOT_LETTERHEAD
+            : (letterheadOptions.defaultId ?? "");
+          // 对外联系方式：优先已固化成员，其次本人，最后回退第一个可选项
+          const snapshotContactId = contractDetail.letterhead?.contactUserId ?? "";
+          const initialContactUserId =
+            [snapshotContactId, currentUserId, contactMemberList[0]?.id ?? ""].find(
+              (id) => Boolean(id) && contactMemberList.some((member) => member.id === id),
+            ) ?? "";
           setHeader({
             contractDate: contractDetail.contractDate,
             latestShipDate: contractDetail.latestShipDate,
@@ -349,6 +464,8 @@ export function ContractEditorDrawer({
             contactId: contractDetail.contactId,
             salesUserId: contractDetail.salesUserId,
             accountAddress: contractDetail.accountAddress,
+            letterheadId: initialLetterheadId,
+            contactUserId: initialContactUserId,
             exporter: contractDetail.exporter,
             exporterAddress: contractDetail.exporterAddress,
             exporterPhone: contractDetail.exporterPhone,
@@ -379,6 +496,10 @@ export function ContractEditorDrawer({
           if (!cancelled) {
             setContacts(contactList);
           }
+          const audit = await loadContractAudit(contractDetail.id).catch(() => []);
+          if (!cancelled) {
+            setAuditLogs(audit);
+          }
         } else {
           setDetail(null);
           setDocuments([]);
@@ -387,9 +508,18 @@ export function ContractEditorDrawer({
           setOtherInfo({});
           setMilestones([]);
           setPaymentPlans([]);
-          setHeader(emptyHeader());
+          const defaultContactUserId =
+            [currentUserId, contactMemberList[0]?.id ?? ""].find(
+              (id) => Boolean(id) && contactMemberList.some((member) => member.id === id),
+            ) ?? "";
+          setHeader({
+            ...emptyHeader(),
+            letterheadId: letterheadOptions.defaultId ?? "",
+            contactUserId: defaultContactUserId,
+          });
           setItems([emptyItem()]);
           setContacts([]);
+          setAuditLogs([]);
         }
       } catch (error) {
         if (!cancelled) {
@@ -398,6 +528,7 @@ export function ContractEditorDrawer({
       } finally {
         if (!cancelled) {
           setLoading(false);
+          setLetterheadLoading(false);
         }
       }
     })();
@@ -405,12 +536,62 @@ export function ContractEditorDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, contractId]);
+  }, [open, contractId, currentUserId]);
 
   const total = useMemo(
     () => Math.round(items.reduce((sum, item) => sum + lineAmount(item), 0) * 100) / 100,
     [items],
   );
+
+  const dirtySignature = useMemo(
+    () =>
+      contractSignature(header, items, displayInfo, termsInfo, otherInfo, milestones, paymentPlans),
+    [header, items, displayInfo, termsInfo, otherInfo, milestones, paymentPlans],
+  );
+  const dirty =
+    page && !loading && !loadingError && baselineRef.current !== "" && baselineRef.current !== dirtySignature;
+
+  // 整页模式：加载完成后的首次状态作为基线；关闭后清空，避免下次新建沿用旧基线
+  useEffect(() => {
+    if (!open) {
+      baselineRef.current = "";
+      return;
+    }
+    if (!page || loading || loadingError) {
+      return;
+    }
+    if (baselineRef.current === "") {
+      baselineRef.current = dirtySignature;
+    }
+  }, [open, page, loading, loadingError, dirtySignature]);
+
+  // 整页模式：有未保存改动时拦截浏览器刷新 / 关闭
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  function requestClose() {
+    if (pending) {
+      return;
+    }
+    if (page) {
+      if (dirty) {
+        setDiscardOpen(true);
+        return;
+      }
+      router.push("/crm/contracts");
+      return;
+    }
+    onClose?.();
+  }
   // 预计收汇比例仅做内部估算：合同金额 × 比例，不参与应收与收款计划的自动计算
   const expectedCollection = useMemo(() => {
     const ratio = Number(header.expectedRatio);
@@ -648,6 +829,8 @@ export function ContractEditorDrawer({
     const payload = {
       id: detail?.id,
       ...header,
+      // 哨兵值表示沿用历史快照：传空串让服务端回退当前默认抬头重新固化
+      letterheadId: header.letterheadId === SNAPSHOT_LETTERHEAD ? "" : header.letterheadId,
       displayInfo,
       terms: termsInfo,
       otherInfo,
@@ -693,7 +876,41 @@ export function ContractEditorDrawer({
         return;
       }
       toast(result.message);
-      onSaved();
+      baselineRef.current = dirtySignature;
+      if (page) {
+        router.push("/crm/contracts");
+        router.refresh();
+        return;
+      }
+      onSaved?.();
+    });
+  }
+
+  /** 审批/保存后重新拉取详情与审批记录，保证状态徽章与历史同步 */
+  async function refreshDetail() {
+    if (!detail) {
+      return;
+    }
+    const loaded = await loadContractDetail(detail.id);
+    if (loaded) {
+      setDetail(loaded);
+      setDocuments(loaded.documents);
+    }
+    const audit = await loadContractAudit(detail.id).catch(() => []);
+    setAuditLogs(audit);
+  }
+
+  function submitApproval() {
+    if (!detail) {
+      return;
+    }
+    startApproval(async () => {
+      const result = await updateContractStatus(detail.id, "submit");
+      toast(result.message, result.ok ? "success" : "error");
+      if (result.ok) {
+        await refreshDetail();
+        onSaved?.();
+      }
     });
   }
 
@@ -706,7 +923,8 @@ export function ContractEditorDrawer({
       toast(result.message, result.ok ? "success" : "error");
       if (result.ok) {
         setRejectOpen(false);
-        onSaved();
+        await refreshDetail();
+        onSaved?.();
       }
     });
   }
@@ -766,6 +984,131 @@ export function ContractEditorDrawer({
   // 计划与收款计划属于执行期数据：审批通过、出货中、已完成都可继续维护实际进度
   const planReadonly = Boolean(
     detail && !["draft", "rejected", "revising", "approved", "shipping", "completed"].includes(detail.status),
+  );
+
+  // 审批状态与可用入口（服务端仍会再次校验身份与等级）
+  const approvalBadge = CONTRACT_BADGE[detail?.status ?? "draft"] ?? CONTRACT_BADGE.draft;
+  const canSubmitApproval = Boolean(detail) && ["draft", "rejected", "revising"].includes(detail!.status);
+  const canDecideApproval = canApprove && detail?.status === "pending_approval";
+  const approvalLogs = auditLogs.filter((item) => APPROVAL_ACTIONS.has(item.action));
+  const lastRejectReason =
+    approvalLogs.find((item) => item.action === "trade.contract.reject")?.note ?? "";
+
+  // 抬头预览：历史快照优先（哨兵值），其次当前下拉选中的抬头
+  const snapshotLetterhead = detail?.letterhead ?? null;
+  const selectedLetterhead = letterheads.find((item) => item.id === header.letterheadId) ?? null;
+  const previewLetterhead =
+    header.letterheadId === SNAPSHOT_LETTERHEAD && snapshotLetterhead
+      ? snapshotLetterhead
+      : (selectedLetterhead ?? snapshotLetterhead);
+  const letterheadSelectOptions: { value: string; label: string }[] = [];
+  if (snapshotLetterhead) {
+    letterheadSelectOptions.push({
+      value: SNAPSHOT_LETTERHEAD,
+      label: `原抬头快照 · ${snapshotLetterhead.companyName || snapshotLetterhead.name}`,
+    });
+  }
+  for (const item of letterheads) {
+    letterheadSelectOptions.push({
+      value: item.id,
+      label: `${item.name}${item.companyName && item.companyName !== item.name ? ` · ${item.companyName}` : ""}${
+        item.status === "active" ? "" : "（停用）"
+      }`,
+    });
+  }
+  if (letterheadSelectOptions.length === 0) {
+    letterheadSelectOptions.push({ value: "", label: "暂无可用抬头" });
+  }
+
+  // 对外联系方式：候选按等级收敛，L1 支持按姓名 / 邮箱 / 部门检索
+  const selectedContact = contactMembers.find((item) => item.id === header.contactUserId) ?? null;
+  const contactSelectOptions = contactMembers
+    .filter((member) => {
+      const keyword = currentUserLevel === "L1" ? contactKeyword.trim().toLowerCase() : "";
+      if (!keyword) {
+        return true;
+      }
+      return (
+        member.name.toLowerCase().includes(keyword) ||
+        member.email.toLowerCase().includes(keyword) ||
+        member.departmentName.toLowerCase().includes(keyword)
+      );
+    })
+    .map((member) => ({
+      value: member.id,
+      label: `${member.name}${member.email ? ` · ${member.email}` : ""}${
+        member.phone ? ` · ${member.phone}` : ""
+      }`,
+    }));
+  if (header.contactUserId && !contactSelectOptions.some((item) => item.value === header.contactUserId)) {
+    if (selectedContact) {
+      contactSelectOptions.unshift({
+        value: selectedContact.id,
+        label: `${selectedContact.name}${selectedContact.email ? ` · ${selectedContact.email}` : ""}`,
+      });
+    }
+  }
+  if (contactSelectOptions.length === 0) {
+    contactSelectOptions.push({ value: "", label: "暂无可选成员" });
+  }
+  const previewContact = selectedContact
+    ? {
+        contactName: selectedContact.name,
+        contactEmail: selectedContact.email,
+        contactPhone: selectedContact.phone,
+      }
+    : {
+        contactName: snapshotLetterhead?.contactName ?? "",
+        contactEmail: snapshotLetterhead?.contactEmail ?? "",
+        contactPhone: snapshotLetterhead?.contactPhone ?? "",
+      };
+
+  // 整页/抽屉共用的对外入口：未保存先提示保存，未审批通过禁止发送（L1 例外）
+  const exportContractFile = (kind: "pdf" | "xlsx") => {
+    const id = detail?.id ?? contractId ?? "";
+    if (!id) {
+      toast("请先保存合同后再导出", "error");
+      return;
+    }
+    window.open(`/api/crm/contracts/${id}/export/${kind}`, "_blank", "noopener,noreferrer");
+  };
+  const canSendContract = Boolean(detail)
+    ? CONTRACT_SENDABLE_STATUSES.has(detail!.status) || currentUserLevel === "L1"
+    : false;
+  const openContractMailCompose = () => {
+    const id = detail?.id ?? contractId ?? "";
+    if (!id) {
+      toast("请先保存合同后再发送合同邮件", "error");
+      return;
+    }
+    if (!canSendContract) {
+      toast("合同尚未审批通过，请先提交审批并通过后再发送（L1 可直接发送）", "error");
+      return;
+    }
+    window.open(`/crm/mail/compose?contractId=${id}`, "_blank", "noopener,noreferrer");
+  };
+  // 与报价单一致：未保存也显示入口，点击时提示先保存
+  const outwardActions = (
+    <>
+      <button type="button" className={btnGhost} onClick={() => exportContractFile("pdf")}>
+        <Download className="h-3.5 w-3.5" />
+        导出 PDF
+      </button>
+      <button type="button" className={btnGhost} onClick={() => exportContractFile("xlsx")}>
+        <FileSpreadsheet className="h-3.5 w-3.5" />
+        导出 Excel
+      </button>
+      <button
+        type="button"
+        className={`${btnBlue} ${canSendContract ? "" : "cursor-not-allowed opacity-50"}`}
+        aria-disabled={!canSendContract}
+        title={canSendContract ? "打开写邮件页发送合同" : "未通过审批不可发送（L1 例外）"}
+        onClick={openContractMailCompose}
+      >
+        <Send className="h-3.5 w-3.5" />
+        发送合同邮件
+      </button>
+    </>
   );
 
   /** 抽屉内嵌套的弹层：必须渲染在 Drawer 的遮罩层内，才能盖住 z-editor 面板 */
@@ -880,61 +1223,101 @@ export function ContractEditorDrawer({
           disabled={approvalPending}
         />
       </ConfirmDialog>
+
+      {/* 整页模式离开确认：放弃未保存的修改 */}
+      <ConfirmDialog
+        open={discardOpen}
+        title="放弃未保存的修改"
+        description="当前合同有未保存的修改，返回列表后将丢失这些内容。"
+        confirmLabel="放弃修改"
+        cancelLabel="继续编辑"
+        danger
+        onCancel={() => setDiscardOpen(false)}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          toast("已放弃未保存的修改", "info");
+          router.push("/crm/contracts");
+        }}
+      />
     </>
+  );
+
+  /** 整页模式的页头：返回列表、标题与说明，与新建报价单保持一致 */
+  const pageHeader = (
+    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[0.05] pb-4">
+      <div className="min-w-0">
+        <Link
+          href="/crm/contracts"
+          onClick={(event) => {
+            if (dirty) {
+              event.preventDefault();
+              setDiscardOpen(true);
+            }
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-[12px] font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          返回合同列表
+        </Link>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            {detail ? `编辑合同 ${detail.code}` : "新建合同"}
+          </h1>
+          <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
+        </div>
+        <p className="mt-1 text-[12px] text-zinc-500">
+          {detail
+            ? `状态 ${approvalBadge.label} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
+            : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">{outwardActions}</div>
+    </header>
   );
 
   return (
     <Drawer
-      title={detail ? `合同 ${detail.code}` : "新建合同"}
-      description={
-        detail
-          ? `状态 ${detail.status} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
-          : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"
-      }
-      headerActions={
-        detail ? (
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800"
-          >
-            <History className="h-3.5 w-3.5" />
-            修改历史
-          </button>
-        ) : null
-      }
-      onClose={onClose}
+      {...(page
+        ? {
+            presentation: "inline" as const,
+            header: pageHeader,
+            inlineClassName: "mx-auto w-full max-w-[1560px] px-4 py-4",
+            panelClassName: "min-w-0",
+            contentClassName: "pt-4",
+            footerClassName:
+              "sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-end gap-2.5 rounded-2xl border border-black/[0.06] bg-white/95 px-4 py-3 shadow-card backdrop-blur",
+          }
+        : {
+            title: detail ? `合同 ${detail.code}` : "新建合同",
+            description: detail
+              ? `状态 ${approvalBadge.label} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
+              : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案",
+            headerActions: detail ? (
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                {outwardActions}
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:bg-apple-canvas hover:text-zinc-800"
+                >
+                  <History className="h-3.5 w-3.5" />
+                  修改历史
+                </button>
+              </div>
+            ) : null,
+            size: "2xl" as const,
+            zClassName: "z-editor",
+            shadowClassName: "shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]",
+            animated: true,
+          })}
+      onClose={requestClose}
       pending={pending}
-      size="2xl"
-      zClassName="z-editor"
-      shadowClassName="shadow-[-24px_0_60px_-24px_rgba(0,0,0,0.35)]"
-      animated
       overlayChildren={overlayChildren}
       footer={
         <div className="flex w-full flex-wrap items-center justify-end gap-2.5">
-          <button type="button" className={btnGhost} onClick={onClose} disabled={pending}>
-            关闭
+          <button type="button" className={btnGhost} onClick={requestClose} disabled={pending}>
+            {page ? "取消" : "关闭"}
           </button>
-          {canApprove && detail?.status === "pending_approval" ? (
-            <>
-              <button
-                type="button"
-                className={btnGhost}
-                onClick={openReject}
-                disabled={approvalPending || pending}
-              >
-                审批退回
-              </button>
-              <button
-                type="button"
-                className={btnBlue}
-                onClick={() => decide("approve")}
-                disabled={approvalPending || pending}
-              >
-                {approvalPending ? "处理中…" : "审批通过"}
-              </button>
-            </>
-          ) : null}
           {!readonly ? (
             <button
               type="button"
@@ -961,6 +1344,197 @@ export function ContractEditorDrawer({
             <p className="rounded-2xl bg-rose-50 px-4 py-3 text-[13px] text-rose-600">{loadingError}</p>
           ) : (
             <>
+              <section className="mb-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">审批状态</h3>
+                  <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
+                  {detail?.status === "rejected" ? (
+                    <span className="text-[11px] text-rose-600">
+                      退回原因：{lastRejectReason || "未填写"}
+                    </span>
+                  ) : null}
+                  {!detail ? <span className={meta}>保存合同后可提交审批</span> : null}
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {canSubmitApproval ? (
+                      <button
+                        type="button"
+                        className={btnBlue}
+                        disabled={approvalPending || pending}
+                        onClick={submitApproval}
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        提交审批
+                      </button>
+                    ) : null}
+                    {canDecideApproval ? (
+                      <>
+                        <button
+                          type="button"
+                          className={btnBlue}
+                          disabled={approvalPending || pending}
+                          onClick={() => decide("approve")}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          通过
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-4 py-2 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-40"
+                          disabled={approvalPending || pending}
+                          onClick={openReject}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          退回
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                {detail ? (
+                  <div className="px-4 py-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                      审批记录
+                    </p>
+                    {approvalLogs.length === 0 ? (
+                      <p className="mt-1 text-[12px] text-zinc-400">还没有审批记录。</p>
+                    ) : (
+                      <ul className="mt-2 space-y-2">
+                        {approvalLogs.map((log) => (
+                          <li key={log.id} className="text-[12px] text-zinc-700">
+                            <span className="font-medium text-zinc-900">{log.actionLabel}</span>
+                            {log.actorName ? ` · ${log.actorName}` : ""}
+                            <span className="text-zinc-400"> · {formatDateTime(log.createdAt)}</span>
+                            {log.note ? (
+                              <p className="mt-0.5 text-[11px] text-zinc-500">{log.note}</p>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+
+              <section className="mb-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">公司抬头 / 对外信纸</h3>
+                  <span className={meta}>保存时固化到本单据快照 · 历史合同不受抬头库后续修改影响</span>
+                </div>
+                <div className="grid gap-3 px-3.5 py-3.5 xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
+                  <div>
+                    <label className="block">
+                      <span className={fieldLabel}>公司抬头</span>
+                      <Select
+                        field
+                        className="w-full"
+                        value={header.letterheadId}
+                        onValueChange={(value) => setHeader((current) => ({ ...current, letterheadId: value }))}
+                        disabled={readonly || letterheadLoading}
+                        options={letterheadSelectOptions}
+                      />
+                    </label>
+                    <label className="mt-3 block">
+                      <span className={fieldLabel}>对外联系方式</span>
+                      {currentUserLevel === "L1" ? (
+                        <input
+                          className={`${input} mb-2`}
+                          placeholder="按姓名 / 邮箱检索成员"
+                          value={contactKeyword}
+                          onChange={(event) => setContactKeyword(event.target.value)}
+                          disabled={readonly}
+                        />
+                      ) : null}
+                      <Select
+                        field
+                        className="w-full"
+                        value={header.contactUserId}
+                        onValueChange={(value) =>
+                          setHeader((current) => ({ ...current, contactUserId: value }))
+                        }
+                        disabled={readonly || contactMembers.length === 0}
+                        options={contactSelectOptions}
+                      />
+                    </label>
+                    {selectedContact ? (
+                      <p className={`${meta} mt-2 leading-relaxed`}>
+                        带出邮箱与电话：{selectedContact.email || "未配置邮箱"} ·{" "}
+                        {selectedContact.phone || "未配置电话"}
+                      </p>
+                    ) : (
+                      <p className={`${meta} mt-2 leading-relaxed text-amber-600`}>
+                        还没有可选的对外联系方式，请先在员工管理维护在岗成员。
+                      </p>
+                    )}
+                    <p className={`${meta} mt-2 leading-relaxed`}>
+                      仅固化到本合同快照，不修改公司抬头与员工主档。
+                    </p>
+                    <p className={`${meta} mt-1 leading-relaxed`}>
+                      {currentUserLevel === "L1"
+                        ? "L1 可选择当前租户全部在岗成员。"
+                        : currentUserLevel === "L2"
+                          ? "L2 可选择本人或同部门的 L3 成员。"
+                          : "L3 仅可选择本人。"}
+                    </p>
+                    <p className={`${meta} mt-2 leading-relaxed`}>
+                      页面预览、导出 PDF / Excel 与邮件附件使用同一份抬头与联系方式；未选择时按当前默认抬头兜底。
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    {previewLetterhead ? (
+                      <div className="rounded-xl border border-black/[0.06] bg-white p-4">
+                        <div className="flex items-start gap-3">
+                          {previewLetterhead.logoKey ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={`/api/crm/quotes/letterhead-logo?key=${encodeURIComponent(previewLetterhead.logoKey)}`}
+                              alt=""
+                              className="h-10 w-10 shrink-0 rounded-lg object-contain"
+                            />
+                          ) : null}
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-zinc-900">
+                              {previewLetterhead.companyName || previewLetterhead.name || "未填写公司名称"}
+                            </p>
+                            {previewLetterhead.address ? (
+                              <p className="mt-0.5 text-[11px] text-zinc-500">{previewLetterhead.address}</p>
+                            ) : null}
+                            {previewLetterhead.website ? (
+                              <p className="mt-0.5 text-[11px] text-zinc-500">{previewLetterhead.website}</p>
+                            ) : null}
+                            {previewContact.contactName ||
+                            previewContact.contactPhone ||
+                            previewContact.contactEmail ? (
+                              <p className="mt-0.5 text-[11px] text-zinc-500">
+                                {[
+                                  previewContact.contactName ? `Contact: ${previewContact.contactName}` : "",
+                                  previewContact.contactPhone ? `Tel: ${previewContact.contactPhone}` : "",
+                                  previewContact.contactEmail ? `Email: ${previewContact.contactEmail}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join("   ")}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <p className="mt-3 border-t border-black/[0.05] pt-2 text-[11px] text-zinc-400">
+                          对外信纸抬头预览：仅展示抬头与联系方式，成本、利润率等内部字段不会出现在对外单据上。
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="rounded-xl bg-amber-50 px-4 py-3 text-[12px] text-amber-700">
+                        还没有可用的公司抬头，请先在组织架构-企业设置配置。
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className="overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">合同基本信息与贸易条款</h3>
+                  <span className={meta}>录单信息 · 金额与明细为签约快照</span>
+                </div>
+                <div className="px-4 py-4">
               <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
                 <label>
                   <span className={fieldLabel}>合同号</span>
@@ -1100,22 +1674,53 @@ export function ContractEditorDrawer({
                 </label>
                 <label>
                   <span className={fieldLabel}>装运口岸</span>
-                  <input
-                    className={input}
-                    maxLength={120}
-                    disabled={readonly}
-                    value={header.portLoading}
-                    onChange={(event) => setHeader((current) => ({ ...current, portLoading: event.target.value }))}
-                  />
+                  {options.dictionaries.portLoading.length > SEARCHABLE_DICTIONARY_MIN ? (
+                    <SearchableSelect
+                      className="w-full"
+                      ariaLabel="装运口岸"
+                      placeholder="搜索或选择装运口岸"
+                      searchPlaceholder="搜索装运口岸"
+                      emptyOptionsText="暂无装运口岸，请先在 CRM 设置-自定义选项-报价合同管理 中维护"
+                      value={header.portLoading}
+                      onValueChange={(value) =>
+                        setHeader((current) => ({ ...current, portLoading: value }))
+                      }
+                      options={options.dictionaries.portLoading}
+                      disabled={readonly}
+                    />
+                  ) : (
+                    <Select
+                      field
+                      className="w-full"
+                      disabled={readonly}
+                      value={header.portLoading}
+                      onValueChange={(value) =>
+                        setHeader((current) => ({ ...current, portLoading: value }))
+                      }
+                      options={[
+                        ...(header.portLoading &&
+                        !options.dictionaries.portLoading.some(
+                          (option) => option.value === header.portLoading,
+                        )
+                          ? [{ value: header.portLoading, label: `${header.portLoading}（历史值）` }]
+                          : []),
+                        ...options.dictionaries.portLoading,
+                      ]}
+                    />
+                  )}
                 </label>
                 <label>
                   <span className={fieldLabel}>目的口岸</span>
-                  <input
-                    className={input}
+                  <ComboInput
+                    value={header.portDestination}
+                    onValueChange={(value) =>
+                      setHeader((current) => ({ ...current, portDestination: value }))
+                    }
+                    options={options.dictionaries.portDestination}
+                    ariaLabel="目的口岸"
+                    placeholder="选择或输入目的口岸"
                     maxLength={120}
                     disabled={readonly}
-                    value={header.portDestination}
-                    onChange={(event) => setHeader((current) => ({ ...current, portDestination: event.target.value }))}
                   />
                 </label>
                 <label>
@@ -1193,12 +1798,16 @@ export function ContractEditorDrawer({
                 </label>
                 <label>
                   <span className={fieldLabel}>付款方式</span>
-                  <input
-                    className={input}
+                  <ComboInput
+                    value={header.paymentTerm}
+                    onValueChange={(value) =>
+                      setHeader((current) => ({ ...current, paymentTerm: value }))
+                    }
+                    options={options.dictionaries.paymentTerm}
+                    ariaLabel="付款方式"
+                    placeholder="选择或输入付款方式"
                     maxLength={120}
                     disabled={readonly}
-                    value={header.paymentTerm}
-                    onChange={(event) => setHeader((current) => ({ ...current, paymentTerm: event.target.value }))}
                   />
                 </label>
                 <label>
@@ -1306,38 +1915,13 @@ export function ContractEditorDrawer({
                   />
                 </label>
               </div>
+                </div>
+              </section>
 
-              <div className="mt-5 flex flex-wrap items-center gap-1.5 border-b border-black/[0.06] pb-2">
-                {[
-                  { key: "items", label: "产品明细" },
-                  { key: "display", label: "显示信息" },
-                  { key: "terms", label: "合同条款" },
-                  { key: "plans", label: "合同计划" },
-                  { key: "paymentPlans", label: "收款计划" },
-                  { key: "other", label: "其它" },
-                  { key: "docs", label: "相关文件" },
-                  { key: "shipments", label: "出货记录" },
-                ].map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => setTab(item.key as typeof tab)}
-                    className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                      tab === item.key
-                        ? "bg-apple-blue-soft text-apple-blue"
-                        : "text-zinc-500 hover:bg-apple-canvas hover:text-zinc-800"
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              {tab === "items" ? (
-                <>
-              <div className="mt-5 flex flex-wrap items-center gap-2">
-                <h3 className="text-[13px] font-semibold text-zinc-900">产品明细</h3>
-                <span className={meta}>{items.length} 行</span>
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">产品明细</h3>
+                  <span className={meta}>{items.length} 行</span>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1408,9 +1992,9 @@ export function ContractEditorDrawer({
                     包装与扩展列
                   </label>
                 </div>
-              </div>
-
-              <div className="mt-2 overflow-x-auto rounded-xl border border-black/[0.06]">
+                </div>
+                <div className="px-4 py-4">
+              <div className="overflow-x-auto rounded-xl border border-black/[0.06]">
                 <table className="w-full min-w-[1800px] table-fixed border-collapse">
                   <thead>
                     <tr>
@@ -1619,11 +2203,16 @@ export function ContractEditorDrawer({
                   </span>
                 </span>
               </div>
-                </>
-              ) : null}
+                </div>
+              </section>
 
-              {tab === "display" ? (
-                <div className="mt-4 grid gap-3.5 md:grid-cols-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">显示信息</h3>
+                  <span className={meta}>收货人、唛头等对外展示字段</span>
+                </div>
+                <div className="px-4 py-4">
+                <div className="grid gap-3.5 md:grid-cols-2">
                   {[
                     { key: "consignee", label: "收货人" },
                     { key: "notifyParty", label: "通知人" },
@@ -1646,10 +2235,16 @@ export function ContractEditorDrawer({
                     </label>
                   ))}
                 </div>
-              ) : null}
+                </div>
+              </section>
 
-              {tab === "terms" ? (
-                <div className="mt-4 grid gap-3.5 md:grid-cols-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">合同条款</h3>
+                  <span className={meta}>质量、包装、保险、检验、不可抗力与仲裁</span>
+                </div>
+                <div className="px-4 py-4">
+                <div className="grid gap-3.5 md:grid-cols-2">
                   {[
                     { key: "quality", label: "质量条款" },
                     { key: "packing", label: "包装条款" },
@@ -1672,11 +2267,11 @@ export function ContractEditorDrawer({
                     </label>
                   ))}
                 </div>
-              ) : null}
+                </div>
+              </section>
 
-              {tab === "plans" ? (
-                <div className="mt-4">
-                  <div className="flex flex-wrap items-center gap-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                     <h3 className="text-[13px] font-semibold text-zinc-900">合同计划</h3>
                     <span className={meta}>{milestones.length} 条</span>
                     <div className="ml-auto flex items-center gap-2">
@@ -1698,8 +2293,9 @@ export function ContractEditorDrawer({
                         {pending ? "保存中…" : "保存计划"}
                       </button>
                     </div>
-                  </div>
-                  <div className="mt-2 overflow-x-auto rounded-xl border border-black/[0.06]">
+                </div>
+                <div className="px-4 py-4">
+                  <div className="overflow-x-auto rounded-xl border border-black/[0.06]">
                     <table className="w-full min-w-[860px] table-fixed border-collapse text-[12px]">
                       <thead>
                         <tr className="bg-apple-canvas text-left text-zinc-500">
@@ -1815,11 +2411,10 @@ export function ContractEditorDrawer({
                     </table>
                   </div>
                 </div>
-              ) : null}
+              </section>
 
-              {tab === "paymentPlans" ? (
-                <div className="mt-4">
-                  <div className="flex flex-wrap items-center gap-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                     <h3 className="text-[13px] font-semibold text-zinc-900">收款计划</h3>
                     <span className={meta}>{paymentPlans.length} 条</span>
                     <div className="ml-auto flex items-center gap-2">
@@ -1841,8 +2436,9 @@ export function ContractEditorDrawer({
                         {pending ? "保存中…" : "保存收款计划"}
                       </button>
                     </div>
-                  </div>
-                  <div className="mt-2 overflow-x-auto rounded-xl border border-black/[0.06]">
+                </div>
+                <div className="px-4 py-4">
+                  <div className="overflow-x-auto rounded-xl border border-black/[0.06]">
                     <table className="w-full min-w-[980px] table-fixed border-collapse text-[12px]">
                       <thead>
                         <tr className="bg-apple-canvas text-left text-zinc-500">
@@ -1969,10 +2565,15 @@ export function ContractEditorDrawer({
                     </table>
                   </div>
                 </div>
-              ) : null}
+              </section>
 
-              {tab === "other" ? (
-                <div className="mt-4 grid gap-3.5 md:grid-cols-2">
+              <section className="mt-4 overflow-hidden rounded-2xl border border-black/[0.06] bg-white shadow-card">
+                <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
+                  <h3 className="text-[13px] font-semibold text-zinc-900">其它</h3>
+                  <span className={meta}>内部备注、样品、生产与报关安排</span>
+                </div>
+                <div className="px-4 py-4">
+                <div className="grid gap-3.5 md:grid-cols-2">
                   {[
                     { key: "internalNote", label: "内部备注" },
                     { key: "sampleNote", label: "样品与打样" },
@@ -1993,11 +2594,11 @@ export function ContractEditorDrawer({
                     </label>
                   ))}
                 </div>
-              ) : null}
+                </div>
+              </section>
 
-              {detail && tab === "docs" ? (
-                <>
-                  <section className="mt-3 rounded-2xl border border-black/[0.06]">
+              {detail ? (
+                  <section className="mt-4 rounded-2xl border border-black/[0.06] bg-white shadow-card">
                     <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                       <Paperclip className="h-3.5 w-3.5 text-zinc-400" />
                       <h3 className="text-[13px] font-semibold text-zinc-900">相关文件</h3>
@@ -2060,12 +2661,10 @@ export function ContractEditorDrawer({
                       </ul>
                     )}
                   </section>
-                </>
               ) : null}
 
-              {detail && tab === "shipments" ? (
-                <>
-                  <section className="mt-3 rounded-2xl border border-black/[0.06]">
+              {detail ? (
+                  <section className="mt-4 rounded-2xl border border-black/[0.06] bg-white shadow-card">
                     <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                       <PackageCheck className="h-3.5 w-3.5 text-zinc-400" />
                       <h3 className="text-[13px] font-semibold text-zinc-900">出货记录</h3>
@@ -2108,7 +2707,6 @@ export function ContractEditorDrawer({
                       </ul>
                     )}
                   </section>
-                </>
               ) : null}
 
               {notice ? (

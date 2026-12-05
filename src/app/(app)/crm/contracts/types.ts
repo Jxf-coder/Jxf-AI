@@ -20,9 +20,66 @@ export interface ContractMemberOption {
   departmentName: string;
 }
 
+/** 自定义选项下拉项：value 为落库值，label 为展示名 */
+export interface ContractDictionaryOption {
+  value: string;
+  label: string;
+}
+
 export interface ContractFormOptions {
   accounts: ContractAccountOption[];
   members: ContractMemberOption[];
+  /** 装运口岸 / 目的口岸 / 付款方式取自 CRM 自定义选项 */
+  dictionaries: {
+    portLoading: ContractDictionaryOption[];
+    portDestination: ContractDictionaryOption[];
+    paymentTerm: ContractDictionaryOption[];
+  };
+}
+
+/** 合同可选的公司抬头（与报价单共用 company_letterheads） */
+export interface ContractLetterheadOption {
+  id: string;
+  name: string;
+  companyName: string;
+  address: string;
+  website: string;
+  isDefault: boolean;
+  status: string;
+  logoKey: string | null;
+  logoMime: string | null;
+}
+
+export interface ContractLetterheadOptions {
+  letterheads: ContractLetterheadOption[];
+  defaultId: string | null;
+}
+
+/** 保存时固化到合同的抬头快照 */
+export interface ContractLetterheadSnapshot {
+  letterheadId: string;
+  name: string;
+  companyName: string;
+  address: string;
+  website: string;
+  logoKey: string | null;
+  logoMime: string | null;
+  capturedAt: string;
+  /** 对外联系方式：选中的成员及其邮箱 / 电话，只固化到本合同 */
+  contactUserId: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+}
+
+/** 合同「对外联系方式」候选成员（按等级与部门收敛） */
+export interface ContractLetterheadContactOption {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  departmentName: string;
+  level: string;
 }
 
 export interface ContractProductOption {
@@ -119,6 +176,7 @@ export interface ContractDetail {
   otherInfo: Record<string, string>;
   approvalRequired: boolean;
   executionStatus: string;
+  letterhead: ContractLetterheadSnapshot | null;
   items: ContractDetailItem[];
   documents: ContractDocumentItem[];
   shipments: ContractShipment[];
@@ -193,6 +251,9 @@ export interface ContractAuditItem {
   action: string;
   actionLabel: string;
   actorName: string;
+  fromStatus: string;
+  toStatus: string;
+  note: string;
   createdAt: string;
 }
 
