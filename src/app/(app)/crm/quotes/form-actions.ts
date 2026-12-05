@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
+import { crmCurrencyValue } from "@/lib/crm/dictionary";
 import {
   getDefaultCompanyLetterhead,
   listCompanyLetterheads,
@@ -139,6 +140,30 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
       [context.tenantId],
     );
 
+    const dictionaries = await client.query<{ dict_type: string; label: string }>(
+      `select dict_type, label
+         from trade_dictionaries
+        where tenant_id = $1 and enabled
+          and dict_type in ('currency', 'price_term', 'payment_term', 'port_of_loading', 'port_of_discharge')
+        order by dict_type, sort, code`,
+      [context.tenantId],
+    );
+    const labels = (type: string) =>
+      dictionaries.rows
+        .filter((row) => row.dict_type === type)
+        .map((row) => ({ value: row.label, label: row.label }));
+    // 币种显示名可带中文（USD 美元），单据落库只要 3 位代码，按 value 去重
+    const currency = [
+      ...new Map(
+        dictionaries.rows
+          .filter((row) => row.dict_type === "currency")
+          .map((row) => {
+            const value = crmCurrencyValue(row.label);
+            return [value, { value, label: row.label }] as const;
+          }),
+      ).values(),
+    ];
+
     return {
       accounts: accounts.rows.map((row) => ({
         id: row.id,
@@ -152,6 +177,13 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
         name: row.name,
         departmentName: row.department_name,
       })),
+      dictionaries: {
+        currency,
+        priceTerm: labels("price_term"),
+        paymentTerm: labels("payment_term"),
+        portLoading: labels("port_of_loading"),
+        portDestination: labels("port_of_discharge"),
+      },
     } satisfies QuoteFormOptions;
   });
 }

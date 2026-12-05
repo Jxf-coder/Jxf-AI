@@ -28,6 +28,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
 import { Pagination } from "@/components/ui/pagination";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Select } from "@/components/ui/select";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { toast } from "@/components/ui/toast";
@@ -229,6 +230,28 @@ export interface ProductFilters {
   status: string;
 }
 
+/** 产品档案下拉项：value 为落库值，label 为展示名 */
+export interface ProductDictionaryOption {
+  value: string;
+  label: string;
+  /** 字典编码（如 pd_bd118） */
+  code?: string;
+  /** 去掉类型别名后的业务编号（如 bd118），产品与产品名称靠它配对 */
+  pairKey?: string;
+}
+
+/** 产品档案八个字段的字典选项（CRM 设置-自定义选项-产品管理） */
+export interface ProductDictionaries {
+  product: ProductDictionaryOption[];
+  productName: ProductDictionaryOption[];
+  productSpec: ProductDictionaryOption[];
+  priceUnit: ProductDictionaryOption[];
+  packaging: ProductDictionaryOption[];
+  packUnit: ProductDictionaryOption[];
+  currency: ProductDictionaryOption[];
+  hsCode: ProductDictionaryOption[];
+}
+
 interface FormState {
   code: string;
   name: string;
@@ -261,7 +284,7 @@ const EMPTY_FORM: FormState = {
   nameCn: "",
   specCn: "",
   categoryId: "",
-  unit: "Piece",
+  unit: "",
   packaging: "",
   packUnit: "",
   packQty: "",
@@ -281,23 +304,8 @@ const EMPTY_FORM: FormState = {
   minMargin: "",
 };
 
-const CURRENCY_OPTIONS = [
-  { value: "USD", label: "USD 美元" },
-  { value: "CNY", label: "CNY 人民币" },
-  { value: "EUR", label: "EUR 欧元" },
-  { value: "GBP", label: "GBP 英镑" },
-  { value: "JPY", label: "JPY 日元" },
-];
-
-const UNIT_OPTIONS = [
-  { value: "Piece", label: "Piece 件" },
-  { value: "Set", label: "Set 套" },
-  { value: "Carton", label: "Carton 箱" },
-  { value: "Drum", label: "Drum 桶" },
-  { value: "Bag", label: "Bag 袋" },
-  { value: "Meter", label: "Meter 米" },
-  { value: "Kilogram", label: "Kilogram 千克" },
-];
+/** 字典选项超过该数量才启用可搜索下拉，少量选项用普通下拉即可 */
+const SEARCHABLE_DICTIONARY_MIN = 10;
 
 const STATUS_OPTIONS = [
   { value: "active", label: "启用" },
@@ -403,6 +411,7 @@ export function ProductsClient({
   canPrice,
   canFloor,
   mailAccounts,
+  dictionaries,
 }: {
   products: ProductRow[];
   categories: ProductCategoryNode[];
@@ -414,6 +423,8 @@ export function ProductsClient({
   canPrice: boolean;
   canFloor: boolean;
   mailAccounts: MailAccountOption[];
+  /** 产品档案字段的 CRM 自定义选项 */
+  dictionaries: ProductDictionaries;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -440,6 +451,56 @@ export function ProductsClient({
 
   const editing = editingId ? products.find((row) => row.id === editingId) ?? null : null;
   const canSendMail = mailAccounts.some((account) => account.canSend);
+
+  /** 产品字段下拉：超过 10 项用可搜索下拉，否则普通下拉；历史值保留为可选项 */
+  function renderDictionaryField({
+    value,
+    onChange,
+    options,
+    label,
+    allowEmpty = false,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    options: ProductDictionaryOption[];
+    label: string;
+    allowEmpty?: boolean;
+  }) {
+    if (options.length > SEARCHABLE_DICTIONARY_MIN) {
+      return (
+        <SearchableSelect
+          className="w-full"
+          ariaLabel={label}
+          placeholder={`搜索或选择${label}`}
+          searchPlaceholder={`搜索${label}`}
+          emptyOptionsText={`暂无${label}，请先在 CRM 设置-自定义选项-产品管理 中维护`}
+          emptyOptionLabel={allowEmpty ? "不指定" : undefined}
+          value={value}
+          onValueChange={onChange}
+          options={options}
+          disabled={!canWrite}
+        />
+      );
+    }
+    const history =
+      value && !options.some((option) => option.value === value)
+        ? [{ value, label: `${value}（历史值）` }]
+        : [];
+    return (
+      <Select
+        field
+        className="w-full"
+        disabled={!canWrite}
+        value={value}
+        onValueChange={onChange}
+        options={[
+          ...(allowEmpty ? [{ value: "", label: "不指定" }] : []),
+          ...options,
+          ...history,
+        ]}
+      />
+    );
+  }
 
   const columnState = useProductColumnSettings();
   const tableViewport = useColumnViewport<HTMLDivElement>();
@@ -1320,22 +1381,37 @@ export function ProductsClient({
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <label className="block">
                   <span className={fieldLabel}>产品代码 *</span>
-                  <input
-                    className={input}
-                    value={form.code}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("code", event.target.value)}
-                    placeholder="如 000009"
-                  />
+                  {renderDictionaryField({
+                    value: form.code,
+                    onChange: (value) => {
+                      // 产品与产品名称按同一业务编号配对：选中产品后自动带出对应名称
+                      const pairKey = dictionaries.product.find(
+                        (option) => option.value === value,
+                      )?.pairKey;
+                      const matchedName = pairKey
+                        ? dictionaries.productName.find((option) => option.pairKey === pairKey)
+                        : undefined;
+                      setForm((current) => ({
+                        ...current,
+                        code: value,
+                        ...(matchedName ? { name: matchedName.value } : {}),
+                      }));
+                    },
+                    options: dictionaries.product,
+                    label: "产品",
+                  })}
+                  <span className="mt-1 block text-[11px] leading-4 text-zinc-400">
+                    选择后自动带出同编号的产品名称；新增选项时两者编码后缀一致即可关联
+                  </span>
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>产品名称 *</span>
-                  <input
-                    className={input}
-                    value={form.name}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("name", event.target.value)}
-                  />
+                  {renderDictionaryField({
+                    value: form.name,
+                    onChange: (value) => patch("name", value),
+                    options: dictionaries.productName,
+                    label: "产品名称",
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>中文简称</span>
@@ -1347,13 +1423,14 @@ export function ProductsClient({
                   />
                 </label>
                 <label className="block">
-                  <span className={fieldLabel}>中文规格</span>
-                  <input
-                    className={input}
-                    value={form.specCn}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("specCn", event.target.value)}
-                  />
+                  <span className={fieldLabel}>规格</span>
+                  {renderDictionaryField({
+                    value: form.specCn,
+                    onChange: (value) => patch("specCn", value),
+                    options: dictionaries.productSpec,
+                    label: "规格",
+                    allowEmpty: true,
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>产品类别</span>
@@ -1373,33 +1450,33 @@ export function ProductsClient({
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>计价单位</span>
-                  <Select
-                    field
-                    value={form.unit}
-                    disabled={!canWrite}
-                    onValueChange={(value) => patch("unit", value)}
-                    options={UNIT_OPTIONS}
-                  />
+                  {renderDictionaryField({
+                    value: form.unit,
+                    onChange: (value) => patch("unit", value),
+                    options: dictionaries.priceUnit,
+                    label: "计价单位",
+                    allowEmpty: true,
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>包装方式</span>
-                  <input
-                    className={input}
-                    value={form.packaging}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("packaging", event.target.value)}
-                    placeholder="如 纸箱 / 托盘"
-                  />
+                  {renderDictionaryField({
+                    value: form.packaging,
+                    onChange: (value) => patch("packaging", value),
+                    options: dictionaries.packaging,
+                    label: "包装方式",
+                    allowEmpty: true,
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>包装单位</span>
-                  <input
-                    className={input}
-                    value={form.packUnit}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("packUnit", event.target.value)}
-                    placeholder="如 Carton"
-                  />
+                  {renderDictionaryField({
+                    value: form.packUnit,
+                    onChange: (value) => patch("packUnit", value),
+                    options: dictionaries.packUnit,
+                    label: "包装单位",
+                    allowEmpty: true,
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>包装数量</span>
@@ -1427,13 +1504,12 @@ export function ProductsClient({
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>币种</span>
-                  <Select
-                    field
-                    value={form.currency}
-                    disabled={!canWrite}
-                    onValueChange={(value) => patch("currency", value)}
-                    options={CURRENCY_OPTIONS}
-                  />
+                  {renderDictionaryField({
+                    value: form.currency,
+                    onChange: (value) => patch("currency", value),
+                    options: dictionaries.currency,
+                    label: "币种",
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>产品重量</span>
@@ -1473,12 +1549,13 @@ export function ProductsClient({
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>海关代码</span>
-                  <input
-                    className={input}
-                    value={form.hsCode}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("hsCode", event.target.value)}
-                  />
+                  {renderDictionaryField({
+                    value: form.hsCode,
+                    onChange: (value) => patch("hsCode", value),
+                    options: dictionaries.hsCode,
+                    label: "海关代码",
+                    allowEmpty: true,
+                  })}
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>产品状态</span>

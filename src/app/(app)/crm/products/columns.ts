@@ -101,7 +101,7 @@ export const PRODUCT_QUERY_COLUMNS: ColumnDef<ProductQueryColumnKey>[] = [
   { key: "image", label: "产品图片", width: 80, minWidth: 56, maxWidth: 140 },
   { key: "code", label: "产品代码", width: 110, minWidth: 80, maxWidth: 240, required: true },
   { key: "name", label: "产品名称", width: 220, minWidth: 140, maxWidth: 420, required: true },
-  { key: "specCn", label: "中文规格", width: 160, minWidth: 90, maxWidth: 360 },
+  { key: "specCn", label: "规格", width: 160, minWidth: 90, maxWidth: 360 },
   { key: "categoryName", label: "类别", width: 130, minWidth: 90, maxWidth: 300 },
   { key: "packaging", label: "包装方式", width: 120, minWidth: 80, maxWidth: 300 },
   { key: "packUnit", label: "包装单位", width: 100, minWidth: 70, maxWidth: 220 },

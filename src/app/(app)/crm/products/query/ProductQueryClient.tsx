@@ -248,7 +248,7 @@ export function ProductQueryClient({
             <input name="code" defaultValue={filters.code} className={input} />
           </label>
           <label className="block min-w-0">
-            <span className={fieldLabel}>中文规格</span>
+            <span className={fieldLabel}>规格</span>
             <input name="spec" defaultValue={filters.spec} className={input} />
           </label>
           <label className="block min-w-0">
@@ -433,7 +433,7 @@ export function ProductQueryClient({
                 {[
                   { label: "产品名称", value: preview.name },
                   { label: "中文简称", value: preview.nameCn },
-                  { label: "中文规格", value: preview.specCn },
+                  { label: "规格", value: preview.specCn },
                   { label: "计价单位", value: preview.unit },
                   { label: "包装方式", value: preview.packaging },
                   { label: "包装单位", value: preview.packUnit },

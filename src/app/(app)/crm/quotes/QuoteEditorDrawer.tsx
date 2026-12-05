@@ -23,9 +23,11 @@ import {
   XCircle,
 } from "lucide-react";
 
+import { ComboInput } from "@/components/ui/combo-input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer } from "@/components/ui/drawer";
 import { Modal } from "@/components/ui/modal";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SkeletonGroup } from "@/components/ui/skeleton";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
@@ -61,6 +63,7 @@ import type {
   QuoteContactOption,
   QuoteCustomerInfo,
   QuoteDetail,
+  QuoteDictionaryOption,
   QuoteDocumentItem,
   QuoteFormOptions,
   QuoteLetterheadOption,
@@ -68,8 +71,18 @@ import type {
 } from "./types";
 import { collectOutwardChineseIssues, outwardChineseMessage } from "@/lib/crm/outward-text";
 
-const CURRENCY_OPTIONS = ["USD", "EUR", "CNY", "GBP", "JPY", "AUD", "CAD", "HKD"];
-const PRICE_TERM_OPTIONS = ["FOB", "CIF", "CFR", "EXW", "FCA", "DDP", "DAP"];
+/** 字典选项超过该数量才启用可搜索下拉，少量选项用普通下拉即可 */
+const SEARCHABLE_DICTIONARY_MIN = 10;
+
+/** 选项未加载完成时的空字典，避免每个下拉各自判空 */
+const EMPTY_DICTIONARIES: QuoteFormOptions["dictionaries"] = {
+  currency: [],
+  priceTerm: [],
+  paymentTerm: [],
+  portLoading: [],
+  portDestination: [],
+};
+
 const EVIDENCE_LABEL: Record<string, string> = {
   email: "客户邮件回复",
   signed: "客户签字 / 盖章回传",
@@ -368,7 +381,11 @@ export function QuoteEditorDrawer({
   const [notice, setNotice] = useState("");
   const [header, setHeader] = useState<HeaderState>(emptyHeader);
   const [items, setItems] = useState<EditableItem[]>([emptyItem()]);
-  const [options, setOptions] = useState<QuoteFormOptions>({ accounts: [], members: [] });
+  const [options, setOptions] = useState<QuoteFormOptions>({
+    accounts: [],
+    members: [],
+    dictionaries: EMPTY_DICTIONARIES,
+  });
   const [contacts, setContacts] = useState<QuoteContactOption[]>([]);
   const [showExtra, setShowExtra] = useState(false);
   const [productPickerOpen, setProductPickerOpen] = useState(false);
@@ -996,9 +1013,64 @@ export function QuoteEditorDrawer({
     "ui-control ui-control-sm ui-control-inline h-auto w-full py-1";
   const outwardErrorField =
     "!border-rose-400 !bg-rose-50/60 ring-2 ring-rose-300/60 focus:!border-rose-500 focus:ring-rose-300/70";
+  /** 可搜索下拉没有 input 可挂错误类，改为覆盖内部触发按钮的描边与底色 */
+  const outwardErrorSelect = "[&_button]:!border-rose-400 [&_button]:!bg-rose-50/60";
   const outwardErrorCell = "!bg-rose-50/70 ring-1 ring-inset ring-rose-400";
   const th =
     "whitespace-nowrap border-b border-black/[0.06] bg-white px-2 py-2 text-left text-[11px] font-semibold text-zinc-500";
+
+  /** 字典下拉：超过 10 个选项才用可搜索下拉，否则普通下拉；历史值保留为可选项 */
+  function renderDictionaryField({
+    value,
+    onChange,
+    options,
+    label,
+    emptyText,
+    allowEmpty = false,
+    invalidKey,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    options: QuoteDictionaryOption[];
+    label: string;
+    emptyText: string;
+    allowEmpty?: boolean;
+    invalidKey?: string;
+  }) {
+    const invalid = invalidKey ? hasOutwardIssue(invalidKey) : false;
+    if (options.length > SEARCHABLE_DICTIONARY_MIN) {
+      return (
+        <SearchableSelect
+          className={`w-full ${invalid ? outwardErrorSelect : ""}`}
+          ariaLabel={label}
+          placeholder={`搜索或选择${label}`}
+          searchPlaceholder={`搜索${label}`}
+          emptyOptionsText={emptyText}
+          emptyOptionLabel={allowEmpty ? "不指定" : undefined}
+          value={value}
+          onValueChange={onChange}
+          options={options}
+        />
+      );
+    }
+    const history =
+      value && !options.some((option) => option.value === value)
+        ? [{ value, label: `${value}（历史值）` }]
+        : [];
+    return (
+      <Select
+        field
+        className={`w-full ${invalid ? outwardErrorField : ""}`}
+        value={value}
+        onValueChange={onChange}
+        options={[
+          ...(allowEmpty ? [{ value: "", label: "不指定" }] : []),
+          ...options,
+          ...history,
+        ]}
+      />
+    );
+  }
 
   // 审批状态与可用入口（服务端仍会再次校验身份与等级）
   const approvalStatus = detail?.approvalStatus ?? "draft";
@@ -1715,18 +1787,13 @@ export function QuoteEditorDrawer({
                 </label>
                 <label>
                   <span className={fieldLabel}>币种</span>
-                  <Select
-                    field
-                    className="w-full"
-                    value={header.currency}
-                    onValueChange={(value) =>
-                      setHeader((current) => ({ ...current, currency: value }))
-                    }
-                    options={CURRENCY_OPTIONS.map((currency) => ({
-                      value: currency,
-                      label: currency,
-                    }))}
-                  />
+                  {renderDictionaryField({
+                    value: header.currency,
+                    onChange: (value) => setHeader((current) => ({ ...current, currency: value })),
+                    options: options.dictionaries.currency,
+                    label: "币种",
+                    emptyText: "暂无币种选项，请先在 CRM 设置-自定义选项-产品管理 中维护",
+                  })}
                 </label>
                 <label>
                   <span className={fieldLabel}>汇率（折人民币）</span>
@@ -1761,19 +1828,16 @@ export function QuoteEditorDrawer({
                   <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-4">
                     <label>
                       <span className={fieldLabel}>价格条款</span>
-                  <Select
-                    field
-                    className="w-full"
-                    value={header.priceTerm}
-                    onValueChange={(value) =>
-                      setHeader((current) => ({ ...current, priceTerm: value }))
-                    }
-                    options={[
-                      { value: "", label: "不指定" },
-                      ...PRICE_TERM_OPTIONS.map((term) => ({ value: term, label: term })),
-                    ]}
-                  />
-                </label>
+                      {renderDictionaryField({
+                        value: header.priceTerm,
+                        onChange: (value) =>
+                          setHeader((current) => ({ ...current, priceTerm: value })),
+                        options: options.dictionaries.priceTerm,
+                        label: "价格条款",
+                        emptyText: "暂无价格条款，请先在 CRM 设置-自定义选项-报价合同管理 中维护",
+                        allowEmpty: true,
+                      })}
+                    </label>
                 <label>
                   <span className={fieldLabel}>价格条款说明（英文）</span>
                   <input
@@ -1791,47 +1855,45 @@ export function QuoteEditorDrawer({
                 </label>
                 <label>
                   <span className={fieldLabel}>付款方式（英文）</span>
-                  <input
-                    className={`${input} ${
-                      hasOutwardIssue("header:paymentTerm") ? outwardErrorField : ""
-                    }`}
-                    data-outward-field="header:paymentTerm"
-                    maxLength={120}
-                    placeholder="e.g. 30% T/T in advance"
+                  <ComboInput
                     value={header.paymentTerm}
-                    onChange={(event) =>
-                      setHeader((current) => ({ ...current, paymentTerm: event.target.value }))
+                    onValueChange={(value) =>
+                      setHeader((current) => ({ ...current, paymentTerm: value }))
                     }
+                    options={options.dictionaries.paymentTerm}
+                    ariaLabel="付款方式"
+                    placeholder="选择或输入付款方式"
+                    maxLength={120}
+                    invalid={hasOutwardIssue("header:paymentTerm")}
+                    outwardField="header:paymentTerm"
                   />
                 </label>
                 <label>
                   <span className={fieldLabel}>起运港（英文）</span>
-                  <input
-                    className={`${input} ${
-                      hasOutwardIssue("header:portLoading") ? outwardErrorField : ""
-                    }`}
-                    data-outward-field="header:portLoading"
-                    maxLength={120}
-                    placeholder="e.g. Ningbo, China"
-                    value={header.portLoading}
-                    onChange={(event) =>
-                      setHeader((current) => ({ ...current, portLoading: event.target.value }))
-                    }
-                  />
+                  {renderDictionaryField({
+                    value: header.portLoading,
+                    onChange: (value) =>
+                      setHeader((current) => ({ ...current, portLoading: value })),
+                    options: options.dictionaries.portLoading,
+                    label: "起运港",
+                    emptyText: "暂无起运港，请先在 CRM 设置-自定义选项-报价合同管理 中维护",
+                    allowEmpty: true,
+                    invalidKey: "header:portLoading",
+                  })}
                 </label>
                 <label>
                   <span className={fieldLabel}>目的港（英文）</span>
-                  <input
-                    className={`${input} ${
-                      hasOutwardIssue("header:portDestination") ? outwardErrorField : ""
-                    }`}
-                    data-outward-field="header:portDestination"
-                    maxLength={120}
-                    placeholder="e.g. Hamburg, Germany"
+                  <ComboInput
                     value={header.portDestination}
-                    onChange={(event) =>
-                      setHeader((current) => ({ ...current, portDestination: event.target.value }))
+                    onValueChange={(value) =>
+                      setHeader((current) => ({ ...current, portDestination: value }))
                     }
+                    options={options.dictionaries.portDestination}
+                    ariaLabel="目的港"
+                    placeholder="选择或输入目的港"
+                    maxLength={120}
+                    invalid={hasOutwardIssue("header:portDestination")}
+                    outwardField="header:portDestination"
                   />
                 </label>
                 <label>

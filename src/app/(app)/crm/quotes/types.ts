@@ -23,9 +23,25 @@ export interface QuoteMemberOption {
   departmentName: string;
 }
 
+/** 自定义选项下拉项：value 为落库值，label 为展示名 */
+export interface QuoteDictionaryOption {
+  value: string;
+  label: string;
+}
+
+/** 报价头部的可搜索下拉：币种、价格条款、付款方式、起运港、目的港 */
+export interface QuoteDictionaryOptions {
+  currency: QuoteDictionaryOption[];
+  priceTerm: QuoteDictionaryOption[];
+  paymentTerm: QuoteDictionaryOption[];
+  portLoading: QuoteDictionaryOption[];
+  portDestination: QuoteDictionaryOption[];
+}
+
 export interface QuoteFormOptions {
   accounts: QuoteAccountOption[];
   members: QuoteMemberOption[];
+  dictionaries: QuoteDictionaryOptions;
 }
 
 export interface QuoteProductOption {

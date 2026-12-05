@@ -20,10 +20,12 @@ interface UseComboboxPanelOptions {
  * 只承载交互，不关心值模型：单选（SearchableSelect）与多选（ProductInterestPicker）
  * 各自维护自己的值、过滤与提交格式。
  */
-export function useComboboxPanel({ minWidth = 240 }: UseComboboxPanelOptions = {}) {
+export function useComboboxPanel<T extends HTMLElement = HTMLButtonElement>({
+  minWidth = 240,
+}: UseComboboxPanelOptions = {}) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<ComboboxPanelPosition | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<T | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   function openPanel() {

@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { Alert } from "@/components/ui/alert";
 import { emptyState, pageWrap } from "@/components/knowledge/tokens";
 import { requireSession } from "@/lib/auth/session";
+import { crmCurrencyValue, crmDictionaryPairKey } from "@/lib/crm/dictionary";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
 import { toMailSyncSummary } from "@/lib/mail/summary";
 import { resolveContextPermissions } from "@/lib/permissions/server";
@@ -175,6 +176,36 @@ export default async function CrmProductsPage({
         order by a.created_at`,
       [context.tenantId],
     );
+    // 产品档案下拉取自 CRM 自定义选项（产品管理一组）
+    const dictionaries = await client.query<{ dict_type: string; code: string; label: string }>(
+      `select dict_type, code, label
+         from trade_dictionaries
+        where tenant_id = $1 and enabled
+          and dict_type in ('product', 'product_name', 'product_spec', 'price_unit',
+                            'packaging', 'pack_unit', 'currency', 'hs_code')
+        order by dict_type, sort, code`,
+      [context.tenantId],
+    );
+    const labels = (type: string) =>
+      dictionaries.rows
+        .filter((row) => row.dict_type === type)
+        .map((row) => ({
+          value: row.label,
+          label: row.label,
+          code: row.code,
+          pairKey: crmDictionaryPairKey(row.dict_type, row.code),
+        }));
+    const currencyOptions = [
+      ...new Map(
+        dictionaries.rows
+          .filter((row) => row.dict_type === "currency")
+          .map((row) => {
+            const value = crmCurrencyValue(row.label);
+            return [value, { value, label: row.label }] as const;
+          }),
+      ).values(),
+    ];
+
     return {
       categories: categories.rows,
       mailAccounts: mailAccounts.rows,
@@ -184,6 +215,16 @@ export default async function CrmProductsPage({
       canWrite: permissions.grants.has("trade:product_write"),
       canPrice: permissions.grants.has("trade:price_read"),
       canFloor: permissions.grants.has("trade:floor_price_read"),
+      dictionaries: {
+        product: labels("product"),
+        productName: labels("product_name"),
+        productSpec: labels("product_spec"),
+        priceUnit: labels("price_unit"),
+        packaging: labels("packaging"),
+        packUnit: labels("pack_unit"),
+        currency: currencyOptions,
+        hsCode: labels("hs_code"),
+      },
     };
   });
 
@@ -241,6 +282,7 @@ export default async function CrmProductsPage({
       canWrite={data.canWrite}
       canPrice={data.canPrice}
       canFloor={data.canFloor}
+      dictionaries={data.dictionaries}
       mailAccounts={data.mailAccounts.map((row) => ({
         id: row.id,
         email: row.email,
