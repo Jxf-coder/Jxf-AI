@@ -14,7 +14,6 @@ import {
   badge,
   btnBlue,
   btnGhost,
-  cardHover,
   cardSurface,
   fieldLabel,
   formGrid,
@@ -29,7 +28,7 @@ import {
   segmentedIdle,
 } from "@/components/knowledge/tokens";
 import { toast } from "@/components/ui/toast";
-import { CRM_DICTIONARY_CODE_MAX, CRM_DICTIONARY_TYPES, crmDictionaryCodePrefix } from "@/lib/crm/dictionary";
+import { CRM_DICTIONARY_CODE_MAX, CRM_DICTIONARY_TYPES, CRM_DOCUMENT_DICTIONARY_TYPES, CRM_PRODUCT_DICTIONARY_TYPES, crmDictionaryCodePrefix, crmDictionaryLabel } from "@/lib/crm/dictionary";
 import {
   DEDUP_DOMAIN_MAX_LENGTH,
   normalizeDedupDomain,
@@ -122,6 +121,17 @@ const bentoCard =
 
 /** Bento 网格：items-start 让同一行卡片不被拉齐到最高的一张 */
 const bentoGrid = "mt-3 grid items-start gap-3";
+
+/**
+ * 自定义选项条目：板块内一行一条、固定 46px 高；
+ * 板块最多展示 6 条后纵向滚动（6×46 + 5 条分隔线 = 281px）。
+ */
+const dictRowList = "divide-y divide-black/[0.04]";
+const dictRowScroll = "max-h-[281px] overflow-y-auto";
+const dictRowButton =
+  "group flex h-[46px] w-full items-center gap-3 px-4 text-left transition-colors hover:bg-apple-canvas/70 active:bg-apple-canvas";
+const dictRowChevron =
+  "ml-1 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500";
 
 const sectionHead = "flex flex-wrap items-end justify-between gap-3";
 const sectionTitle = "text-[13px] font-semibold tracking-tight text-zinc-900";
@@ -305,8 +315,21 @@ export function CrmSettingsClient({
       value: type.key,
       label: `${type.label}（${type.key}）`,
     })),
+    ...CRM_PRODUCT_DICTIONARY_TYPES.map((type) => ({
+      value: type.key,
+      label: `${type.label}（${type.key}）`,
+    })),
+    ...CRM_DOCUMENT_DICTIONARY_TYPES.map((type) => ({
+      value: type.key,
+      label: `${type.label}（${type.key}）`,
+    })),
     ...dictTypes
-      .filter((type) => !CRM_DICTIONARY_TYPES.some((item) => item.key === type))
+      .filter(
+        (type) =>
+          !CRM_DICTIONARY_TYPES.some((item) => item.key === type) &&
+          !CRM_PRODUCT_DICTIONARY_TYPES.some((item) => item.key === type) &&
+          !CRM_DOCUMENT_DICTIONARY_TYPES.some((item) => item.key === type),
+      )
       .map((type) => ({ value: type, label: type })),
   ];
 
@@ -320,10 +343,27 @@ export function CrmSettingsClient({
     }
   }
 
+  /** 客户管理板块：5 个客户字典类型，外加历史遗留的未知类型（不丢弃数据） */
+  const customerDictTypes = [
+    ...CRM_DICTIONARY_TYPES.map((type) => type.key),
+    ...[...grouped.keys()].filter(
+      (key) =>
+        !CRM_DICTIONARY_TYPES.some((type) => type.key === key) &&
+        !CRM_PRODUCT_DICTIONARY_TYPES.some((type) => type.key === key) &&
+        !CRM_DOCUMENT_DICTIONARY_TYPES.some((type) => type.key === key),
+    ),
+  ].filter((key) => grouped.has(key));
+  /** 产品管理板块：产品、产品名称、规格等 8 个产品字典类型 */
+  const productDictTypes = CRM_PRODUCT_DICTIONARY_TYPES.map((type) => type.key).filter((key) =>
+    grouped.has(key),
+  );
+  /** 报价合同管理板块：价格条款、付款方式、起运港等 11 个贸易条款字典类型 */
+  const documentDictTypes = CRM_DOCUMENT_DICTIONARY_TYPES.map((type) => type.key).filter((key) =>
+    grouped.has(key),
+  );
+
   const sheetItems = dictSheetType ? (grouped.get(dictSheetType) ?? []) : [];
-  const sheetLabel = dictSheetType
-    ? (CRM_DICTIONARY_TYPES.find((item) => item.key === dictSheetType)?.label ?? dictSheetType)
-    : "";
+  const sheetLabel = dictSheetType ? crmDictionaryLabel(dictSheetType) : "";
   const sheetEnabled = sheetItems.filter((item) => item.enabled).length;
   /** 停用迁移的候选：同类型下其他启用项 */
   const dictMigrateOptions = dictDisableTarget
@@ -553,6 +593,31 @@ export function CrmSettingsClient({
     });
   }
 
+  /** 三个板块共用同一行结构：名称 + 右侧项数/启用数 + 箭头 */
+  function renderDictionaryRows(types: string[]) {
+    return types.map((type) => {
+      const items = grouped.get(type) ?? [];
+      return (
+        <li key={type}>
+          <button
+            type="button"
+            onClick={() => openDictSheet(type)}
+            aria-haspopup="dialog"
+            className={dictRowButton}
+          >
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-900">
+              {crmDictionaryLabel(type)}
+            </span>
+            <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">
+              {items.length} 项 · {items.filter((item) => item.enabled).length} 启用
+            </span>
+            <ChevronRight className={dictRowChevron} />
+          </button>
+        </li>
+      );
+    });
+  }
+
   return (
     <div className="w-full">
         <div className={headerRow}>
@@ -595,63 +660,76 @@ export function CrmSettingsClient({
               <p className={`${meta} mt-2`}>自定义选项是租户级配置，当前账号只有查看权限。</p>
             ) : null}
 
-            {grouped.size === 0 && dedupDomains.length === 0 ? (
-              <p className="mt-3 rounded-2xl border border-dashed border-black/[0.08] bg-white/70 px-4 py-8 text-center text-[12px] leading-relaxed text-zinc-500">
-                还没有自定义选项。新增后即可在客户表单中选择。
-              </p>
-            ) : (
-              <div className={`${bentoGrid} sm:grid-cols-2 xl:grid-cols-3`}>
-                {[...grouped.entries()].map(([type, items]) => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => openDictSheet(type)}
-                    aria-haspopup="dialog"
-                    className={`${bentoCard} group text-left ${cardHover} active:scale-[0.995]`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-[14px] font-semibold tracking-tight text-zinc-900">
-                          {CRM_DICTIONARY_TYPES.find((item) => item.key === type)?.label ?? type}
-                        </p>
-                        <p className="mt-1 text-[11px] text-zinc-400">{type}</p>
-                      </div>
-                      <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500" />
-                    </div>
-                    <div className="mt-auto flex items-baseline gap-2 pt-6">
-                      <span className="text-[24px] font-semibold tabular-nums tracking-tight text-zinc-900">
-                        {items.length}
-                      </span>
-                      <span className="text-[11px] text-zinc-400">
-                        项 · {items.filter((item) => item.enabled).length} 启用
-                      </span>
-                    </div>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setDedupSheetOpen(true)}
-                  aria-haspopup="dialog"
-                  className={`${bentoCard} group text-left ${cardHover} active:scale-[0.995]`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-[14px] font-semibold tracking-tight text-zinc-900">
-                        邮箱免尾缀查重
-                      </p>
-                      <p className="mt-1 text-[11px] text-zinc-400">email_dedup_domains</p>
-                    </div>
-                    <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-500" />
+            <div className="mt-3 grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <section className={`${cardSurface} overflow-hidden`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-4 py-3">
+                  <div className="min-w-0">
+                    <h3 className={sectionTitle}>客户管理</h3>
+                    <p className={`${meta} mt-0.5`}>客户档案相关的下拉选项</p>
                   </div>
-                  <div className="mt-auto flex items-baseline gap-2 pt-6">
-                    <span className="text-[24px] font-semibold tabular-nums tracking-tight text-zinc-900">
-                      {dedupDomains.length}
-                    </span>
-                    <span className="text-[11px] text-zinc-400">项 · {dedupEnabledCount} 启用</span>
+                  <span className={`${badge("muted")} shrink-0`}>{customerDictTypes.length + 1} 项</span>
+                </div>
+                <div className={dictRowScroll}>
+                  <ul className={dictRowList}>
+                    {renderDictionaryRows(customerDictTypes)}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => setDedupSheetOpen(true)}
+                        aria-haspopup="dialog"
+                        className={dictRowButton}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-900">
+                          邮箱免尾缀查重
+                        </span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">
+                          {dedupDomains.length} 项 · {dedupEnabledCount} 启用
+                        </span>
+                        <ChevronRight className={dictRowChevron} />
+                      </button>
+                    </li>
+                  </ul>
+                </div>
+              </section>
+
+              <section className={`${cardSurface} overflow-hidden`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-4 py-3">
+                  <div className="min-w-0">
+                    <h3 className={sectionTitle}>产品管理</h3>
+                    <p className={`${meta} mt-0.5`}>产品档案相关的下拉选项</p>
                   </div>
-                </button>
-              </div>
-            )}
+                  <span className={`${badge("muted")} shrink-0`}>{productDictTypes.length} 项</span>
+                </div>
+                {productDictTypes.length > 0 ? (
+                  <div className={dictRowScroll}>
+                    <ul className={dictRowList}>{renderDictionaryRows(productDictTypes)}</ul>
+                  </div>
+                ) : (
+                  <p className="px-4 py-10 text-center text-[12px] leading-relaxed text-zinc-500">
+                    产品相关自定义选项暂未维护，创建后在此展示。
+                  </p>
+                )}
+              </section>
+
+              <section className={`${cardSurface} overflow-hidden`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.05] px-4 py-3">
+                  <div className="min-w-0">
+                    <h3 className={sectionTitle}>报价合同管理</h3>
+                    <p className={`${meta} mt-0.5`}>报价单与合同共用的下拉选项</p>
+                  </div>
+                  <span className={`${badge("muted")} shrink-0`}>{documentDictTypes.length} 项</span>
+                </div>
+                {documentDictTypes.length > 0 ? (
+                  <div className={dictRowScroll}>
+                    <ul className={dictRowList}>{renderDictionaryRows(documentDictTypes)}</ul>
+                  </div>
+                ) : (
+                  <p className="px-4 py-10 text-center text-[12px] leading-relaxed text-zinc-500">
+                    报价合同相关自定义选项暂未维护，创建后在此展示。
+                  </p>
+                )}
+              </section>
+            </div>
 
           </section>
         ) : null}

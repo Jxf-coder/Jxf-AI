@@ -35,10 +35,19 @@ function initialsFromLabel(label: string): string {
     .slice(0, CRM_DICTIONARY_CODE_MAX - 3);
 }
 
+/** 产品与产品名称的配对后缀：优先取显示名里的 BD 编号，保证两者自动生成的编码一致 */
+function productPairSuffix(label: string): string {
+  const match = /bd[\s_-]*(\d+)/i.exec(label);
+  return match ? `bd${match[1]}` : "";
+}
+
 /** 默认编码：类型别名 + 首字母，如经销商 → ct_jxs；纯符号时退回随机短码 */
 function defaultDictionaryCode(dictType: string, label: string): string {
   const prefix = crmDictionaryCodePrefix(dictType);
-  const initials = initialsFromLabel(label) || Date.now().toString(36).slice(-4);
+  const pairSuffix =
+    dictType === "product" || dictType === "product_name" ? productPairSuffix(label) : "";
+  const initials =
+    pairSuffix || initialsFromLabel(label) || Date.now().toString(36).slice(-4);
   return `${prefix}${initials}`.slice(0, CRM_DICTIONARY_CODE_MAX);
 }
 
