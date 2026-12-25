@@ -390,10 +390,10 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
-  # 公网隧道（Serveo）：可在 Docker Desktop 里手动启停
+  # 公网隧道（Pinggy 免费通道）：可在 Docker Desktop 里手动启停
   #   - 目标固定为容器网络别名 jxf-ai:3000（即 web 服务）
-  #   - 启动后日志打印新地址：docker logs jxf-ai-jxf-ai-tunnel-1 | grep serveousercontent
-  #   - 每次启动都会换域名；需要固定域名请改用 Cloudflare 命名隧道
+  #   - 启动后日志打印新地址：docker logs jxf-ai-jxf-ai-tunnel-1 | grep pinggy-free.link
+  #   - 免费通道单次会话约 60 分钟、每次重连都会换域名；需要固定域名请改用 Cloudflare 命名隧道
   # ---------------------------------------------------------------------------
   jxf-ai-tunnel:
     build:
@@ -406,7 +406,6 @@ services:
     restart: "no"
     environment:
       TUNNEL_TARGET: jxf-ai:3000
-      TUNNEL_PORT: "80"
     depends_on:
       web:
         condition: service_healthy
