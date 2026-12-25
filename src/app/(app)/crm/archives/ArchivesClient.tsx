@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { useEffect, useRef, useState, useTransition, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type ChangeEvent } from "react";
 
 import { ChevronDown, Download, SlidersHorizontal } from "lucide-react";
 
@@ -45,6 +45,7 @@ import {
 import { EmptyState } from "@/components/knowledge/EmptyState";
 
 import type { CrmDictionaryFieldOptions } from "@/lib/crm/dictionary";
+import { extractEnglishName } from "@/lib/crm/outward-format";
 import { normalizeSocialLinks } from "@/lib/crm/social-links";
 
 import {
@@ -206,6 +207,7 @@ export function ArchivesClient({
   page,
   pageSize,
   canWrite,
+  autoCreate = false,
   dictOptions,
 }: {
   accounts: ArchiveRow[];
@@ -218,6 +220,8 @@ export function ArchivesClient({
   page: number;
   pageSize: number;
   canWrite: boolean;
+  /** 工作台「新增客户」入口带来：挂载后自动打开新增客户弹窗 */
+  autoCreate?: boolean;
   dictOptions: CrmDictionaryFieldOptions;
 }) {
   const router = useRouter();
@@ -241,8 +245,34 @@ export function ArchivesClient({
   const [createChecking, setCreateChecking] = useState<"email" | "phone" | null>(null);
   const createCheckSeq = useRef(0);
   const createCheckedRef = useRef<{ email: string; phone: string }>({ email: "", phone: "" });
+  /** 客户名字：随客户名称自动提取英文部分，人工改过之后不再自动覆盖 */
+  const [createCompanyNameEn, setCreateCompanyNameEn] = useState("");
+  const createCompanyNameEnEdited = useRef(false);
   /** 导入前确认：列出将被跳过的重复行 */
   const [importConfirm, setImportConfirm] = useState<ImportPreview | null>(null);
+
+  const openCreateModal = useCallback(() => {
+    setCreateError("");
+    setCreateChecking(null);
+    createCheckedRef.current = { email: "", phone: "" };
+    createCompanyNameEnEdited.current = false;
+    setCreateCompanyNameEn("");
+    setCreateOpen(true);
+  }, []);
+  /** 从快捷入口带 ?new=1 进入时自动打开弹窗，只触发一次 */
+  const autoCreateHandled = useRef(false);
+
+  useEffect(() => {
+    if (!autoCreate || !canWrite || autoCreateHandled.current) {
+      return;
+    }
+    autoCreateHandled.current = true;
+    openCreateModal();
+    // 清掉 new 参数，避免刷新后重复弹出
+    const url = new URL(window.location.href);
+    url.searchParams.delete("new");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [autoCreate, canWrite, openCreateModal]);
 
   // 列配置：显示、顺序、宽度与客户查询页一致，先读 localStorage 再渲染表格，避免闪跳
   const [settings, setSettings] = useState<ColumnSettingItem<ArchiveColumnKey>[]>(defaultSettings);
@@ -533,6 +563,7 @@ export function ArchivesClient({
       {
         name: String(formData.get("name") ?? ""),
         companyName: String(formData.get("companyName") ?? ""),
+        companyNameEn: String(formData.get("companyNameEn") ?? ""),
         // 国家 / 地区：customer_region 字典编码，服务端同时写 region 与 country
         region,
         source: String(formData.get("source") ?? ""),
@@ -665,16 +696,7 @@ export function ArchivesClient({
         </div>
         <div className={actions}>
           {canWrite ? (
-            <button
-              type="button"
-              className={btnBlue}
-              onClick={() => {
-                setCreateError("");
-                setCreateChecking(null);
-                createCheckedRef.current = { email: "", phone: "" };
-                setCreateOpen(true);
-              }}
-            >
+            <button type="button" className={btnBlue} onClick={openCreateModal}>
               新增客户
             </button>
           ) : null}
@@ -1131,7 +1153,28 @@ export function ArchivesClient({
               maxLength={120}
               className={createBlocked?.field === "name" ? `${input} ${inputInvalid}` : input}
               aria-invalid={createBlocked?.field === "name" || undefined}
-              onInput={() => clearCreateBlock("name")}
+              onInput={(event) => {
+                clearCreateBlock("name");
+                // 客户名字跟随客户名称自动提取；人工改过之后保持用户输入，清空后恢复自动
+                if (!createCompanyNameEnEdited.current) {
+                  setCreateCompanyNameEn(extractEnglishName(event.currentTarget.value));
+                }
+              }}
+            />
+          </label>
+          <label>
+            <span className={fieldLabel}>客户名字</span>
+            <input
+              id="archive-create-company-name-en"
+              name="companyNameEn"
+              maxLength={120}
+              className={input}
+              placeholder="用于报价单与合同，默认自动提取客户名称中的英文"
+              value={createCompanyNameEn}
+              onChange={(event) => {
+                createCompanyNameEnEdited.current = event.target.value.trim().length > 0;
+                setCreateCompanyNameEn(event.target.value);
+              }}
             />
           </label>
           <label>

@@ -9,6 +9,7 @@ import { requireSession } from "@/lib/auth/session";
 import {
   LETTERHEAD_LOGO_MAX_BYTES,
   LETTERHEAD_LOGO_MIME_EXTENSION,
+  LETTERHEAD_SEAL_MAX_BYTES,
   type CompanyLetterheadStatus,
 } from "@/lib/crm/letterheads";
 import { normalizeWebsite } from "@/lib/crm/website";
@@ -16,7 +17,7 @@ import { resolveUserContext, withUserContext, type UserContext } from "@/lib/db/
 import { toPermissionMessage } from "@/lib/permissions/guard";
 import { requireContextPermission } from "@/lib/permissions/server";
 import { deleteObject } from "@/lib/storage/local";
-import { isCompanyLogoKey } from "@/lib/storage/layout";
+import { isCompanyLogoKey, isCompanySealKey } from "@/lib/storage/layout";
 
 export interface LetterheadLogoInput {
   key: string;
@@ -41,6 +42,10 @@ export interface LetterheadInput {
   logo?: LetterheadLogoInput | null;
   /** 显式移除当前 LOGO */
   removeLogo?: boolean;
+  /** 新上传的公司公章；不传表示沿用当前公章 */
+  seal?: LetterheadLogoInput | null;
+  /** 显式移除当前公章 */
+  removeSeal?: boolean;
 }
 
 export type LetterheadActionResult =
@@ -116,7 +121,31 @@ function normalizeInput(context: UserContext, input: LetterheadInput) {
     };
   }
 
-  return { name, companyName, address, website, status, isDefault, logo };
+  let seal: LetterheadLogoInput | null = null;
+  if (input.seal) {
+    const mime = text(input.seal.mime, 80);
+    if (!["image/png", "image/jpeg"].includes(mime)) {
+      throw new Error("公章仅支持 PNG / JPG");
+    }
+    if (
+      !Number.isFinite(input.seal.size) ||
+      input.seal.size <= 0 ||
+      input.seal.size > LETTERHEAD_SEAL_MAX_BYTES
+    ) {
+      throw new Error("公章大小需在 2 MB 以内");
+    }
+    if (!isCompanySealKey(input.seal.key, context.tenantId)) {
+      throw new Error("公章文件标识无效，请重新上传");
+    }
+    seal = {
+      key: input.seal.key,
+      mime,
+      name: text(input.seal.name, 160) || "company-seal",
+      size: input.seal.size,
+    };
+  }
+
+  return { name, companyName, address, website, status, isDefault, logo, seal };
 }
 
 /** 当前是否已有默认抬头 */
@@ -162,6 +191,7 @@ async function promoteDefaultIfMissing(
 function refresh(): void {
   revalidatePath("/admin/organization");
   revalidatePath("/crm/quotes");
+  revalidatePath("/crm/contracts");
 }
 
 /** 新增 / 编辑企业抬头；编辑替换 LOGO 时，数据库生效后才删除旧文件 */
@@ -197,9 +227,14 @@ export async function saveCompanyLetterhead(
           logo_mime: string | null;
           logo_name: string | null;
           logo_size_bytes: number | string | null;
+          seal_key: string | null;
+          seal_mime: string | null;
+          seal_name: string | null;
+          seal_size_bytes: number | string | null;
           is_default: boolean;
         }>(
-          `select logo_key, logo_mime, logo_name, logo_size_bytes, is_default
+          `select logo_key, logo_mime, logo_name, logo_size_bytes,
+                  seal_key, seal_mime, seal_name, seal_size_bytes, is_default
              from company_letterheads
             where id = $1 and tenant_id = $2`,
           [letterheadId, context.tenantId],
@@ -222,6 +257,18 @@ export async function saveCompanyLetterhead(
                 size: Number(row.logo_size_bytes ?? 0),
               }
             : null;
+        const previousSealKey = row.seal_key;
+        const keepSeal = !fields.seal && !input.removeSeal;
+        const nextSeal = fields.seal
+          ? fields.seal
+          : keepSeal
+            ? {
+                key: row.seal_key,
+                mime: row.seal_mime,
+                name: row.seal_name,
+                size: Number(row.seal_size_bytes ?? 0),
+              }
+            : null;
 
         const makeDefault = fields.isDefault;
         if (makeDefault) {
@@ -237,8 +284,9 @@ export async function saveCompanyLetterhead(
           `update company_letterheads
               set name = $1, company_name = $2, address = $3, website = $4,
                   logo_key = $5, logo_mime = $6, logo_name = $7, logo_size_bytes = $8,
-                  status = $9, is_default = $10, updated_at = now()
-            where id = $11 and tenant_id = $12`,
+                  seal_key = $9, seal_mime = $10, seal_name = $11, seal_size_bytes = $12,
+                  status = $13, is_default = $14, updated_at = now()
+            where id = $15 and tenant_id = $16`,
           [
             fields.name,
             fields.companyName,
@@ -248,6 +296,10 @@ export async function saveCompanyLetterhead(
             nextLogo?.mime ?? null,
             nextLogo?.name ?? null,
             nextLogo?.size ?? 0,
+            nextSeal?.key ?? null,
+            nextSeal?.mime ?? null,
+            nextSeal?.name ?? null,
+            nextSeal?.size ?? 0,
             fields.status,
             makeDefault,
             letterheadId,
@@ -273,12 +325,18 @@ export async function saveCompanyLetterhead(
             status: fields.status,
             isDefault: makeDefault,
             logoChanged: Boolean(fields.logo) || Boolean(input.removeLogo),
+            sealChanged: Boolean(fields.seal) || Boolean(input.removeSeal),
           },
         });
 
-        // 被替换 / 被移除的旧 LOGO 在事务提交后再清理
-        const staleKeys =
-          previousLogoKey && previousLogoKey !== fields.logo?.key ? [previousLogoKey] : [];
+        // 被替换 / 被移除的旧文件在事务提交后再清理（沿用原值时不动文件）
+        const staleKeys: string[] = [];
+        if (previousLogoKey && previousLogoKey !== nextLogo?.key) {
+          staleKeys.push(previousLogoKey);
+        }
+        if (previousSealKey && previousSealKey !== nextSeal?.key) {
+          staleKeys.push(previousSealKey);
+        }
         return {
           message: promoted ? `抬头已更新，默认抬头顺延为「${promoted}」` : "抬头已更新",
           staleKeys,
@@ -301,10 +359,12 @@ export async function saveCompanyLetterhead(
         `insert into company_letterheads
            (tenant_id, name, company_name, address, website,
             logo_key, logo_mime, logo_name, logo_size_bytes,
+            seal_key, seal_mime, seal_name, seal_size_bytes,
             status, is_default, created_by)
          values ($1, $2, $3, $4, $5,
                  $6, $7, $8, $9,
-                 $10, $11, $12)
+                 $10, $11, $12, $13,
+                 $14, $15, $16)
          returning id`,
         [
           context.tenantId,
@@ -316,6 +376,10 @@ export async function saveCompanyLetterhead(
           fields.logo?.mime ?? null,
           fields.logo?.name ?? null,
           fields.logo?.size ?? 0,
+          fields.seal?.key ?? null,
+          fields.seal?.mime ?? null,
+          fields.seal?.name ?? null,
+          fields.seal?.size ?? 0,
           fields.status,
           makeDefault,
           context.userId,
@@ -337,6 +401,7 @@ export async function saveCompanyLetterhead(
           status: fields.status,
           isDefault: makeDefault,
           hasLogo: Boolean(fields.logo),
+          hasSeal: Boolean(fields.seal),
         },
       });
 

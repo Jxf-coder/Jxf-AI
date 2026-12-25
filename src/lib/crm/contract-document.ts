@@ -20,7 +20,11 @@ import {
   type RGB,
 } from "pdf-lib";
 
-import { getDefaultCompanyLetterhead, type CompanyLetterhead } from "@/lib/crm/letterheads";
+import {
+  getCompanyLetterhead,
+  getDefaultCompanyLetterhead,
+  type CompanyLetterhead,
+} from "@/lib/crm/letterheads";
 import {
   amountInWords,
 } from "@/lib/crm/number-to-words";
@@ -28,6 +32,7 @@ import {
   englishCountryName,
   englishShippingMode,
   formatContractDate,
+  formatInputNumber,
   formatMoneyValue,
   moneyText as formatMoneyText,
   paymentDetailLines,
@@ -50,6 +55,14 @@ export interface ContractDocumentLetterhead {
   contactPhone: string;
   logoKey: string | null;
   logoMime: string | null;
+  /** 后台配置的公司公章：仅审批通过的合同对外加盖 */
+  sealKey: string | null;
+  sealMime: string | null;
+}
+
+/** 审批通过（含其后执行状态）的合同才加盖公章；草稿/待审批/退回不显示 */
+export function contractSealVisible(status: string): boolean {
+  return ["approved", "approved_group", "signed", "shipping", "completed"].includes(status);
 }
 
 export interface ContractDocumentCustomer {
@@ -141,6 +154,8 @@ function mapLetterheadSnapshot(raw: unknown): ContractDocumentLetterhead | null 
     contactPhone: text("contactPhone"),
     logoKey: typeof source.logoKey === "string" && source.logoKey ? source.logoKey : null,
     logoMime: typeof source.logoMime === "string" && source.logoMime ? source.logoMime : null,
+    sealKey: typeof source.sealKey === "string" && source.sealKey ? source.sealKey : null,
+    sealMime: typeof source.sealMime === "string" && source.sealMime ? source.sealMime : null,
   };
 }
 
@@ -156,6 +171,8 @@ function toLetterheadFallback(record: CompanyLetterhead): ContractDocumentLetter
     contactPhone: "",
     logoKey: record.logoKey,
     logoMime: record.logoMime,
+    sealKey: record.sealKey,
+    sealMime: record.sealMime,
   };
 }
 
@@ -290,6 +307,26 @@ export async function loadContractDocumentData(
 
     const snapshot = mapLetterheadSnapshot(row.letterhead_snapshot);
     const fallback = snapshot ? null : await getDefaultCompanyLetterhead(client, context.tenantId);
+    let letterhead: ContractDocumentLetterhead | null = snapshot ?? (fallback ? toLetterheadFallback(fallback) : null);
+    // 公章始终取抬头库当前配置（后台更换公章后，已保存的合同也自动生效）
+    if (letterhead) {
+      const rawSnapshot =
+        row.letterhead_snapshot && typeof row.letterhead_snapshot === "object"
+          ? (row.letterhead_snapshot as Record<string, unknown>)
+          : null;
+      const snapshotLetterheadId =
+        typeof rawSnapshot?.letterheadId === "string" ? rawSnapshot.letterheadId : "";
+      const currentLetterhead = snapshotLetterheadId
+        ? await getCompanyLetterhead(client, context.tenantId, snapshotLetterheadId)
+        : await getDefaultCompanyLetterhead(client, context.tenantId);
+      if (currentLetterhead) {
+        letterhead = {
+          ...letterhead,
+          sealKey: currentLetterhead.sealKey,
+          sealMime: currentLetterhead.sealMime,
+        };
+      }
+    }
     const buyerSnapshot =
       row.buyer_snapshot && typeof row.buyer_snapshot === "object"
         ? (row.buyer_snapshot as Record<string, unknown>)
@@ -351,7 +388,7 @@ export async function loadContractDocumentData(
       inspectionNote: row.inspection_note ?? "",
       specialNote: row.special_note ?? "",
       remark: row.remark ?? "",
-      letterhead: snapshot ?? (fallback ? toLetterheadFallback(fallback) : null),
+      letterhead,
       customer: {
         companyName:
           buyerText("companyName") ||
@@ -732,7 +769,7 @@ async function renderContractPdfLegacy(data: ContractDocumentData): Promise<Uint
   }
 
   function rowHeight(item: ContractDocumentItem): number {
-    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.productCode, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const lines = wrapText(description || "—", 7.2, TABLE_COLUMNS[2].width - 6, font).length;
@@ -749,7 +786,7 @@ async function renderContractPdfLegacy(data: ContractDocumentData): Promise<Uint
       drawTableHeader();
     }
     const top = y;
-    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.productCode, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const values = [
@@ -989,7 +1026,7 @@ async function renderContractXlsxLegacy(data: ContractDocumentData): Promise<Uin
   rowIndex += 1;
 
   for (const item of data.items) {
-    const description = [item.nameEn || item.nameCn, item.specCn, item.model, item.material]
+    const description = [item.nameEn || item.productCode, item.specCn, item.model, item.material]
       .filter(Boolean)
       .join(" · ");
     const row = sheet.getRow(rowIndex);
@@ -1047,17 +1084,30 @@ async function renderContractXlsxLegacy(data: ContractDocumentData): Promise<Uin
 /* ------------------------------ 正式英文合同 ------------------------------ */
 
 const TERM_SECTION_LABELS: Array<[string, string]> = [
+  ["payment", "Payment"],
+  ["deliveryTime", "Delivery Time"],
+  ["packing", "Packing"],
+  ["transshipment", "Transshipment"],
+  ["partialShipment", "Partial Shipment"],
+  ["portAndTradeTerms", "Port of Loading and Trade Terms"],
+  ["qualityInspectionClaims", "Quality Inspection and Claims"],
+  ["paymentDefault", "Payment Default and Late Payment"],
+  ["retentionOfTitle", "Retention of Title and Transfer of Risk"],
+  ["buyerIntellectualProperty", "Buyer-Supplied Designs, Specifications and Intellectual Property Rights"],
+  ["orderCancellation", "Order Cancellation and Modification"],
+  ["delayedShipment", "Delayed Shipment, Collection or Taking Delivery"],
+  ["governingLawDispute", "Governing Law and Dispute Resolution"],
+  ["forceMajeure", "Force Majeure"],
+  ["amendmentsLanguage", "Contract Amendments and Language"],
   ["productSpecsQuality", "Product Specifications and Quality"],
   ["quality", "Product Specifications and Quality"],
   ["quantityTolerance", "Quantity and Tolerance"],
   ["pricePayment", "Price and Payment Terms"],
   ["deliveryShipment", "Delivery and Shipment"],
   ["packagingMarking", "Packaging and Marking"],
-  ["packing", "Packaging and Marking"],
   ["inspectionAcceptance", "Inspection and Acceptance"],
   ["inspection", "Inspection and Acceptance"],
   ["claimsLiability", "Claims and Liability"],
-  ["forceMajeure", "Force Majeure"],
   ["governingLaw", "Governing Law"],
   ["arbitration", "Dispute Resolution"],
   ["disputeResolution", "Dispute Resolution"],
@@ -1077,11 +1127,19 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
   let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   pages.push(page);
   let y = PAGE_HEIGHT - MARGIN;
+  /** 续页页眉：首屏页眉绘制完成后赋值，后续每页重复公司信息与单据标题 */
+  let paintRunningHeader: ((target: PDFPage) => void) | null = null;
+  const RUNNING_HEADER_HEIGHT = 36;
 
   function newPage(): void {
     page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
     pages.push(page);
-    y = PAGE_HEIGHT - MARGIN;
+    if (paintRunningHeader) {
+      paintRunningHeader(page);
+      y = PAGE_HEIGHT - MARGIN - RUNNING_HEADER_HEIGHT;
+    } else {
+      y = PAGE_HEIGHT - MARGIN;
+    }
   }
 
   function drawText(
@@ -1158,6 +1216,22 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
     page.drawImage(logo, { x: MARGIN, y: headerTop - logoHeight, width: logoWidth, height: logoHeight });
     textX = MARGIN + logoWidth + 12;
   }
+
+  // 后台配置的公司公章：仅审批通过（及之后执行状态）的合同加盖
+  let seal: PDFImage | null = null;
+  if (contractSealVisible(data.status) && letterhead?.sealKey) {
+    try {
+      const object = await getObject(letterhead.sealKey);
+      const mime = (letterhead.sealMime || object.contentType || "").toLowerCase();
+      if (mime.includes("png")) {
+        seal = await doc.embedPng(object.body);
+      } else if (mime.includes("jpeg") || mime.includes("jpg")) {
+        seal = await doc.embedJpg(object.body);
+      }
+    } catch {
+      seal = null;
+    }
+  }
   const leftWidth = Math.max(180, 320 - (textX - MARGIN));
   let textY = headerTop - 12;
   const sellerCompany = letterhead?.companyName || data.exporter || "";
@@ -1179,6 +1253,30 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
   y = Math.min(textY, headerTop - 50) - 8;
   page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 1, color: COLOR_DARK });
   y -= 14;
+
+  // 续页页眉：每页重复公司信息 + 单据标题 / 合同号，避免第 2 页起只剩正文
+  paintRunningHeader = (target) => {
+    const top = PAGE_HEIGHT - MARGIN;
+    drawText(target, sellerCompany || "—", MARGIN, top - 11, 10, COLOR_DARK);
+    const subParts = [
+      sellerAddress,
+      sellerPhone ? `Tel: ${sellerPhone}` : "",
+      sellerEmail ? `Email: ${sellerEmail}` : "",
+      sellerWebsite,
+    ].filter(Boolean);
+    if (subParts.length > 0) {
+      const subLine = wrapText(subParts.join("  ·  "), 6.6, 340, font)[0] ?? "";
+      drawText(target, subLine, MARGIN, top - 21, 6.6, COLOR_TEXT);
+    }
+    drawText(target, "SALES CONTRACT", PAGE_WIDTH - MARGIN - 220, top - 11, 10, COLOR_DARK, "right", 220);
+    drawText(target, `Contract No.: ${data.code}`, PAGE_WIDTH - MARGIN - 220, top - 21, 6.8, COLOR_MUTED, "right", 220);
+    target.drawLine({
+      start: { x: MARGIN, y: top - 28 },
+      end: { x: MARGIN + CONTENT_WIDTH, y: top - 28 },
+      thickness: 0.6,
+      color: COLOR_LINE,
+    });
+  };
 
   // 买卖双方
   const infoTop = y;
@@ -1266,28 +1364,84 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
     ensureSpace(20 + payLines.length * 11);
     drawText(page, "BENEFICIARY BANK DETAILS", MARGIN, y - 9, 8, COLOR_DARK);
     y -= 16;
+    const valueX = MARGIN + 100;
+    const valueWidth = CONTENT_WIDTH - 104;
     payLines.forEach((line) => {
       drawText(page, line.label, MARGIN, y, 7, COLOR_MUTED, "left", 100);
-      drawText(page, line.value, MARGIN + 100, y, 7.5, COLOR_TEXT, "left", CONTENT_WIDTH - 104);
-      y -= 11;
+      // 单条字段尽量一行完整显示：超出时先缩小字号，极端长度才折行，避免客户复制时漏字符
+      const naturalWidth = font.widthOfTextAtSize(line.value, 7.5);
+      let size = 7.5;
+      if (naturalWidth > valueWidth) {
+        size = Math.max(5.4, (valueWidth / naturalWidth) * 7.5);
+      }
+      const parts =
+        font.widthOfTextAtSize(line.value, size) <= valueWidth
+          ? [line.value]
+          : wrapText(line.value, size, valueWidth, font);
+      parts.forEach((part, lineIndex) => {
+        drawText(page, part, valueX, y - lineIndex * (size + 1.6), size, COLOR_TEXT);
+      });
+      y -= 11 + (parts.length - 1) * (size + 1.6);
     });
     y -= 4;
   }
 
-  // 产品明细
-  const columns: TableColumn[] = [
-    { label: "#", width: 18, align: "center" },
-    { label: "Product Code", width: 46, align: "left" },
-    { label: "Product Description / Specification", width: 128, align: "left" },
-    { label: "Buyer's Item No.", width: 42, align: "left" },
-    { label: "HS Code", width: 38, align: "left" },
-    { label: "Colour", width: 38, align: "left" },
-    { label: "Packaging", width: 52, align: "left" },
-    { label: "Qty", width: 40, align: "right" },
-    { label: "Unit", width: 26, align: "center" },
-    { label: "Unit Price", width: 44, align: "right" },
-    { label: "Amount", width: 43, align: "right" },
+  // 产品明细：整列都没有内容的列自动隐藏，描述列占用剩余宽度，表头与单元格均按列宽换行避免重叠
+  const showProductCode = data.items.some((item) => item.productCode.trim());
+  const showCustomerSku = data.items.some((item) => item.customerSku.trim());
+  const showHsCode = data.items.some((item) => item.hsCode.trim());
+  const showColor = data.items.some((item) => item.color.trim());
+  const showPackaging = data.items.some(
+    (item) => item.packagingType.trim() || item.packagingNote.trim(),
+  );
+  const showUnit = data.items.some((item) => item.unit.trim());
+  type DetailColumnKey =
+    | "lineNo"
+    | "productCode"
+    | "description"
+    | "customerSku"
+    | "hsCode"
+    | "color"
+    | "packaging"
+    | "qty"
+    | "unit"
+    | "unitPrice"
+    | "amount";
+  interface DetailColumn {
+    key: DetailColumnKey;
+    label: string;
+    width: number;
+    align: Align;
+  }
+  const fixedColumns: DetailColumn[] = [
+    { key: "lineNo", label: "#", width: 18, align: "center" },
+    ...(showProductCode
+      ? [{ key: "productCode" as const, label: "Product Code", width: 46, align: "left" as const }]
+      : []),
+    { key: "description", label: "Product Description / Specification", width: 0, align: "left" },
+    ...(showCustomerSku
+      ? [{ key: "customerSku" as const, label: "Buyer's Item No.", width: 42, align: "left" as const }]
+      : []),
+    ...(showHsCode
+      ? [{ key: "hsCode" as const, label: "HS Code", width: 38, align: "left" as const }]
+      : []),
+    ...(showColor
+      ? [{ key: "color" as const, label: "Colour", width: 36, align: "left" as const }]
+      : []),
+    ...(showPackaging
+      ? [{ key: "packaging" as const, label: "Packaging", width: 50, align: "left" as const }]
+      : []),
+    { key: "qty", label: "Qty", width: 42, align: "right" },
+    ...(showUnit
+      ? [{ key: "unit" as const, label: "Unit", width: 34, align: "center" as const }]
+      : []),
+    { key: "unitPrice", label: "Unit Price", width: 50, align: "right" },
+    { key: "amount", label: "Amount", width: 48, align: "right" },
   ];
+  const fixedWidth = fixedColumns.reduce((sum, column) => sum + column.width, 0);
+  const columns: DetailColumn[] = fixedColumns.map((column) =>
+    column.key === "description" ? { ...column, width: Math.max(96, CONTENT_WIDTH - fixedWidth) } : column,
+  );
   const columnLeft = (index: number) => {
     let x = MARGIN;
     for (let i = 0; i < index; i += 1) {
@@ -1297,7 +1451,13 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
   };
 
   function drawTableHeader(): void {
-    const height = 18;
+    const headerSize = 6.4;
+    const headerLineHeight = 7.6;
+    const wrappedHeaders = columns.map((column) =>
+      wrapText(column.label, headerSize, column.width - 4, font),
+    );
+    const maxLines = Math.max(...wrappedHeaders.map((lines) => lines.length), 1);
+    const height = Math.max(18, maxLines * headerLineHeight + 7);
     page.drawRectangle({
       x: MARGIN,
       y: y - height,
@@ -1305,8 +1465,21 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
       height,
       color: rgb(0.955, 0.955, 0.965),
     });
-    columns.forEach((column, index) => {
-      drawText(page, column.label, columnLeft(index) + 2, y - height + 6, 6.4, COLOR_DARK, column.align, column.width - 4);
+    wrappedHeaders.forEach((lines, index) => {
+      const column = columns[index];
+      const firstBaseline = y - 4 - headerSize;
+      lines.forEach((line, lineIndex) => {
+        drawText(
+          page,
+          line,
+          columnLeft(index) + 2,
+          firstBaseline - lineIndex * headerLineHeight,
+          headerSize,
+          COLOR_DARK,
+          column.align,
+          column.width - 4,
+        );
+      });
     });
     y -= height;
     page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.6, color: COLOR_LINE });
@@ -1317,25 +1490,25 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
 
   for (const item of data.items) {
     const descriptionLines = [
-      item.nameEn || item.nameCn || "—",
+      item.nameEn || item.productCode || "—",
       specWithUnit(item.specCn, item.unit),
-      item.packagingType ? `Packaging: ${item.packagingType}` : "",
-      item.packagingNote,
+      ...(showPackaging ? [] : [item.packagingType, item.packagingNote]),
       item.remark,
     ].filter(Boolean);
-    const values = [
-      String(item.lineNo),
-      item.productCode || "—",
-      descriptionLines.join("\n"),
-      item.customerSku || "—",
-      item.hsCode || "—",
-      item.color || "—",
-      item.packagingType || item.packagingNote || "—",
-      formatMoneyValue(item.qty),
-      item.unit || "—",
-      formatMoneyValue(item.unitPrice),
-      formatMoneyValue(item.amount),
-    ];
+    const cellValues: Record<DetailColumnKey, string> = {
+      lineNo: String(item.lineNo),
+      productCode: item.productCode || "—",
+      description: descriptionLines.join("\n"),
+      customerSku: item.customerSku || "—",
+      hsCode: item.hsCode || "—",
+      color: item.color || "—",
+      packaging: [item.packagingType, item.packagingNote].filter(Boolean).join(" · ") || "—",
+      qty: formatInputNumber(item.qty) || "—",
+      unit: item.unit || "—",
+      unitPrice: formatMoneyValue(item.unitPrice),
+      amount: formatMoneyValue(item.amount),
+    };
+    const values = columns.map((column) => cellValues[column.key]);
     const wrapped = values.map((value, index) =>
       wrapText(value, 6.8, columns[index].width - 4, font),
     );
@@ -1354,7 +1527,7 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
           columnLeft(index) + 2,
           top - 8 - lineIndex * 8,
           6.8,
-          index === 0 ? COLOR_MUTED : COLOR_TEXT,
+          columns[index].key === "lineNo" ? COLOR_MUTED : COLOR_TEXT,
           columns[index].align,
           columns[index].width - 4,
         );
@@ -1364,7 +1537,7 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
     page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + CONTENT_WIDTH, y }, thickness: 0.4, color: COLOR_LINE });
   }
 
-  // 金额
+  // 金额：Discount 未填写（为空或 0）时不显示该行
   const subtotal = Number(data.subtotalAmount) || data.items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
   const discount = Number(data.discountAmount) || 0;
   const freight = Number(data.freightAmount) || 0;
@@ -1372,7 +1545,9 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
   const grandTotal = Number(data.totalAmount) || subtotal - discount + freight + other;
   const summaryRows: Array<[string, string]> = [
     ["Subtotal", formatMoneyText(subtotal, data.currency)],
-    ["Discount", formatMoneyText(discount, data.currency)],
+    ...(Math.abs(discount) > 0.000001
+      ? ([["Discount", formatMoneyText(discount, data.currency)]] as Array<[string, string]>)
+      : []),
     ["Freight", formatMoneyText(freight, data.currency)],
     ["Other Charges", formatMoneyText(other, data.currency)],
     ["Grand Total", formatMoneyText(grandTotal, data.currency)],
@@ -1438,6 +1613,20 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
       color: COLOR_LINE,
     });
   }
+  // 审批通过的合同：卖方签署区自动加盖后台配置的公司公章
+  if (seal) {
+    const maxSeal = 62;
+    const sealScale = Math.min(maxSeal / seal.width, maxSeal / seal.height);
+    const sealWidth = seal.width * sealScale;
+    const sealHeight = seal.height * sealScale;
+    page.drawImage(seal, {
+      x: MARGIN + 132,
+      y: signatureTop - 88,
+      width: sealWidth,
+      height: sealHeight,
+      opacity: 0.92,
+    });
+  }
   y = signatureTop - 96;
 
   // 页脚
@@ -1458,140 +1647,400 @@ export async function renderContractPdf(data: ContractDocumentData): Promise<Uin
 
 /* ------------------------------ 英文合同 Excel ------------------------------ */
 
+type ContractXlsxColumnKey =
+  | "lineNo"
+  | "productCode"
+  | "description"
+  | "customerSku"
+  | "hsCode"
+  | "color"
+  | "packaging"
+  | "qty"
+  | "unit"
+  | "unitPrice"
+  | "amount";
+
+interface ContractXlsxColumn {
+  key: ContractXlsxColumnKey;
+  label: string;
+  width: number;
+  align: "left" | "center" | "right";
+}
+
+/** 生成与 PDF 预览同版式的 Excel 合同（A4 纵向，空列隐藏，审批通过含公章） */
 export async function renderContractXlsx(data: ContractDocumentData): Promise<Uint8Array> {
+  const DARK = "FF1D1D1F";
+  const TEXT = "FF3A3A3C";
+  const MUTED = "FF6B7280";
+  const LINE = "FFD9D9DE";
+  const HAIR = "FFE5E5E8";
+  const HEAD_FILL = "FFF3F3F5";
+  const FONT = "Arial";
+  const cellBorder = (style: "thin" | "hair", color: string) => ({
+    top: { style, color: { argb: color } },
+    bottom: { style, color: { argb: color } },
+    left: { style, color: { argb: color } },
+    right: { style, color: { argb: color } },
+  });
+  const richText = (
+    parts: Array<{ text: string; bold?: boolean; muted?: boolean; size?: number }>,
+  ) => ({
+    richText: parts.map((part) => ({
+      text: part.text,
+      font: {
+        name: FONT,
+        size: part.size ?? 8.5,
+        bold: part.bold,
+        color: { argb: part.muted ? MUTED : DARK },
+      },
+    })),
+  });
+  const numericOrText = (value: string): number | string => {
+    const parsed = Number(value);
+    return value.trim() !== "" && Number.isFinite(parsed) ? parsed : value;
+  };
+  const embedImage = async (
+    workbook: ExcelJS.Workbook,
+    key: string | null,
+    mimeHint: string | null,
+  ): Promise<number | null> => {
+    if (!key) {
+      return null;
+    }
+    try {
+      const object = await getObject(key);
+      const mime = (mimeHint || object.contentType || "").toLowerCase();
+      const extension = mime.includes("png") ? "png" : mime.includes("jpeg") || mime.includes("jpg") ? "jpeg" : null;
+      if (!extension) {
+        return null;
+      }
+      return workbook.addImage({
+        base64: Buffer.from(object.body).toString("base64"),
+        extension,
+      });
+    } catch {
+      return null;
+    }
+  };
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = data.letterhead?.companyName || data.exporter || "JXF-AI";
   workbook.created = new Date();
+
+  // 明细整列无内容时与 PDF 一致：隐藏该列，描述列占用剩余宽度
+  const showProductCode = data.items.some((item) => item.productCode.trim());
+  const showCustomerSku = data.items.some((item) => item.customerSku.trim());
+  const showHsCode = data.items.some((item) => item.hsCode.trim());
+  const showColor = data.items.some((item) => item.color.trim());
+  const showPackaging = data.items.some((item) => item.packagingType.trim() || item.packagingNote.trim());
+  const showUnit = data.items.some((item) => item.unit.trim());
+
+  const columns: ContractXlsxColumn[] = [
+    { key: "lineNo", label: "#", width: 5, align: "center" },
+    ...(showProductCode ? [{ key: "productCode" as const, label: "Product Code", width: 13, align: "left" as const }] : []),
+    { key: "description", label: "Product Description / Specification", width: 34, align: "left" },
+    ...(showCustomerSku
+      ? [{ key: "customerSku" as const, label: "Buyer's Item No.", width: 12, align: "left" as const }]
+      : []),
+    ...(showHsCode ? [{ key: "hsCode" as const, label: "HS Code", width: 11, align: "left" as const }] : []),
+    ...(showColor ? [{ key: "color" as const, label: "Colour", width: 10, align: "left" as const }] : []),
+    ...(showPackaging ? [{ key: "packaging" as const, label: "Packaging", width: 13, align: "left" as const }] : []),
+    { key: "qty", label: "Qty", width: 11, align: "right" },
+    ...(showUnit ? [{ key: "unit" as const, label: "Unit", width: 8, align: "center" as const }] : []),
+    { key: "unitPrice", label: "Unit Price", width: 12, align: "right" },
+    { key: "amount", label: "Amount", width: 12, align: "right" },
+  ];
+  const lastCol = columns.length;
+  const midCol = Math.ceil(lastCol / 2);
+  const colLetter = (index: number) => String.fromCharCode(64 + index);
+
   const sheet = workbook.addWorksheet("Contract", {
-    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1 },
+    views: [{ showGridLines: false }],
+    pageSetup: {
+      paperSize: 9,
+      orientation: "portrait",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      horizontalCentered: true,
+      margins: { left: 0.35, right: 0.35, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 },
+    },
+    headerFooter: {
+      oddFooter:
+        "&LThis contract is system generated. Please sign and return one copy for confirmation.&RPage &P of &N",
+    },
   });
-  sheet.columns = [
-    { width: 6 },
-    { width: 18 },
-    { width: 42 },
-    { width: 16 },
-    { width: 12 },
-    { width: 12 },
-    { width: 18 },
-    { width: 12 },
-    { width: 8 },
-    { width: 14 },
-    { width: 16 },
-  ];
+  sheet.columns = columns.map((column) => ({ width: column.width }));
+  const totalWidth = columns.reduce((sum, column) => sum + column.width, 0);
+  const halfWidth = Math.max(10, totalWidth / 2 - 1);
+  // 合并单元格不会自动撑高行，按字符显示宽度估算换行数显式设置行高
+  const displayWidth = (text: string) =>
+    [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+  const wrappedLines = (text: string, widthChars: number) =>
+    text
+      .split("\n")
+      .reduce((sum, line) => sum + Math.max(1, Math.ceil(displayWidth(line) / Math.max(6, widthChars))), 0);
+  const rowHeightFor = (text: string, widthChars: number, lineHeight = 12, minHeight = 15) =>
+    Math.max(minHeight, wrappedLines(text, widthChars * 0.95) * lineHeight + 4);
 
-  const titleFont = { name: "Arial", size: 16, bold: true };
-  const labelFont = { name: "Arial", size: 9, color: { argb: "FF6B7280" } };
-  const bodyFont = { name: "Arial", size: 9 };
-
-  sheet.mergeCells("A1:K1");
-  sheet.getCell("A1").value = "SALES CONTRACT";
-  sheet.getCell("A1").font = titleFont;
-  sheet.getCell("A1").alignment = { horizontal: "center" };
-
-  const metaRows: Array<[string, string]> = [
-    ["Contract No.", data.code],
-    ["Contract Date", formatContractDate(data.contractDate)],
-    ["Latest Shipment Date", formatContractDate(data.latestShipDate)],
-    ["Currency", data.currency],
-    ["Trade Terms", [data.priceTerm, data.priceTermNote].filter(Boolean).join(" · ")],
-    ["Payment Method", data.paymentMethod],
-    ["Payment Terms", data.paymentTerm],
-    ["Mode of Transport", data.transportMode],
-    ["Port of Loading", data.portLoading],
-    ["Port of Destination", data.portDestination],
-  ];
-  let rowIndex = 3;
-  for (const [label, value] of metaRows) {
-    sheet.getCell(`A${rowIndex}`).value = label;
-    sheet.getCell(`A${rowIndex}`).font = labelFont;
-    sheet.mergeCells(`B${rowIndex}:E${rowIndex}`);
-    sheet.getCell(`B${rowIndex}`).value = value || "—";
-    sheet.getCell(`B${rowIndex}`).font = bodyFont;
-    rowIndex += 1;
-  }
-
-  rowIndex += 1;
-  const payLines = contractPaymentLines(data);
-  if (payLines.length > 0) {
-    sheet.getCell(`A${rowIndex}`).value = "BENEFICIARY BANK DETAILS";
-    sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 10, bold: true };
-    rowIndex += 1;
-    for (const line of payLines) {
-      sheet.getCell(`A${rowIndex}`).value = line.label;
-      sheet.getCell(`A${rowIndex}`).font = labelFont;
-      sheet.mergeCells(`B${rowIndex}:E${rowIndex}`);
-      sheet.getCell(`B${rowIndex}`).value = line.value;
-      sheet.getCell(`B${rowIndex}`).font = bodyFont;
-      rowIndex += 1;
+  const mergeCells = (rowNumber: number, from: number, to: number) => {
+    if (to > from) {
+      sheet.mergeCells(`${colLetter(from)}${rowNumber}:${colLetter(to)}${rowNumber}`);
+    }
+  };
+  const mergeAll = (rowNumber: number) => mergeCells(rowNumber, 1, lastCol);
+  let rowIndex = 1;
+  const separator = (style: "thin" | "medium", color: string, height = 5) => {
+    const row = sheet.getRow(rowIndex);
+    row.height = height;
+    for (let col = 1; col <= lastCol; col += 1) {
+      row.getCell(col).border = { bottom: { style, color: { argb: color } } };
     }
     rowIndex += 1;
+  };
+
+  // LOGO 与公章：PNG/JPG 嵌入；公章只在审批通过及之后状态显示
+  const logoId = await embedImage(workbook, data.letterhead?.logoKey ?? null, data.letterhead?.logoMime ?? null);
+  const sealId =
+    contractSealVisible(data.status) && data.letterhead?.sealKey
+      ? await embedImage(workbook, data.letterhead.sealKey, data.letterhead.sealMime ?? null)
+      : null;
+
+  const letterhead = data.letterhead;
+  const sellerCompany = letterhead?.companyName || data.exporter || "";
+  const sellerAddress = letterhead?.addressEn || letterhead?.address || data.exporterAddress || "";
+  const sellerPhone = letterhead?.contactPhone || data.exporterPhone || "";
+  const sellerEmail = letterhead?.contactEmail || "";
+  const sellerWebsite = letterhead ? websiteDisplay(letterhead.website) : "";
+
+  const headerInfoStart = logoId !== null ? 2 : 1;
+  const headerInfoEnd = Math.max(headerInfoStart, lastCol - 2);
+
+  // 页眉：左侧公司信息，右侧 SALES CONTRACT 与单号/日期
+  const headerRow = sheet.getRow(rowIndex);
+  headerRow.height = logoId !== null ? 44 : 24;
+  mergeCells(rowIndex, headerInfoStart, headerInfoEnd);
+  headerRow.getCell(headerInfoStart).value = sellerCompany || "—";
+  headerRow.getCell(headerInfoStart).font = { name: FONT, size: 12, bold: true, color: { argb: DARK } };
+  headerRow.getCell(headerInfoStart).alignment = { vertical: "middle" };
+  mergeCells(rowIndex, lastCol - 1, lastCol);
+  headerRow.getCell(lastCol - 1).value = "SALES CONTRACT";
+  headerRow.getCell(lastCol - 1).font = { name: FONT, size: 15, bold: true, color: { argb: DARK } };
+  headerRow.getCell(lastCol - 1).alignment = { horizontal: "right", vertical: "middle" };
+  if (logoId !== null) {
+    sheet.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 44, height: 30 } });
   }
-  sheet.getCell(`A${rowIndex}`).value = "SELLER";
-  sheet.getCell(`A${rowIndex}`).font = labelFont;
-  sheet.getCell(`F${rowIndex}`).value = "BUYER";
-  sheet.getCell(`F${rowIndex}`).font = labelFont;
   rowIndex += 1;
-  sheet.mergeCells(`A${rowIndex}:E${rowIndex}`);
-  sheet.getCell(`A${rowIndex}`).value = [
-    data.letterhead?.companyName || data.exporter,
-    data.letterhead?.addressEn || data.letterhead?.address || data.exporterAddress,
-    data.letterhead?.contactPhone || data.exporterPhone,
-    data.letterhead?.contactEmail,
-    data.letterhead ? websiteDisplay(data.letterhead.website) : "",
+
+  const addressRow = sheet.getRow(rowIndex);
+  addressRow.height = 24;
+  mergeCells(rowIndex, headerInfoStart, headerInfoEnd);
+  addressRow.getCell(headerInfoStart).value = sellerAddress;
+  addressRow.getCell(headerInfoStart).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  addressRow.getCell(headerInfoStart).alignment = { wrapText: true, vertical: "top" };
+  mergeCells(rowIndex, lastCol - 1, lastCol);
+  addressRow.getCell(lastCol - 1).value = `Contract No.: ${data.code}`;
+  addressRow.getCell(lastCol - 1).font = { name: FONT, size: 8.5, color: { argb: MUTED } };
+  addressRow.getCell(lastCol - 1).alignment = { horizontal: "right", vertical: "top" };
+  rowIndex += 1;
+
+  const contactRow = sheet.getRow(rowIndex);
+  mergeCells(rowIndex, headerInfoStart, headerInfoEnd);
+  contactRow.getCell(headerInfoStart).value = [
+    sellerPhone ? `Tel: ${sellerPhone}` : "",
+    sellerEmail ? `Email: ${sellerEmail}` : "",
   ]
     .filter(Boolean)
-    .join("\n");
-  sheet.getCell(`A${rowIndex}`).font = bodyFont;
-  sheet.getCell(`A${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
-  sheet.mergeCells(`F${rowIndex}:K${rowIndex}`);
-  sheet.getCell(`F${rowIndex}`).value = [
-    data.customer.companyName,
+    .join("   ");
+  contactRow.getCell(headerInfoStart).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  mergeCells(rowIndex, lastCol - 1, lastCol);
+  contactRow.getCell(lastCol - 1).value = `Contract Date: ${formatContractDate(data.contractDate) || "—"}`;
+  contactRow.getCell(lastCol - 1).font = { name: FONT, size: 8.5, color: { argb: MUTED } };
+  contactRow.getCell(lastCol - 1).alignment = { horizontal: "right", vertical: "top" };
+  rowIndex += 1;
+
+  const websiteRow = sheet.getRow(rowIndex);
+  mergeCells(rowIndex, headerInfoStart, headerInfoEnd);
+  websiteRow.getCell(headerInfoStart).value = sellerWebsite;
+  websiteRow.getCell(headerInfoStart).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  rowIndex += 1;
+
+  separator("thin", DARK, 5);
+  rowIndex += 1;
+
+  // 买卖双方：左右两栏，与 PDF 一致
+  const sellerLines = [
+    "SELLER",
+    sellerCompany || "—",
+    sellerAddress,
+    sellerPhone ? `Tel: ${sellerPhone}` : "",
+    sellerEmail ? `Email: ${sellerEmail}` : "",
+    sellerWebsite,
+  ].filter(Boolean);
+  const buyerLines = [
+    "BUYER",
+    data.customer.companyName || "—",
     data.customer.address,
     data.customer.country,
     data.customer.contactName ? `Attn: ${data.customer.contactName}` : "",
     data.customer.email ? `Email: ${data.customer.email}` : "",
     data.customer.phone ? `Tel: ${data.customer.phone}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-  sheet.getCell(`F${rowIndex}`).font = bodyFont;
-  sheet.getCell(`F${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
-  rowIndex += 2;
-
-  const headerRow = sheet.getRow(rowIndex);
-  ["#", "Product Code", "Description / Specification", "Buyer's Item No.", "HS Code", "Colour", "Packaging", "Qty", "Unit", "Unit Price", "Amount"].forEach(
-    (label, index) => {
-      const cell = headerRow.getCell(index + 1);
-      cell.value = label;
-      cell.font = { name: "Arial", size: 9, bold: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F4F6" } };
-      cell.alignment = { vertical: "middle", horizontal: index === 2 ? "left" : "center" };
-    },
-  );
-  rowIndex += 1;
-
-  for (const item of data.items) {
+  ].filter(Boolean);
+  const partyRows = Math.max(sellerLines.length, buyerLines.length);
+  for (let i = 0; i < partyRows; i += 1) {
     const row = sheet.getRow(rowIndex);
-    row.values = [
-      item.lineNo,
-      item.productCode,
-      [item.nameEn || item.nameCn, specWithUnit(item.specCn, item.unit), item.remark].filter(Boolean).join("\n"),
-      item.customerSku,
-      item.hsCode,
-      item.color,
-      [item.packagingType, item.packagingNote].filter(Boolean).join(" · "),
-      Number(item.qty) || item.qty,
-      item.unit,
-      Number(item.unitPrice) || item.unitPrice,
-      Number(item.amount) || item.amount,
-    ];
-    row.font = bodyFont;
-    row.alignment = { wrapText: true, vertical: "top" };
-    row.getCell(10).numFmt = "#,##0.00";
-    row.getCell(11).numFmt = "#,##0.00";
+    const leftText = sellerLines[i];
+    const rightText = buyerLines[i];
+    mergeCells(rowIndex, 1, midCol);
+    mergeCells(rowIndex, midCol + 1, lastCol);
+    const leftCell = row.getCell(1);
+    const rightCell = row.getCell(midCol + 1);
+    for (const [cell, text] of [
+      [leftCell, leftText],
+      [rightCell, rightText],
+    ] as const) {
+      if (!text) {
+        continue;
+      }
+      cell.value = text;
+      cell.font = {
+        name: FONT,
+        size: i === 0 ? 7.5 : i === 1 ? 9.5 : 8,
+        bold: i <= 1,
+        color: { argb: i === 0 ? MUTED : i === 1 ? DARK : TEXT },
+      };
+      cell.alignment = { wrapText: true, vertical: "top" };
+    }
+    row.height = Math.max(
+      rowHeightFor(leftText ?? "", halfWidth, 11),
+      rowHeightFor(rightText ?? "", halfWidth, 11),
+    );
     rowIndex += 1;
   }
 
+  separator("thin", LINE, 5);
+  rowIndex += 1;
+
+  // 合同基础信息：两列并排（标签浅色 + 值深色）
+  const metaRows: Array<[string, string]> = [
+    ["Contract Date", formatContractDate(data.contractDate) || "—"],
+    ["Latest Shipment Date", formatContractDate(data.latestShipDate) || "—"],
+    ["Currency", data.currency],
+    ["Trade Terms", [data.priceTerm, data.priceTermNote].filter(Boolean).join(" · ") || "—"],
+    ["Payment Method", data.paymentMethod || "—"],
+    ["Payment Terms", data.paymentTerm || "—"],
+    ["Mode of Transport", data.transportMode || "—"],
+    ["Port of Loading", data.portLoading || "—"],
+    ["Port of Destination", data.portDestination || "—"],
+  ];
+  for (let index = 0; index < metaRows.length; index += 2) {
+    const row = sheet.getRow(rowIndex);
+    const metaTexts: string[] = [];
+    for (let col = 0; col < 2; col += 1) {
+      const item = metaRows[index + col];
+      if (!item) {
+        continue;
+      }
+      const from = col === 0 ? 1 : midCol + 1;
+      const to = col === 0 ? midCol : lastCol;
+      mergeCells(rowIndex, from, to);
+      const cell = row.getCell(from);
+      cell.value = richText([
+        { text: `${item[0]}: `, bold: true, muted: true, size: 8 },
+        { text: item[1], size: 8.5 },
+      ]);
+      cell.alignment = { wrapText: true, vertical: "top" };
+      metaTexts.push(`${item[0]}: ${item[1]}`);
+    }
+    row.height = Math.max(...metaTexts.map((text) => rowHeightFor(text, halfWidth, 11.5)));
+    rowIndex += 1;
+  }
+  rowIndex += 1;
+
+  // 收款账户：单条字段整行展示（shrinkToFit 保持一行，不折行）
+  const payLines = contractPaymentLines(data);
+  if (payLines.length > 0) {
+    const bankTitle = sheet.getRow(rowIndex);
+    mergeAll(rowIndex);
+    bankTitle.getCell(1).value = "BENEFICIARY BANK DETAILS";
+    bankTitle.getCell(1).font = { name: FONT, size: 8.5, bold: true, color: { argb: DARK } };
+    rowIndex += 1;
+    for (const line of payLines) {
+      const row = sheet.getRow(rowIndex);
+      mergeAll(rowIndex);
+      row.getCell(1).value = richText([
+        { text: `${line.label}: `, bold: true, muted: true, size: 8 },
+        { text: line.value, size: 8.5 },
+      ]);
+      row.getCell(1).alignment = { vertical: "middle", shrinkToFit: true };
+      rowIndex += 1;
+    }
+    rowIndex += 1;
+  }
+
+  // 明细表头
+  const tableHeader = sheet.getRow(rowIndex);
+  tableHeader.height = 26;
+  columns.forEach((column, index) => {
+    const cell = tableHeader.getCell(index + 1);
+    cell.value = column.label;
+    cell.font = { name: FONT, size: 8, bold: true, color: { argb: DARK } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEAD_FILL } };
+    cell.alignment = { horizontal: column.align, vertical: "middle", wrapText: true };
+    cell.border = cellBorder("thin", LINE);
+  });
+  rowIndex += 1;
+
+  if (data.items.length === 0) {
+    const row = sheet.getRow(rowIndex);
+    mergeAll(rowIndex);
+    row.getCell(1).value = "No items.";
+    row.getCell(1).font = { name: FONT, size: 8.5, color: { argb: MUTED } };
+    rowIndex += 1;
+  }
+
+  for (const item of data.items) {
+    const descriptionLines = [
+      item.nameEn || item.productCode || "—",
+      specWithUnit(item.specCn, item.unit),
+      ...(showPackaging ? [] : [item.packagingType, item.packagingNote]),
+      item.remark,
+    ].filter(Boolean);
+    const cellValues: Record<ContractXlsxColumnKey, string | number> = {
+      lineNo: item.lineNo,
+      productCode: item.productCode || "—",
+      description: descriptionLines.join("\n"),
+      customerSku: item.customerSku || "—",
+      hsCode: item.hsCode || "—",
+      color: item.color || "—",
+      packaging: [item.packagingType, item.packagingNote].filter(Boolean).join(" · ") || "—",
+      qty: formatInputNumber(item.qty) || "—",
+      unit: item.unit || "—",
+      unitPrice: numericOrText(item.unitPrice),
+      amount: numericOrText(item.amount),
+    };
+    const row = sheet.getRow(rowIndex);
+    let maxLines = 1;
+    columns.forEach((column, index) => {
+      const cell = row.getCell(index + 1);
+      cell.value = cellValues[column.key];
+      cell.font = {
+        name: FONT,
+        size: column.key === "lineNo" ? 7.5 : 8,
+        color: { argb: column.key === "lineNo" ? MUTED : TEXT },
+      };
+      cell.alignment = { horizontal: column.align, vertical: "top", wrapText: true };
+      cell.border = cellBorder("hair", HAIR);
+      if (column.key === "unitPrice" || column.key === "amount") {
+        cell.numFmt = "#,##0.00";
+      }
+      maxLines = Math.max(maxLines, wrappedLines(String(cellValues[column.key]), Math.max(5, column.width - 1)));
+    });
+    row.height = Math.max(16, maxLines * 10.5 + 4);
+    rowIndex += 1;
+  }
+
+  // 汇总：Discount 未填写（为空或 0）时不显示该行
   const subtotal = Number(data.subtotalAmount) || data.items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
   const discount = Number(data.discountAmount) || 0;
   const freight = Number(data.freightAmount) || 0;
@@ -1599,41 +2048,135 @@ export async function renderContractXlsx(data: ContractDocumentData): Promise<Ui
   const grandTotal = Number(data.totalAmount) || subtotal - discount + freight + other;
   const summaryRows: Array<[string, string]> = [
     ["Subtotal", formatMoneyText(subtotal, data.currency)],
-    ["Discount", formatMoneyText(discount, data.currency)],
+    ...(Math.abs(discount) > 0.000001
+      ? ([["Discount", formatMoneyText(discount, data.currency)]] as Array<[string, string]>)
+      : []),
     ["Freight", formatMoneyText(freight, data.currency)],
     ["Other Charges", formatMoneyText(other, data.currency)],
     ["Grand Total", formatMoneyText(grandTotal, data.currency)],
-    ["Amount in Words", amountInWords(grandTotal, data.currency)],
   ];
+  rowIndex += 1;
   for (const [label, value] of summaryRows) {
     const row = sheet.getRow(rowIndex);
-    row.getCell(10).value = label;
-    row.getCell(10).font = { name: "Arial", size: 9, bold: label === "Grand Total" };
-    row.getCell(10).alignment = { horizontal: "right" };
-    row.getCell(11).value = value;
-    row.getCell(11).font = { name: "Arial", size: 9, bold: label === "Grand Total" };
-    row.getCell(11).alignment = { horizontal: "right", wrapText: label === "Amount in Words" };
+    const strong = label === "Grand Total";
+    const labelCell = row.getCell(lastCol - 1);
+    labelCell.value = label;
+    labelCell.font = {
+      name: FONT,
+      size: strong ? 9.5 : 8.5,
+      bold: strong,
+      color: { argb: strong ? DARK : TEXT },
+    };
+    labelCell.alignment = { horizontal: "right", vertical: "middle" };
+    const valueCell = row.getCell(lastCol);
+    valueCell.value = value;
+    valueCell.font = {
+      name: FONT,
+      size: strong ? 9.5 : 8.5,
+      bold: strong,
+      color: { argb: strong ? DARK : TEXT },
+    };
+    valueCell.alignment = { horizontal: "right", vertical: "middle", shrinkToFit: true };
     rowIndex += 1;
   }
-
+  const wordsRow = sheet.getRow(rowIndex);
+  mergeAll(rowIndex);
+  wordsRow.getCell(1).value = richText([
+    { text: "Amount in Words: ", bold: true, muted: true, size: 8 },
+    { text: amountInWords(grandTotal, data.currency), size: 8.5 },
+  ]);
+  wordsRow.getCell(1).alignment = { wrapText: true, vertical: "top" };
+  wordsRow.height = rowHeightFor(`Amount in Words: ${amountInWords(grandTotal, data.currency)}`, totalWidth, 12);
   rowIndex += 1;
+  separator("medium", LINE, 4);
+  rowIndex += 1;
+
+  // 条款：标题行 + 每段条款先标题后正文（与 PDF 一致）
+  const seenLabels = new Set<string>();
   const termBlocks = TERM_SECTION_LABELS.map(([key, label]) => ({ label, value: data.terms[key] ?? "" }))
-    .filter((item) => item.value)
-    .filter((item, index, array) => array.findIndex((other) => other.label === item.label) === index);
+    .filter((item) => {
+      if (!item.value || seenLabels.has(item.label)) {
+        return false;
+      }
+      seenLabels.add(item.label);
+      return true;
+    });
   if (termBlocks.length > 0) {
-    sheet.getCell(`A${rowIndex}`).value = "TERMS AND CONDITIONS";
-    sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 10, bold: true };
+    const termsTitle = sheet.getRow(rowIndex);
+    mergeAll(rowIndex);
+    termsTitle.getCell(1).value = "TERMS AND CONDITIONS";
+    termsTitle.getCell(1).font = { name: FONT, size: 8.5, bold: true, color: { argb: DARK } };
     rowIndex += 1;
     termBlocks.forEach((item, index) => {
-      sheet.getCell(`A${rowIndex}`).value = `${index + 1}. ${item.label}`;
-      sheet.getCell(`A${rowIndex}`).font = { name: "Arial", size: 9, bold: true };
-      sheet.mergeCells(`B${rowIndex}:K${rowIndex}`);
-      sheet.getCell(`B${rowIndex}`).value = item.value;
-      sheet.getCell(`B${rowIndex}`).font = bodyFont;
-      sheet.getCell(`B${rowIndex}`).alignment = { wrapText: true, vertical: "top" };
+      const labelRow = sheet.getRow(rowIndex);
+      mergeAll(rowIndex);
+      labelRow.getCell(1).value = `${index + 1}. ${item.label}`;
+      labelRow.getCell(1).font = { name: FONT, size: 8.5, bold: true, color: { argb: DARK } };
+      rowIndex += 1;
+      const valueRow = sheet.getRow(rowIndex);
+      mergeAll(rowIndex);
+      valueRow.getCell(1).value = item.value;
+      valueRow.getCell(1).font = { name: FONT, size: 8.5, color: { argb: TEXT } };
+      valueRow.getCell(1).alignment = { wrapText: true, vertical: "top" };
+      valueRow.height = rowHeightFor(item.value, totalWidth, 12);
       rowIndex += 1;
     });
   }
+  rowIndex += 1;
+
+  // 签署区：左右两栏；审批通过的合同在卖方签署区下方加盖公章图片
+  const signatureBlocks: Array<{ company: string; date: string }> = [
+    { company: sellerCompany || "—", date: formatContractDate(data.contractDate) || "____________" },
+    { company: data.customer.companyName || "—", date: "____________________" },
+  ];
+  for (let i = 0; i < 5; i += 1) {
+    const row = sheet.getRow(rowIndex);
+    const lineIndex = i;
+    for (let col = 0; col < 2; col += 1) {
+      const block = signatureBlocks[col];
+      const from = col === 0 ? 1 : midCol + 1;
+      const to = col === 0 ? midCol : lastCol;
+      mergeCells(rowIndex, from, to);
+      const cell = row.getCell(from);
+      if (lineIndex === 0) {
+        cell.value = col === 0 ? "SELLER" : "BUYER";
+        cell.font = { name: FONT, size: 8, bold: true, color: { argb: MUTED } };
+      } else if (lineIndex === 1) {
+        cell.value = block.company;
+        cell.font = { name: FONT, size: 9, bold: true, color: { argb: DARK } };
+      } else if (lineIndex === 2) {
+        cell.value = "Authorized Signatory: ____________________";
+        cell.font = { name: FONT, size: 8.5, color: { argb: TEXT } };
+      } else if (lineIndex === 3) {
+        cell.value = "Signature / Company Stamp";
+        cell.font = { name: FONT, size: 8, color: { argb: MUTED } };
+      } else {
+        cell.value = `Date: ${block.date}`;
+        cell.font = { name: FONT, size: 8.5, color: { argb: TEXT } };
+      }
+      cell.alignment = { vertical: "middle" };
+    }
+    rowIndex += 1;
+  }
+  // 盖章留白：两行高度容纳 68px 公章图片
+  const sealSpaceTop = rowIndex;
+  sheet.getRow(rowIndex).height = 28;
+  rowIndex += 1;
+  sheet.getRow(rowIndex).height = 28;
+  rowIndex += 1;
+  if (sealId !== null) {
+    sheet.addImage(sealId, {
+      tl: { col: 1, row: sealSpaceTop - 1 },
+      ext: { width: 68, height: 68 },
+    });
+  }
+  // 签署底线
+  const signLine = sheet.getRow(rowIndex);
+  signLine.height = 4;
+  for (let col = 1; col <= lastCol; col += 1) {
+    signLine.getCell(col).border = { bottom: { style: "thin", color: { argb: LINE } } };
+  }
+  rowIndex += 1;
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);

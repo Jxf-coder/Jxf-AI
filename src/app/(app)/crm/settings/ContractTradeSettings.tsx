@@ -50,17 +50,27 @@ export interface TermTemplateView {
 
 /** 英文条款的固定段落，与合同编辑器、PDF 渲染保持同一顺序 */
 const TERM_SECTIONS: Array<{ key: string; label: string }> = [
-  { key: "productSpecsQuality", label: "1. Product Specifications and Quality" },
-  { key: "quantityTolerance", label: "2. Quantity and Tolerance" },
-  { key: "pricePayment", label: "3. Price and Payment Terms" },
-  { key: "deliveryShipment", label: "4. Delivery and Shipment" },
-  { key: "packagingMarking", label: "5. Packaging and Marking" },
-  { key: "inspectionAcceptance", label: "6. Inspection and Acceptance" },
-  { key: "claimsLiability", label: "7. Claims and Liability" },
-  { key: "forceMajeure", label: "8. Force Majeure" },
-  { key: "governingLaw", label: "9. Governing Law" },
-  { key: "disputeResolution", label: "10. Dispute Resolution" },
-  { key: "otherAgreements", label: "11. Other Agreements" },
+  { key: "payment", label: "1. Payment" },
+  { key: "deliveryTime", label: "2. Delivery Time" },
+  { key: "packing", label: "3. Packing" },
+  { key: "transshipment", label: "4. Transshipment" },
+  { key: "partialShipment", label: "5. Partial Shipment" },
+  { key: "portAndTradeTerms", label: "6. Port of Loading and Trade Terms" },
+  { key: "qualityInspectionClaims", label: "7. Quality Inspection and Claims" },
+  { key: "paymentDefault", label: "8. Payment Default and Late Payment" },
+  { key: "retentionOfTitle", label: "9. Retention of Title and Transfer of Risk" },
+  {
+    key: "buyerIntellectualProperty",
+    label: "10. Buyer-Supplied Designs, Specifications and Intellectual Property Rights",
+  },
+  { key: "orderCancellation", label: "11. Order Cancellation and Modification" },
+  {
+    key: "delayedShipment",
+    label: "12. Delayed Shipment, Collection or Taking Delivery",
+  },
+  { key: "governingLawDispute", label: "13. Governing Law and Dispute Resolution" },
+  { key: "forceMajeure", label: "14. Force Majeure" },
+  { key: "amendmentsLanguage", label: "15. Contract Amendments and Language" },
 ];
 
 const EMPTY_ACCOUNT: PaymentAccountView = {

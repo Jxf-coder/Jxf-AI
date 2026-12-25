@@ -165,6 +165,8 @@ export default async function CrmArchivesPage({
   };
   const page = Math.max(1, Number.parseInt(single(raw.page), 10) || 1);
   const offset = (page - 1) * PAGE_SIZE;
+  // 工作台「新增客户」入口带 ?new=1 进入时自动打开新增客户弹窗
+  const autoCreate = single(raw.new) === "1";
 
   const session = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -406,6 +408,7 @@ export default async function CrmArchivesPage({
       page={page}
       pageSize={PAGE_SIZE}
       canWrite={data.canWrite}
+      autoCreate={autoCreate}
       dictOptions={buildCrmDictionaryOptions(data.dictionaryRows)}
     />
   );

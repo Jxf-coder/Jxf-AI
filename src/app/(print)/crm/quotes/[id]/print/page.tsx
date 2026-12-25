@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 
 import { requireSession } from "@/lib/auth/session";
 import { getDefaultCompanyLetterhead } from "@/lib/crm/letterheads";
-import { englishCountryName, formatMoneyValue, specWithUnit } from "@/lib/crm/outward-format";
+import { englishCountryName, formatInputNumber, formatMoneyValue, specWithUnit, stripBankDetailsFromRemark } from "@/lib/crm/outward-format";
 import { normalizeQuoteTiers, tierRangeLabel } from "@/lib/crm/quote-tiers";
 import { websiteDisplay, websiteHref } from "@/lib/crm/website";
 import { resolveUserContext, withUserContext } from "@/lib/db/user-context";
@@ -19,6 +19,11 @@ function money(value: string, currency: string): string {
     ? parsed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : "0.00";
   return `${currency} ${text}`;
+}
+
+/** 写入 @page margin box 的 CSS 字符串：转义引号/反斜杠并压平换行 */
+function cssContent(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n\t]+/g, " ").trim();
 }
 
 /** jsonb → 客户信息（六字段，缺失一律空串） */
@@ -112,6 +117,7 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
       sales_user_id: string | null;
       account_name: string | null;
       account_company: string | null;
+      account_company_en: string | null;
       account_address: string | null;
       account_country: string | null;
       contact_name: string | null;
@@ -131,6 +137,7 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
               q.contract_code, q.sent_to, q.department_id, q.sales_user_id,
               q.letterhead_snapshot, q.customer_info,
               a.name as account_name, a.company_name as account_company,
+              a.company_name_en as account_company_en,
               a.address as account_address, a.country as account_country,
               c.name as contact_name, c.email as contact_email,
               c.phone as contact_phone, c.mobile as contact_mobile,
@@ -218,10 +225,15 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
 
   const { quote, items, letterhead } = data;
 
-  // 客户信息：单据 customer_info 优先，空字段回退客户 / 联系人档案
+  // 客户信息：单据 customer_info 优先，空字段回退客户 / 联系人档案；客户名优先「客户名字」
   const customerInfo = mapCustomerInfo(quote.customer_info);
   const customer = {
-    companyName: customerInfo.companyName || quote.account_company || quote.account_name || "",
+    companyName:
+      customerInfo.companyName ||
+      quote.account_company_en ||
+      quote.account_company ||
+      quote.account_name ||
+      "",
     address: customerInfo.address || quote.account_address || "",
     country: englishCountryName(customerInfo.country || quote.account_country || ""),
     contactName: customerInfo.contactName || quote.contact_name || "",
@@ -232,9 +244,44 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
   const companyName = letterhead?.companyName || quote.exporter || "";
   const websiteLink = letterhead ? websiteHref(letterhead.website) : null;
   const websiteText = letterhead ? websiteDisplay(letterhead.website) : "";
+  // 银行账号不对外：备注里的银行信息行在打印/预览时一并过滤
+  const visibleRemark = stripBankDetailsFromRemark(quote.remark ?? "");
+  // 明细表整列无内容的列自动隐藏：所有明细都没有数量区间时只保留单价列
+  const showRangeColumn = items.some((item) => {
+    const tiers = normalizeQuoteTiers(item.price_tiers).filter((tier) => tier.minQty || tier.unitPrice);
+    if (tiers.length > 0) {
+      return tiers.some((tier) => tier.minQty);
+    }
+    return Boolean(item.moq_qty || item.qty);
+  });
+
+  const headerMeta = [
+    companyName,
+    letterhead?.contactPhone || letterhead?.contactEmail || "",
+    websiteText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // 每页页眉（公司信息 + 报价单号）与页脚（Page X of Y）：@page margin box 会在每页重复
+  const printRunningCss = `@media print {
+  @page {
+    size: A4;
+    margin: 18mm 14mm 16mm 14mm;
+    @top-left { content: "${cssContent(headerMeta)}"; font-size: 8pt; color: #555; }
+    @top-right { content: "${cssContent(`QUOTATION · ${quote.code}`)}"; font-size: 8pt; color: #555; }
+    @bottom-left { content: "This quotation is system generated."; font-size: 7pt; color: #888; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #555; }
+  }
+  @page:first {
+    margin-top: 6mm;
+    @top-left { content: none; }
+    @top-right { content: none; }
+  }
+}`;
 
   return (
-    <main className="mx-auto max-w-[900px] bg-white px-8 pb-10 print:max-w-none print:px-0 print:pb-0">
+    <main className="mx-auto max-w-[900px] bg-white px-8 pb-10 print:max-w-none print:px-0 print:pt-0 print:pb-0">
+      <style>{printRunningCss}</style>
       <PrintBar />
 
       <header className="border-b-2 border-zinc-900 pb-5">
@@ -348,13 +395,14 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
                     unitPrice: item.unit_price,
                   },
                 ];
+          const moqDisplay = formatInputNumber(item.moq_qty || tiers[0]?.minQty || "");
           const meta = [
             specWithUnit(item.spec_cn ?? "", item.unit ?? ""),
             item.customer_sku ? `SKU ${item.customer_sku}` : "",
             item.hs_code ? `HS Code ${item.hs_code}` : "",
             item.color ? `Colour ${item.color}` : "",
-            item.moq_qty || tiers[0]?.minQty
-              ? `MOQ ${item.moq_qty || tiers[0]?.minQty}${item.unit ? ` ${item.unit}` : ""}`
+            moqDisplay
+              ? `MOQ ${moqDisplay}${item.unit ? ` ${item.unit}` : ""}`
               : item.moq
                 ? `MOQ ${item.moq}`
                 : "",
@@ -368,7 +416,7 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="break-words text-[12px] font-semibold text-zinc-900">
-                    {item.line_no}. {item.name_en || item.name_cn || item.product_code || "—"}
+                    {item.line_no}. {item.name_en || item.product_code || "—"}
                   </p>
                   {meta ? <p className="mt-0.5 break-words text-[10.5px] text-zinc-500">{meta}</p> : null}
                   {item.remark ? (
@@ -379,17 +427,23 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
               <table className="mt-2 w-full table-fixed border-collapse text-[10.5px]">
                 <thead>
                   <tr className="border-y border-zinc-200 bg-zinc-50 text-zinc-500">
-                    <th className="px-2 py-1 text-left font-semibold">Quantity Range</th>
-                    <th className="w-[120px] px-2 py-1 text-right font-semibold">Unit Price</th>
+                    {showRangeColumn ? (
+                      <th className="break-words px-2 py-1 text-left font-semibold">Quantity Range</th>
+                    ) : null}
+                    <th className={`${showRangeColumn ? "w-[120px]" : ""} break-words px-2 py-1 text-right font-semibold`}>
+                      Unit Price
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {displayTiers.map((tier, index) => (
                     <tr key={index} className="border-b border-zinc-100">
-                      <td className="px-2 py-1 text-zinc-700">
-                        {tier.minQty ? tierRangeLabel(tier, item.unit ?? "") : "Unit Price"}
-                      </td>
-                      <td className="px-2 py-1 text-right tabular-nums text-zinc-900">
+                      {showRangeColumn ? (
+                        <td className="break-words px-2 py-1 text-zinc-700">
+                          {tier.minQty ? tierRangeLabel(tier, item.unit ?? "") : "Unit Price"}
+                        </td>
+                      ) : null}
+                      <td className="break-words px-2 py-1 text-right tabular-nums text-zinc-900">
                         {quote.currency} {formatMoneyValue(tier.unitPrice)}
                       </td>
                     </tr>
@@ -424,25 +478,13 @@ export default async function QuotePrintPage({ params }: { params: Promise<{ id:
           <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Validity</p>
           <p className="mt-0.5 tabular-nums text-zinc-900">{quote.valid_until || "—"}</p>
         </div>
-        <div className="sm:col-span-2">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">
-            Bank Information
-          </p>
-          <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-900">
-            {[quote.bank_name, quote.bank_account].filter(Boolean).join(" · ") || "—"}
-          </p>
-        </div>
-        {quote.remark ? (
+        {visibleRemark ? (
           <div className="sm:col-span-2">
             <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-400">Remarks</p>
-            <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-900">{quote.remark}</p>
+            <p className="mt-0.5 whitespace-pre-wrap break-words text-zinc-900">{visibleRemark}</p>
           </div>
         ) : null}
       </section>
-
-      <footer className="mt-8 border-t border-zinc-200 pt-4 text-[11px] text-zinc-400">
-        This quotation is system generated. Amounts are subject to written confirmation by both parties.
-      </footer>
     </main>
   );
 }

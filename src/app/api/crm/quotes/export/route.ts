@@ -79,7 +79,7 @@ export async function GET(request: Request) {
       if (q) {
         values.push(likePattern(q));
         const key = `$${values.length}`;
-        // 明细导出与「报价明细查询」页同口径：单号 / 客户 / 产品代码 / 中文品名；
+        // 明细导出与「报价明细查询」页同口径：单号 / 客户 / 产品代码 / 英文品名；
         // 列表模式没有 quote_items 连接，退化为单号 / 客户 / 客户询价单
         conditions.push(
           mode === "items"
@@ -152,8 +152,7 @@ export async function GET(request: Request) {
             "产品代码",
             "客户货号",
             "海关代码",
-            "中文品名",
-            "中文规格",
+            "规格",
             "型号",
             "材质",
             "单位",
@@ -171,7 +170,6 @@ export async function GET(request: Request) {
             row.product_code,
             row.customer_sku,
             row.hs_code,
-            row.name_cn,
             row.spec_cn,
             row.model,
             row.material,

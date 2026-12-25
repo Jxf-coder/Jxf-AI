@@ -7,10 +7,8 @@ import { requireSession } from "@/lib/auth/session";
 import { composeAccountScopeSql } from "@/lib/crm/account-scope";
 import {
   contractPdfFilename,
-  contractXlsxFilename,
   loadContractDocumentData,
   renderContractPdf,
-  renderContractXlsx,
   type ContractDocumentData,
 } from "@/lib/crm/contract-document";
 import {
@@ -216,7 +214,7 @@ function buildContractMailBody(contract: ContractDocumentData): string {
 }
 
 /** 已审批或进入执行期的合同才允许对外发送 */
-const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "shipping", "completed"]);
+const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "signed", "shipping", "completed"]);
 function quoteHtml(
   label: string,
   original: { subject: string; fromAddr: string; toAddrs: string[]; at: string | null; bodyHtml: string; bodyText: string },
@@ -684,19 +682,13 @@ export default async function MailComposePage({
   if (contractDocument) {
     try {
       const pdfBytes = await renderContractPdf(contractDocument);
-      const xlsxBytes = await renderContractXlsx(contractDocument);
       const pdfKey = contractExportFixedKey({
         tenantId: context.tenantId,
         contractId: contractDocument.id,
         filename: contractPdfFilename(contractDocument),
       });
-      const xlsxKey = contractExportFixedKey({
-        tenantId: context.tenantId,
-        contractId: contractDocument.id,
-        filename: contractXlsxFilename(contractDocument),
-      });
       await putObject(pdfKey, pdfBytes);
-      await putObject(xlsxKey, xlsxBytes);
+      // 发送合同邮件只附带 PDF，不自动生成或附带 Excel 表格
       initialAttachments = [
         {
           name: contractPdfFilename(contractDocument),
@@ -704,16 +696,10 @@ export default async function MailComposePage({
           sizeBytes: pdfBytes.byteLength,
           storageKey: pdfKey,
         },
-        {
-          name: contractXlsxFilename(contractDocument),
-          mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          sizeBytes: xlsxBytes.byteLength,
-          storageKey: xlsxKey,
-        },
       ];
     } catch (error) {
       noticeToast = {
-        message: `合同 PDF / Excel 生成失败：${
+        message: `合同 PDF 生成失败：${
           error instanceof Error ? error.message : "未知错误"
         }。你仍可手动添加附件后发送。`,
         tone: "error",

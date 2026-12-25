@@ -1209,7 +1209,7 @@ export function ProductsClient({
                 name="q"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
-                placeholder="搜索产品代码、名称、中文简称、规格"
+                placeholder="搜索产品代码、名称、规格"
                 className="ui-control ui-search w-full pr-3"
               />
             </div>
@@ -1524,15 +1524,6 @@ export function ProductsClient({
                     options: dictionaries.productName,
                     label: "产品名称",
                   })}
-                </label>
-                <label className="block">
-                  <span className={fieldLabel}>中文简称</span>
-                  <input
-                    className={input}
-                    value={form.nameCn}
-                    disabled={!canWrite}
-                    onChange={(event) => patch("nameCn", event.target.value)}
-                  />
                 </label>
                 <label className="block">
                   <span className={fieldLabel}>规格</span>

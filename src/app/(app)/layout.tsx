@@ -6,6 +6,7 @@ import { BellSlot } from "@/components/shell/BellSlot";
 import { Shell } from "@/components/shell/Shell";
 import { ToastViewport } from "@/components/ui/toast";
 import { requireSession } from "@/lib/auth/session";
+import { canAccessMergeArchive } from "@/lib/crm/merge-archive-access";
 import {
   resolveUserContext,
   withUserContext,
@@ -23,6 +24,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const user = await requireSession();
   const requestId = (await headers()).get("x-request-id") ?? undefined;
   const branding = await getPublicBranding();
+  // 「已合并档案核对」白名单：CRM 顶部导航在 Shell 内渲染，需由这里透传
+  const canMergeArchive = canAccessMergeArchive(user.userId);
   // 侧栏折叠偏好由 Cookie 携带：首屏服务端就按收起态输出，避免挂载后再切换造成闪动
   const sidebarCollapsed = (await cookies()).get(SIDEBAR_COLLAPSED_COOKIE)?.value === "1";
 
@@ -86,6 +89,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         }))}
         pendingWorkReviews={pendingWorkReviews}
         initialSidebarCollapsed={sidebarCollapsed}
+        canMergeArchive={canMergeArchive}
         bellSlot={
           context && accessLevel ? (
             <Suspense fallback={<span className="topbar-bell" aria-hidden />}>

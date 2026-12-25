@@ -911,6 +911,20 @@
       "when": 1799092800000,
       "tag": "0129_quote_contract_outward_upgrade",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1799092800001,
+      "tag": "0130_contract_signed_and_terms",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1799092800002,
+      "tag": "0131_company_letterhead_seal",
+      "breakpoints": true
     }
   ]
 }

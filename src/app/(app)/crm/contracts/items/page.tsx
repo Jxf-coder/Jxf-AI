@@ -279,8 +279,7 @@ export default async function ContractItemsPage({
                 <th className={TH}>客户名称</th>
                 <th className={`${TH} w-[130px]`}>出口公司</th>
                 <th className={`${TH} w-[140px]`}>产品代码</th>
-                <th className={TH}>中文品名</th>
-                <th className={TH}>中文规格</th>
+                <th className={TH}>规格</th>
                 <th className={`${TH} w-[70px]`}>单位</th>
                 <th className={`${TH} w-[80px]`}>数量</th>
                 <th className={`${TH} w-[90px]`}>单价</th>
@@ -304,7 +303,6 @@ export default async function ContractItemsPage({
                   <td className={TD} title={row.account_name ?? ""}>{row.account_name || "—"}</td>
                   <td className={TD} title={row.exporter ?? ""}>{row.exporter || "—"}</td>
                   <td className={TD}>{row.product_code || "—"}</td>
-                  <td className={TD} title={row.name_cn ?? ""}>{row.name_cn || "—"}</td>
                   <td className={TD} title={row.spec_cn ?? ""}>{row.spec_cn || "—"}</td>
                   <td className={TD}>{row.unit || "—"}</td>
                   <td className={TD}>{row.qty}</td>

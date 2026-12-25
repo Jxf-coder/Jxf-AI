@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { CrmTabs } from "@/app/(app)/crm/CrmTabs";
 import { usePermission } from "@/components/permissions/usePermission";
 import { BrandMark } from "@/components/brand/BrandMark";
 import { AiIcon, ChatIcon, ChevronRightIcon, CloseIcon, KnowledgeIcon, LayersIcon, MenuIcon, PlugIcon, SearchIcon, SkillIcon, UserIcon } from "@/components/ui/icons";
@@ -26,6 +27,8 @@ interface ShellProps {
   initialSidebarCollapsed: boolean;
   /** 顶栏铃铛：由服务端在 Suspense 内流式补齐，避免阻塞外壳渲染 */
   bellSlot?: ReactNode;
+  /** 「已合并档案核对」单用户白名单：决定 CRM 顶部导航是否展示该子项 */
+  canMergeArchive: boolean;
   children: ReactNode;
 }
 
@@ -39,6 +42,7 @@ export function Shell({
   pendingWorkReviews,
   initialSidebarCollapsed,
   bellSlot,
+  canMergeArchive,
   children,
 }: ShellProps) {
   const { can } = usePermission();
@@ -79,6 +83,8 @@ export function Shell({
 
   const currentPath = pendingHref ?? pathname;
   const isActive = (prefix: string) => currentPath.startsWith(prefix);
+  /** 外贸CRM 板块导航直接嵌在顶栏内，仅 CRM 路由渲染 */
+  const isCrm = pathname === "/crm" || pathname.startsWith("/crm/");
 
   const chatLink = can("skill:use") ? (
     <Link
@@ -259,11 +265,17 @@ export function Shell({
       </aside>
 
       <div className="app-body">
-        <header className="topbar">
+        <header className={`topbar${isCrm ? " has-crm" : ""}`}>
           <div className="topbar-inner">
             <span className="topbar-logo">
               <BrandMark size="sm" label={siteName} />
             </span>
+
+            {isCrm ? (
+              <div className="topbar-crm">
+                <CrmTabs canMergeArchive={canMergeArchive} />
+              </div>
+            ) : null}
 
             <button
               type="button"

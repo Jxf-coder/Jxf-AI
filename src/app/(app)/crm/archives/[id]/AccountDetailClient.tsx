@@ -18,6 +18,7 @@ import { SocialLinksEditor } from "@/components/crm/SocialLinksEditor";
 
 import { auditActionLabel } from "@/lib/audit/labels";
 import { ARCHIVE_TABS } from "@/lib/crm/archive-tabs";
+import { extractEnglishName } from "@/lib/crm/outward-format";
 import { splitProductInterests } from "@/lib/crm/product-interest";
 import { normalizeSocialLinks, type SocialLink } from "@/lib/crm/social-links";
 
@@ -510,7 +511,7 @@ const ROLE_LABEL: Record<string, string> = {
 const EDIT_FIELDS: { name: keyof AccountDetail; label: string; wide?: boolean }[] = [
   { name: "name", label: "客户名称 *" },
   { name: "companyName", label: "公司名称" },
-  { name: "companyNameEn", label: "英文公司名称" },
+  { name: "companyNameEn", label: "客户名字" },
   // 国家 / 地区统一走 customer_region 字典（可搜索），不再单列「区域」；必填
   { name: "region", label: "国家 / 地区 *" },
   { name: "salesRegion", label: "销售区域" },
@@ -801,6 +802,9 @@ export function AccountDetailClient({
   const [editing, setEditing] = useState(false);
   /** 询盘内容在编辑抽屉里是受控文本域：便于「从归档邮件提取」回填，同时保留人工修改 */
   const [inquiryDraft, setInquiryDraft] = useState(account.inquiryContent);
+  /** 客户名字：随客户名称自动提取英文，人工改过之后不再自动覆盖，清空后恢复自动 */
+  const [editCompanyNameEn, setEditCompanyNameEn] = useState(account.companyNameEn);
+  const editCompanyNameEnEdited = useRef(false);
   const [extractingInquiry, setExtractingInquiry] = useState(false);
   useEffect(() => {
     setInquiryDraft(account.inquiryContent);
@@ -1953,6 +1957,8 @@ export function AccountDetailClient({
                 setEditError("");
                 setEditChecking(null);
                 editCheckedRef.current = {};
+                editCompanyNameEnEdited.current = false;
+                setEditCompanyNameEn(account.companyNameEn);
               }}
               disabled={pending}
             >
@@ -2118,6 +2124,27 @@ export function AccountDetailClient({
                     );
                   }
 
+                  if (field.name === "companyNameEn") {
+                    // 客户名字：受控输入，便于随客户名称自动提取英文后仍允许人工改写
+                    return (
+                      <label key={field.name} className={field.wide ? "sm:col-span-2" : undefined}>
+                        <span className={fieldLabel}>{field.label}</span>
+                        <input
+                          id={editFieldId}
+                          name="companyNameEn"
+                          maxLength={200}
+                          className={input}
+                          placeholder="用于报价单与合同，默认自动提取客户名称中的英文"
+                          value={editCompanyNameEn}
+                          onChange={(event) => {
+                            editCompanyNameEnEdited.current = event.target.value.trim().length > 0;
+                            setEditCompanyNameEn(event.target.value);
+                          }}
+                        />
+                      </label>
+                    );
+                  }
+
                   return (
                     <label key={field.name} className={field.wide ? "sm:col-span-2" : undefined}>
                       <span className={fieldLabel}>
@@ -2192,9 +2219,13 @@ export function AccountDetailClient({
                           }
                           className={editFieldInvalid ? `${input} ${inputInvalid}` : input}
                           aria-invalid={editFieldInvalid || undefined}
-                          onInput={() => {
+                          onInput={(event) => {
                             clearEditBlock(String(field.name));
                             editCheckedRef.current[String(field.name)] = "";
+                            // 客户名字跟随客户名称自动提取英文；人工改过之后保持用户输入
+                            if (field.name === "name" && !editCompanyNameEnEdited.current) {
+                              setEditCompanyNameEn(extractEnglishName(event.currentTarget.value));
+                            }
                           }}
                           onBlur={
                             field.name === "email" || field.name === "phone"

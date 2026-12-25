@@ -482,6 +482,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       other_info: unknown;
       letterhead_snapshot: unknown;
       approval_required: boolean;
+      signed_at: Date | null;
     }>(
       `select id, code, status, revision_no, from_quote_id, quote_code,
               contract_date::text as contract_date, latest_ship_date::text as latest_ship_date,
@@ -498,7 +499,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
               bank_account, bank_name, shipping_deadline, documents_note, inspection_note,
               special_note, remark, expected_ratio::text as expected_ratio,
               exporter_signature, importer_signature, display_info, terms, other_info,
-              letterhead_snapshot, approval_required
+              letterhead_snapshot, approval_required, signed_at
          from contracts
         where id = $1 and tenant_id = $2`,
       [contractId, context.tenantId],
@@ -566,8 +567,9 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       mime: string | null;
       size_bytes: number;
       created_at: Date;
+      kind: string;
     }>(
-      `select id, name, mime, size_bytes, created_at
+      `select id, name, mime, size_bytes, created_at, kind
          from contract_documents
         where contract_id = $1 and tenant_id = $2
         order by created_at desc`,
@@ -727,6 +729,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
       code: row.code,
       status: row.status,
       revisionNo: row.revision_no,
+      signedAt: row.signed_at ? row.signed_at.toISOString() : "",
       fromQuoteId: row.from_quote_id ?? "",
       quoteCode: row.quote_code ?? "",
       contractDate: row.contract_date,
@@ -786,6 +789,7 @@ export async function loadContractDetail(contractId: string): Promise<ContractDe
         mime: item.mime ?? "",
         sizeBytes: Number(item.size_bytes ?? 0),
         createdAt: item.created_at.toISOString(),
+        kind: item.kind,
       })),
       shipments: shipments.rows.map((shipment) => ({
         id: shipment.id,
@@ -856,8 +860,9 @@ export async function loadContractDocuments(contractId: string): Promise<Contrac
       mime: string | null;
       size_bytes: number;
       created_at: Date;
+      kind: string;
     }>(
-      `select id, name, mime, size_bytes, created_at
+      `select id, name, mime, size_bytes, created_at, kind
          from contract_documents
         where contract_id = $1 and tenant_id = $2
         order by created_at desc`,
@@ -869,6 +874,7 @@ export async function loadContractDocuments(contractId: string): Promise<Contrac
       mime: item.mime ?? "",
       sizeBytes: Number(item.size_bytes ?? 0),
       createdAt: item.created_at.toISOString(),
+      kind: item.kind,
     }));
   });
 }

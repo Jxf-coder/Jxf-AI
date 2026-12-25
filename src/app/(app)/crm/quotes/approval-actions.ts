@@ -163,6 +163,8 @@ export async function submitQuoteForApproval(quoteId: string): Promise<QuoteAppr
 
     revalidatePath("/crm/quotes");
     revalidatePath("/me/approvals");
+    revalidatePath(`/crm/quotes/${id}/edit`);
+    revalidatePath("/crm/quotes/query");
     invalidateShellBellCounts();
     const status = typeof data.approval_status === "string" ? data.approval_status : "";
     if (status === "approved") {
@@ -189,6 +191,8 @@ export async function withdrawQuoteApproval(quoteId: string): Promise<QuoteAppro
 
     revalidatePath("/crm/quotes");
     revalidatePath("/me/approvals");
+    revalidatePath(`/crm/quotes/${id}/edit`);
+    revalidatePath("/crm/quotes/query");
     invalidateShellBellCounts();
     return { ok: true, message: "已撤回审批，报价单回到待提交状态" };
   } catch (error) {
@@ -255,6 +259,8 @@ export async function decideQuoteApproval(
 
     revalidatePath("/crm/quotes");
     revalidatePath("/me/approvals");
+    revalidatePath(`/crm/quotes/${id}/edit`);
+    revalidatePath("/crm/quotes/query");
     invalidateShellBellCounts();
     const noticeData = notice as {
       code: string;

@@ -10,6 +10,34 @@ export function containsCjk(value: string): boolean {
   return CJK_PATTERN.test(value);
 }
 
+/** 备注中银行信息行的识别：行首可带序号，覆盖 Beneficiary/Bank Name/Account/SWIFT 等 */
+const BANK_DETAIL_LINE =
+  /^(?:\d+\s*[.、)]\s*)?(bank information|beneficiary|bank name|bank address|account(?:\s*(?:no\.?|number))?\s*[:：]|s\.?w\.?i\.?f\.?t\.?(?:\s*code)?\s*[:：])/i;
+
+/** 对外单据展示前过滤备注里的银行信息，避免账号随自由文本外发 */
+export function stripBankDetailsFromRemark(value: string): string {
+  const kept = String(value ?? "")
+    .split(/\r?\n/)
+    .filter((line) => !BANK_DETAIL_LINE.test(line.trim()))
+    .join("\n");
+  return kept.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * 从客户名称里提取英文部分作为「客户名字」：去掉中文与全角字符，
+ * 只保留英文字母、数字与公司名常见符号（& . , ' -），并压缩多余空格。
+ * 用于新建 / 编辑客户档案时自动带出，用户仍可手动修改。
+ */
+export function extractEnglishName(value: string): string {
+  return String(value ?? "")
+    // 非 ASCII（中文、全角标点等）先统一替换为空格
+    .replace(/[^\x20-\x7e]+/g, " ")
+    .replace(/[^A-Za-z0-9&.,'\-\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.,'\-]+|[\s,'\-]+$/g, "")
+    .trim();
+}
+
 export function joinParts(parts: Array<string | null | undefined>, separator = " / "): string {
   return parts
     .map((part) => String(part ?? "").trim())
@@ -59,6 +87,39 @@ export function formatMoneyValue(value: string | number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+/**
+ * 非金额数值展示（MOQ、数量、包装数量、箱数、毛净重、体积等）：
+ * 按录入值原样展示，只去掉尾部无意义的 0（600.000 -> 600，12.2500 -> 12.25），
+ * 不额外补 .00 / .0000。非数字文本原样返回。
+ */
+export function formatInputNumber(value: string | number | null | undefined): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+  if (!/^[-+]?\d+(?:\.\d+)?$/.test(raw)) {
+    return raw;
+  }
+  let normalized = raw.replace(/^([-+]?)0+(?=\d)/, "$1");
+  if (normalized.includes(".")) {
+    normalized = normalized.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  }
+  return normalized === "" || normalized === "-0" || normalized === "+0" ? "0" : normalized;
+}
+
+/** 金额类输入框回显：统一保留 2 位小数（180.0000 -> 180.00），空值保持空串 */
+export function formatMoneyInput(value: string | number | null | undefined): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    return raw;
+  }
+  return parsed.toFixed(2);
 }
 
 export function moneyText(value: string | number, currency: string): string {

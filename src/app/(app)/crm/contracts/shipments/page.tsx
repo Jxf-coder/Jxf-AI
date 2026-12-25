@@ -315,7 +315,6 @@ export default async function ContractShipmentsReportPage({
                 <th className={`${TH} w-[100px]`}>装运港</th>
                 <th className={`${TH} w-[100px]`}>目的港</th>
                 <th className={`${TH} w-[90px]`}>价格条款</th>
-                <th className={TH}>中文品名</th>
                 <th className={`${TH} w-[110px]`}>客户方货号</th>
                 <th className={`${TH} w-[90px]`}>订单数量</th>
                 <th className={`${TH} w-[90px]`}>出货数量</th>
@@ -346,7 +345,6 @@ export default async function ContractShipmentsReportPage({
                   <td className={TD}>{row.port_loading || "—"}</td>
                   <td className={TD}>{row.port_destination || "—"}</td>
                   <td className={TD}>{row.price_term || "—"}</td>
-                  <td className={TD} title={row.name_cn ?? ""}>{row.name_cn || "—"}</td>
                   <td className={TD}>{row.customer_sku || "—"}</td>
                   <td className={TD}>{row.contract_qty ?? "—"}</td>
                   <td className={TD}>{row.qty}</td>

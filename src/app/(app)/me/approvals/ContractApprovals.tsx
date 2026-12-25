@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 
 import { updateContractStatus } from "@/app/(app)/crm/contracts/actions";
 import { Alert } from "@/components/ui/alert";
@@ -33,6 +34,7 @@ export function ContractApprovals({ contracts }: { contracts: ContractApprovalIt
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ item: ContractApprovalItem; approve: boolean } | null>(null);
   const [reason, setReason] = useState("");
+  useLiveRefresh(() => router.refresh());
 
   async function decide(item: ContractApprovalItem, approve: boolean, note: string) {
     if (busyId) {

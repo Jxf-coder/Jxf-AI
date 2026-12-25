@@ -58,6 +58,7 @@ export async function POST(request: Request) {
   }
 
   const contractId = String(form.get("contractId") ?? "").trim();
+  const kind = String(form.get("kind") ?? "").trim() === "signed" ? "signed" : "attachment";
   const file = form.get("file");
   if (!UUID_PATTERN.test(contractId)) {
     return Response.json({ ok: false, error: "缺少合同标识" }, { status: 400 });
@@ -91,8 +92,9 @@ export async function POST(request: Request) {
         code: string;
         department_id: string;
         sales_user_id: string | null;
+        status: string;
       }>(
-        `select code, department_id, sales_user_id
+        `select code, department_id, sales_user_id, status
            from contracts
           where id = $1 and tenant_id = $2`,
         [contractId, context.tenantId],
@@ -107,6 +109,9 @@ export async function POST(request: Request) {
         departmentId: row.department_id,
         ownerUserId: row.sales_user_id,
       });
+      if (kind === "signed" && row.status !== "approved" && row.status !== "signed") {
+        throw new Error("只有已审批的合同可以上传签署件");
+      }
 
       storageKey = uploadKey({
         department: "crm",
@@ -117,20 +122,35 @@ export async function POST(request: Request) {
 
       await client.query(
         `insert into contract_documents
-           (tenant_id, contract_id, name, storage_key, mime, size_bytes, uploaded_by)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [context.tenantId, contractId, name, storageKey, file.type || null, file.size, context.userId],
+           (tenant_id, contract_id, name, storage_key, mime, size_bytes, uploaded_by, kind)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [context.tenantId, contractId, name, storageKey, file.type || null, file.size, context.userId, kind],
       );
+
+      if (kind === "signed") {
+        const signed = await client.query(
+          `update contracts
+              set status = 'signed',
+                  signed_at = coalesce(signed_at, now()),
+                  signed_by = $1,
+                  updated_at = now()
+            where id = $2 and tenant_id = $3 and status in ('approved', 'signed')`,
+          [context.userId, contractId, context.tenantId],
+        );
+        if (!signed.rowCount) {
+          throw new Error("合同状态已变化，请刷新后重试");
+        }
+      }
 
       await putObject(storageKey, bytes);
 
       await auditInTx(client, context, {
         actorUserId: context.userId,
         departmentId: row.department_id,
-        action: "trade.contract.document_uploaded",
+        action: kind === "signed" ? "trade.contract.signed" : "trade.contract.document_uploaded",
         targetType: "contract",
         targetId: contractId,
-        payload: { name, size: file.size, mime: file.type || null },
+        payload: { name, size: file.size, mime: file.type || null, kind },
       });
     });
   } catch (error) {
@@ -144,5 +164,8 @@ export async function POST(request: Request) {
   }
 
   revalidatePath("/crm/contracts");
-  return Response.json({ ok: true, message: `已上传「${name}」` });
+  return Response.json({
+    ok: true,
+    message: kind === "signed" ? `已上传签署件「${name}」，合同已锁定为已签署` : `已上传「${name}」`,
+  });
 }

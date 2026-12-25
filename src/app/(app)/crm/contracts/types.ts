@@ -178,6 +178,7 @@ export interface ContractDetail {
   code: string;
   status: string;
   revisionNo: number;
+  signedAt: string;
   fromQuoteId: string;
   quoteCode: string;
   contractDate: string;
@@ -260,6 +261,7 @@ export interface ContractDocumentItem {
   mime: string;
   sizeBytes: number;
   createdAt: string;
+  kind: string;
 }
 
 export interface ContractShipmentItem {

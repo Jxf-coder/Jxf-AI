@@ -17,6 +17,7 @@ const STATUS_VALUES = [
   "pending_approval",
   "approved",
   "approved_group",
+  "signed",
   "rejected",
   "shipping",
   "completed",
@@ -109,7 +110,7 @@ export default async function CrmContractsPage({
     const values: unknown[] = [context.tenantId];
     const conditions: string[] = ["c.tenant_id = $1"];
     if (status === "approved_group") {
-      conditions.push("c.status in ('approved', 'shipping', 'completed')");
+      conditions.push("c.status in ('approved', 'signed', 'shipping', 'completed')");
     } else if (status) {
       values.push(status);
       conditions.push(`c.status = $${values.length}`);
@@ -238,7 +239,7 @@ export default async function CrmContractsPage({
     countMap[row.status] = row.total;
   }
   countMap.approved_group =
-    (countMap.approved ?? 0) + (countMap.shipping ?? 0) + (countMap.completed ?? 0);
+    (countMap.approved ?? 0) + (countMap.signed ?? 0) + (countMap.shipping ?? 0) + (countMap.completed ?? 0);
 
   const executionCountMap: Record<string, number> = {};
   for (const row of data.executionCounts) {
@@ -257,8 +258,7 @@ export default async function CrmContractsPage({
       canWrite={data.canWrite}
       canApprove={data.canApprove}
       canExport={data.canExport}
-      accessLevel={context.accessLevel}
-      currentUserId={context.userId}
+      isL1={context.accessLevel === "L1"}
     />
   );
 }

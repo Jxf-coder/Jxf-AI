@@ -1,26 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 import { useEffect, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   ChevronDown,
-  Copy,
-  Download,
   FilePlus2,
-  FileSignature,
-  History,
-  Mail,
-  Printer,
   Search,
   SlidersHorizontal,
-  Stamp,
-  Trash2,
   X,
 } from "lucide-react";
 
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ExportMenuButton } from "@/components/ui/export-menu-button";
 import { Pagination } from "@/components/ui/pagination";
 import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Select } from "@/components/ui/select";
@@ -31,7 +25,6 @@ import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   actions,
   badge,
-  badgeActive,
   btnBlue,
   card,
   headerRow,
@@ -43,7 +36,6 @@ import {
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 import {
-  convertQuoteToContract,
   duplicateQuote,
   markQuoteSent,
   updateQuoteStatus,
@@ -57,6 +49,7 @@ import {
   type QuoteColumnKey,
 } from "./columns";
 import { QuoteAcceptModal } from "./QuoteAcceptModal";
+import { QuoteConvertModal } from "./QuoteConvertModal";
 import { QuoteHistoryModal } from "./QuoteHistoryModal";
 
 export interface QuoteListFilters {
@@ -135,14 +128,13 @@ interface RowAction {
 }
 
 interface ConfirmState {
-  kind: "status" | "bulk-archive" | "convert" | "mark-sent";
+  kind: "status" | "mark-sent";
   quote: QuoteListRow | null;
   action: QuoteStatusAction;
   title: string;
   description: string;
   confirmLabel: string;
   danger?: boolean;
-  ids?: string[];
 }
 
 function formatAmount(value: string): string {
@@ -190,6 +182,7 @@ export function QuotesClient({
   } | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [acceptTarget, setAcceptTarget] = useState<QuoteListRow | null>(null);
+  const [convertTarget, setConvertTarget] = useState<QuoteListRow | null>(null);
   const [historyTarget, setHistoryTarget] = useState<QuoteListRow | null>(null);
 
   const columnState = useQuoteColumnSettings();
@@ -199,9 +192,11 @@ export function QuotesClient({
       ...item,
       label: QUOTE_COLUMNS.find((column) => column.key === item.key)?.label ?? item.key,
     }));
+  // 勾选只服务于「一键导出 → 已选择的报价单」，可导出或可写的用户都能勾选
+  const selectable = canWrite || canExport;
   const tableMinWidth =
     shownColumns.reduce((sum, column) => sum + column.width, 0) +
-    (canWrite ? CHECKBOX_COL_WIDTH : 0) +
+    (selectable ? CHECKBOX_COL_WIDTH : 0) +
     ACTION_COL_WIDTH;
   const startResize = useColumnResize(
     columnState.settings,
@@ -211,7 +206,7 @@ export function QuotesClient({
   const tableViewport = useColumnViewport<HTMLDivElement>();
   const availableWidth = Math.max(
     0,
-    tableViewport.width - (canWrite ? CHECKBOX_COL_WIDTH : 0) - ACTION_COL_WIDTH,
+    tableViewport.width - (selectable ? CHECKBOX_COL_WIDTH : 0) - ACTION_COL_WIDTH,
   );
 
   // 首屏与容器变化时把可见列铺满容器；列数太多、最低宽度放不下时才出现横向滚动条
@@ -228,8 +223,19 @@ export function QuotesClient({
   }, [filters]);
 
   useEffect(() => {
-    setSelected(new Set());
+    // 自动刷新后仅剔除已不在列表中的选中项，避免定时刷新把勾选清空
+    setSelected((current) => {
+      if (current.size === 0) {
+        return current;
+      }
+      const existing = new Set(quotes.map((quote) => quote.id));
+      const next = new Set(Array.from(current).filter((id) => existing.has(id)));
+      return next.size === current.size ? current : next;
+    });
   }, [quotes]);
+
+  // 审批状态实时同步：其他审批人操作后自动刷新列表，无需手动刷新网页
+  useLiveRefresh(() => router.refresh());
 
   // 行内菜单是 fixed 定位：滚动、缩放或点到别处即收起
   useEffect(() => {
@@ -264,18 +270,23 @@ export function QuotesClient({
   }, [rowMenu]);
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const selectedQuotes = quotes.filter((quote) => selected.has(quote.id));
-  const selectedOne = selectedQuotes.length === 1 ? selectedQuotes[0] : null;
 
-  function exportHref(): string {
-    const params = new URLSearchParams({ mode: "quotes" });
-    if (filters.q.trim()) {
-      params.set("q", filters.q.trim());
+  /** 一键导出：与预览同版式的 XLSX，单张直下，多张打包 zip */
+  function exportXlsx(scope: "selected" | "converted" | "all") {
+    const params = new URLSearchParams({ scope });
+    if (scope === "selected") {
+      const ids = Array.from(selected);
+      if (ids.length === 0) {
+        toast("请先勾选要导出的报价单", "error");
+        return;
+      }
+      params.set("ids", ids.join(","));
     }
-    if (filters.status) {
-      params.set("status", filters.status);
-    }
-    return `/api/crm/quotes/export?${params.toString()}`;
+    window.open(`/api/crm/quotes/export/xlsx?${params.toString()}`, "_blank", "noopener,noreferrer");
+  }
+
+  function exportDoc(quote: QuoteListRow, kind: "pdf" | "xlsx") {
+    window.open(`/api/crm/quotes/${quote.id}/export/${kind}`, "_blank", "noopener,noreferrer");
   }
 
   function buildHref(source: QuoteListFilters, nextPage: number): string {
@@ -377,30 +388,7 @@ export function QuotesClient({
   }
 
   function askConvert(quote: QuoteListRow) {
-    setConfirmState({
-      kind: "convert",
-      quote,
-      action: "archive",
-      title: "转合同",
-      description: `「${quote.code}」将标记为已转合同，并预占一个合同编号。合同模块上线后可据此回填正式合同。`,
-      confirmLabel: "确认转合同",
-    });
-  }
-
-  function askBulkArchive() {
-    if (selectedQuotes.length === 0) {
-      return;
-    }
-    setConfirmState({
-      kind: "bulk-archive",
-      quote: null,
-      action: "archive",
-      title: "批量作废报价",
-      description: `将作废选中的 ${selectedQuotes.length} 张报价单，历史版本仍保留。`,
-      confirmLabel: "确认作废",
-      danger: true,
-      ids: selectedQuotes.map((quote) => quote.id),
-    });
+    setConvertTarget(quote);
   }
 
   function runConfirm() {
@@ -409,28 +397,7 @@ export function QuotesClient({
       return;
     }
     startTransition(async () => {
-      if (target.kind === "bulk-archive") {
-        const ids = target.ids ?? [];
-        const failures: string[] = [];
-        for (const id of ids) {
-          const result = await updateQuoteStatus(id, "archive");
-          if (!result.ok) {
-            failures.push(result.message);
-          }
-        }
-        if (failures.length > 0) {
-          toast(`${failures.length} 张作废失败：${failures[0]}`, "error");
-        } else {
-          toast(`已作废 ${ids.length} 张报价单`);
-        }
-        setSelected(new Set());
-      } else if (target.kind === "convert" && target.quote) {
-        const result = await convertQuoteToContract(target.quote.id);
-        toast(result.message, result.ok ? "success" : "error");
-        if (result.ok) {
-          setSelected(new Set());
-        }
-      } else if (target.kind === "mark-sent" && target.quote) {
+      if (target.kind === "mark-sent" && target.quote) {
         const result = await markQuoteSent(target.quote.id);
         toast(result.message, result.ok ? "success" : "error");
       } else if (target.quote) {
@@ -490,11 +457,12 @@ export function QuotesClient({
   }
 
   function rowActions(quote: QuoteListRow): RowAction[] {
+    const exports: RowAction[] = [
+      { key: "export-pdf", label: "导出为 PDF", onSelect: () => exportDoc(quote, "pdf") },
+      { key: "export-xlsx", label: "导出为 Excel 文档", onSelect: () => exportDoc(quote, "xlsx") },
+    ];
     if (!canWrite) {
-      return [
-        { key: "print", label: "预览 / 打印", onSelect: () => openPrint(quote) },
-        { key: "history", label: "版本历史", onSelect: () => setHistoryTarget(quote) },
-      ];
+      return [...exports, { key: "history", label: "版本历史", onSelect: () => setHistoryTarget(quote) }];
     }
     const items: RowAction[] = [];
     if (quote.status === "draft" || quote.status === "sent") {
@@ -525,10 +493,7 @@ export function QuotesClient({
           window.open(`/crm/contracts?q=${encodeURIComponent(quote.contractCode)}`, "_blank", "noopener,noreferrer"),
       });
     }
-    if (quote.status !== "archived") {
-      items.push({ key: "edit", label: "编辑报价", onSelect: () => openQuoteEditor(quote.id) });
-    }
-    items.push({ key: "print", label: "预览 / 打印", onSelect: () => openPrint(quote) });
+    items.push(...exports);
     if (quote.status === "sent") {
       items.push({ key: "reject", label: "标记拒绝", onSelect: () => askStatus(quote, "reject") });
       items.push({ key: "expire", label: "标记过期", onSelect: () => askStatus(quote, "expire") });
@@ -724,125 +689,20 @@ export function QuotesClient({
             </button>
 
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              {selected.size > 0 ? (
-                <div className="flex flex-wrap items-center gap-2 animate-[fade-in_0.18s_ease] motion-reduce:animate-none">
-                  <span className={`${badgeActive} tabular-nums`}>已选 {selected.size}</span>
-                  {canWrite ? (
-                    <>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={pending || selected.size !== 1}
-                        onClick={() => {
-                          if (selectedOne) {
-                            runDuplicate(selectedOne.id);
-                          }
-                        }}
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        复制
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={
-                          pending ||
-                          !selectedOne ||
-                          (selectedOne.status !== "draft" && selectedOne.status !== "sent")
-                        }
-                        onClick={() => {
-                          if (selectedOne) {
-                            requestSend(selectedOne);
-                          }
-                        }}
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        发送邮件
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={pending || !selectedOne || selectedOne.status !== "draft"}
-                        onClick={() => {
-                          if (selectedOne) {
-                            requestMarkSent(selectedOne);
-                          }
-                        }}
-                        title="已在系统外发送时使用，不会发出邮件"
-                      >
-                        <Stamp className="h-3.5 w-3.5" />
-                        标记已发送
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={pending || !selectedOne || selectedOne.status !== "sent"}
-                        onClick={() => {
-                          if (selectedOne) {
-                            setAcceptTarget(selectedOne);
-                          }
-                        }}
-                      >
-                        <Stamp className="h-3.5 w-3.5" />
-                        客户确认
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={pending || !selectedOne || selectedOne.status !== "accepted"}
-                        onClick={() => {
-                          if (selectedOne) {
-                            askConvert(selectedOne);
-                          }
-                        }}
-                      >
-                        <FileSignature className="h-3.5 w-3.5" />
-                        转合同
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={!selectedOne}
-                        onClick={() => {
-                          if (selectedOne) {
-                            setHistoryTarget(selectedOne);
-                          }
-                        }}
-                      >
-                        <History className="h-3.5 w-3.5" />
-                        版本
-                      </button>
-                      <button
-                        type="button"
-                        className={barBtn}
-                        disabled={!selectedOne}
-                        onClick={() => {
-                          if (selectedOne) {
-                            openPrint(selectedOne);
-                          }
-                        }}
-                      >
-                        <Printer className="h-3.5 w-3.5" />
-                        PDF打印
-                      </button>
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-100 disabled:opacity-40"
-                        disabled={pending}
-                        onClick={askBulkArchive}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        批量作废
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
               {canExport ? (
-                <a href={exportHref()} className={barBtn}>
-                  <Download className="h-3.5 w-3.5" />
-                  导出 CSV
-                </a>
+                <ExportMenuButton
+                  buttonClassName={barBtn}
+                  items={[
+                    {
+                      key: "export-selected",
+                      label: selected.size > 0 ? `已选择的报价单（${selected.size}）` : "已选择的报价单",
+                      disabled: selected.size === 0,
+                      onSelect: () => exportXlsx("selected"),
+                    },
+                    { key: "export-converted", label: "已转合同的报价单", onSelect: () => exportXlsx("converted") },
+                    { key: "export-all", label: "所有报价单", onSelect: () => exportXlsx("all") },
+                  ]}
+                />
               ) : null}
               <button type="button" className={barBtn} onClick={() => setColumnsOpen(true)}>
                 <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -878,7 +738,7 @@ export function QuotesClient({
                     }`
                   }
                   leading={
-                    canWrite
+                    selectable
                       ? {
                           width: CHECKBOX_COL_WIDTH,
                           headClassName: "px-2 text-center",
@@ -992,6 +852,19 @@ export function QuotesClient({
         onClose={() => setAcceptTarget(null)}
         onAccepted={() => {
           setAcceptTarget(null);
+          setSelected(new Set());
+          router.refresh();
+        }}
+      />
+
+      <QuoteConvertModal
+        open={convertTarget !== null}
+        quoteId={convertTarget?.id ?? ""}
+        quoteCode={convertTarget?.code ?? ""}
+        validUntil={convertTarget?.validUntil ?? ""}
+        onClose={() => setConvertTarget(null)}
+        onConverted={() => {
+          setConvertTarget(null);
           setSelected(new Set());
           router.refresh();
         }}

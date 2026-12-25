@@ -40,6 +40,7 @@ import {
   meta,
   type Tone,
 } from "@/components/knowledge/tokens";
+import { formatInputNumber, formatMoneyInput } from "@/lib/crm/outward-format";
 
 import { deleteQuoteDocument, saveQuote, type QuoteItemInput } from "./actions";
 import {
@@ -297,34 +298,39 @@ function toEditable(detail: QuoteDetail): EditableItem[] {
     cartonSpec: item.cartonSpec,
     unit: item.unit,
     color: item.color,
-    moqQty: item.moqQty,
+    // 数量 / MOQ / 包装等非金额数值按录入值原样展示（不补 .000）；单价保留 2 位小数
+    moqQty: formatInputNumber(item.moqQty),
     priceTiers:
       item.priceTiers.length > 0
-        ? item.priceTiers.map((tier) => ({ ...tier }))
+        ? item.priceTiers.map((tier) => ({
+            minQty: formatInputNumber(tier.minQty),
+            maxQty: formatInputNumber(tier.maxQty),
+            unitPrice: formatMoneyInput(tier.unitPrice),
+          }))
         : item.unitPrice
           ? [
               {
-                minQty: item.moqQty || item.qty || "1",
+                minQty: formatInputNumber(item.moqQty || item.qty || "1"),
                 maxQty: "",
-                unitPrice: item.unitPrice,
+                unitPrice: formatMoneyInput(item.unitPrice),
               },
             ]
           : [{ ...EMPTY_QUOTE_TIER }],
     packagingType: item.packagingType,
     packagingNote: item.packagingNote,
-    unitPrice: item.unitPrice,
-    qty: item.qty,
-    packQty: item.packQty,
+    unitPrice: formatMoneyInput(item.unitPrice),
+    qty: formatInputNumber(item.qty),
+    packQty: formatInputNumber(item.packQty),
     packUnit: item.packUnit,
-    cartonQty: item.cartonQty,
+    cartonQty: formatInputNumber(item.cartonQty),
     cartonUnit: item.cartonUnit,
-    grossWeight: item.grossWeight,
-    netWeight: item.netWeight,
-    length: item.length,
-    width: item.width,
-    height: item.height,
-    volume: item.volume,
-    profitRate: item.profitRate,
+    grossWeight: formatInputNumber(item.grossWeight),
+    netWeight: formatInputNumber(item.netWeight),
+    length: formatInputNumber(item.length),
+    width: formatInputNumber(item.width),
+    height: formatInputNumber(item.height),
+    volume: formatInputNumber(item.volume),
+    profitRate: formatInputNumber(item.profitRate),
     imageKey: item.imageKey,
     remark: item.remark,
   }));
@@ -380,9 +386,8 @@ const IMPORT_COLUMNS = [
   "产品代码",
   "客户方货号",
   "海关代码",
-  "中文品名",
   "英文品名",
-  "中文规格",
+  "规格",
   "单位",
   "单价",
   "数量",
@@ -515,8 +520,8 @@ export function QuoteEditorDrawer({
             exporter: quoteDetail.exporter,
             brand: quoteDetail.brand,
             currency: quoteDetail.currency,
-            fxRate: quoteDetail.fxRate,
-            internalFxRate: quoteDetail.internalFxRate,
+            fxRate: formatInputNumber(quoteDetail.fxRate),
+            internalFxRate: formatInputNumber(quoteDetail.internalFxRate),
             priceTerm: quoteDetail.priceTerm,
             priceTermNote: quoteDetail.priceTermNote,
             paymentTerm: quoteDetail.paymentTerm,
@@ -526,7 +531,7 @@ export function QuoteEditorDrawer({
             bankName: quoteDetail.bankName,
             remark: quoteDetail.remark,
             additionalLabel: quoteDetail.additionalLabel,
-            additionalAmount: quoteDetail.additionalAmount,
+            additionalAmount: formatMoneyInput(quoteDetail.additionalAmount),
           };
           const nextItems = quoteDetail.items.length > 0 ? toEditable(quoteDetail) : [emptyItem()];
           setHeader(nextHeader);
@@ -542,7 +547,7 @@ export function QuoteEditorDrawer({
           const contact = contactList.find((item) => item.id === quoteDetail.contactId);
           const nextCustomer = fillCustomerFallback(
             quoteDetail.customerInfo,
-            account?.name ?? "",
+            account?.companyNameEn || account?.name || "",
             contact,
           );
           setCustomerInfo(nextCustomer);
@@ -644,6 +649,21 @@ export function QuoteEditorDrawer({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  // 审批状态实时同步：审批中或保存中跳过；其他审批人操作后自动刷新状态徽标
+  useEffect(() => {
+    if (!open || !detail?.id || loading) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || approvalBusy || pending) {
+        return;
+      }
+      void reloadDetail();
+    }, 15000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, detail?.id, loading, approvalBusy, pending]);
+
   function requestClose() {
     if (pending) {
       return;
@@ -729,8 +749,10 @@ export function QuoteEditorDrawer({
   async function changeAccount(accountId: string) {
     setHeader((current) => ({ ...current, accountId, contactId: "" }));
     const account = options.accounts.find((item) => item.id === accountId);
-    if (account?.name) {
-      setCustomerInfo((current) => ({ ...current, companyName: account.name }));
+    // 对外客户名优先用「客户名字」，为空时回退客户名称
+    const accountOutwardName = account?.companyNameEn || account?.name || "";
+    if (accountOutwardName) {
+      setCustomerInfo((current) => ({ ...current, companyName: accountOutwardName }));
     }
     if (customerTouched) {
       toast("已按新客户更新客户信息，可在本单据内继续修改", "info");
@@ -840,19 +862,19 @@ export function QuoteEditorDrawer({
     const next = emptyItem();
     next.productId = product.id;
     next.productCode = product.code;
-    next.nameCn = product.nameCn || product.name;
+    next.nameEn = product.name;
     next.specCn = product.specCn;
     next.unit = product.unit;
     next.hsCode = product.hsCode;
-    next.unitPrice = product.refPrice;
-    next.priceTiers = [{ ...EMPTY_QUOTE_TIER, unitPrice: product.refPrice }];
-    next.packQty = product.packQty;
+    next.unitPrice = formatMoneyInput(product.refPrice);
+    next.priceTiers = [{ ...EMPTY_QUOTE_TIER, unitPrice: formatMoneyInput(product.refPrice) }];
+    next.packQty = formatInputNumber(product.packQty);
     next.packUnit = product.packUnit;
-    next.grossWeight = product.cartonGross;
-    next.volume = product.volume;
+    next.grossWeight = formatInputNumber(product.cartonGross);
+    next.volume = formatInputNumber(product.volume);
     next.imageKey = product.imageKey;
     setItems((current) => {
-      const blank = current.length === 1 && !current[0].productCode && !current[0].nameCn;
+      const blank = current.length === 1 && !current[0].productCode && !current[0].nameEn;
       return blank ? [next] : [...current, next];
     });
   }
@@ -870,7 +892,7 @@ export function QuoteEditorDrawer({
     let skipped = 0;
     for (const line of lines) {
       const cells = splitLine(line);
-      const [productCode, customerSku, hsCode, nameCn, nameEn, specCn, unit, unitPrice, qty, remark] =
+      const [productCode, customerSku, hsCode, nameEn, specCn, unit, unitPrice, qty, remark] =
         cells;
       if (!unitPrice || !Number.isFinite(Number(unitPrice))) {
         skipped += 1;
@@ -882,7 +904,6 @@ export function QuoteEditorDrawer({
         productCode: productCode ?? "",
         customerSku: customerSku ?? "",
         hsCode: hsCode ?? "",
-        nameCn: nameCn ?? "",
         nameEn: nameEn ?? "",
         specCn: specCn ?? "",
         model: "",
@@ -907,7 +928,7 @@ export function QuoteEditorDrawer({
       return;
     }
     setItems((current) => {
-      const blank = current.length === 1 && !current[0].productCode && !current[0].nameCn;
+      const blank = current.length === 1 && !current[0].productCode && !current[0].nameEn;
       return blank ? parsed : [...current, ...parsed];
     });
     setImportOpen(false);
@@ -970,7 +991,6 @@ export function QuoteEditorDrawer({
     const filled = items.filter(
       (item) =>
         item.productCode.trim() ||
-        item.nameCn.trim() ||
         item.nameEn.trim() ||
         item.unitPrice.trim() ||
         item.priceTiers.some((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
@@ -1271,7 +1291,6 @@ export function QuoteEditorDrawer({
     .filter(
       (item) =>
         item.productCode.trim() ||
-        item.nameCn.trim() ||
         item.nameEn.trim() ||
         item.unitPrice.trim() ||
         item.priceTiers.some((tier) => tier.minQty.trim() || tier.unitPrice.trim()),
@@ -1450,7 +1469,7 @@ export function QuoteEditorDrawer({
                 <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-zinc-900">
-                      {product.code} · {product.nameCn || product.name}
+                      {product.code} · {product.name}
                     </p>
                     <p className="truncate text-[11px] text-zinc-500">
                       {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
@@ -2177,7 +2196,6 @@ export function QuoteEditorDrawer({
                       <th className={`${th} w-[110px]`}>产品代码</th>
                       <th className={`${th} w-[110px]`}>客户方货号</th>
                       <th className={`${th} w-[100px]`}>海关代码</th>
-                      <th className={`${th} w-[150px]`}>中文品名</th>
                       <th className={`${th} w-[130px]`}>英文品名（对外）</th>
                       <th className={`${th} w-[130px]`}>规格 / Spec（对外）</th>
                       {showExtra ? (
@@ -2251,14 +2269,6 @@ export function QuoteEditorDrawer({
                             maxLength={40}
                             value={item.hsCode}
                             onChange={(event) => updateItem(index, { hsCode: event.target.value })}
-                          />
-                        </td>
-                        <td className="px-1 py-1">
-                          <input
-                            className={cellInput}
-                            maxLength={200}
-                            value={item.nameCn}
-                            onChange={(event) => updateItem(index, { nameCn: event.target.value })}
                           />
                         </td>
                         <td className="px-1 py-1">

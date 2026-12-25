@@ -16,12 +16,12 @@ export const tabActive =
 export const tabIdle =
   "whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium text-zinc-600 transition-colors hover:text-zinc-900 sm:px-4";
 
-/** 板块级导航（外贸CRM 下的客户 / 产品 / …）：下划线式，与页内控件拉开层级 */
-export const sectionNav = "flex flex-wrap items-center gap-x-6 border-b border-black/[0.06]";
+/** 板块级导航（外贸CRM 下的客户 / 产品 / …）：嵌入全局顶栏，桌面端与顶栏同高，窄屏换行 */
+export const sectionNav = "flex flex-wrap items-center gap-x-6 lg:flex-nowrap";
 export const sectionNavActive =
-  "relative flex h-10 items-center text-[14px] font-semibold text-zinc-900";
+  "relative flex h-10 items-center text-[14px] font-semibold text-zinc-900 lg:h-14";
 export const sectionNavIdle =
-  "relative flex h-10 items-center text-[14px] font-medium text-zinc-500 transition-colors hover:text-zinc-900";
+  "relative flex h-10 items-center text-[14px] font-medium text-zinc-500 transition-colors hover:text-zinc-900 lg:h-14";
 
 /** 页内视图切换：分段控件（灰底容器 + 白底高亮），刻意区别于页签 */
 export const segmented = "inline-flex items-center gap-1 rounded-xl bg-apple-canvas p-1";
@@ -66,15 +66,14 @@ export const cardPanelDivider = "my-[1.125rem] h-px bg-[var(--separator)]";
  * 行不位移、不加边框，避免把"可读表格"变成"碎片卡片墙"。
  */
 export const tableRow = "group grid items-center py-2.5 transition-colors hover:bg-apple-hover-tint";
-/** 表格右侧固定操作列：跟随行悬停同步底色，并用内阴影压出发丝分隔 */
+/** 表格右侧固定操作列：跟随行悬停同步底色，不画分隔竖线 */
 export const tableStickyCell =
-  "sticky right-0 z-10 flex items-center justify-end bg-white pl-2 shadow-[inset_1px_0_0_rgba(0,0,0,0.04)] transition-colors group-hover:bg-apple-hover-tint";
-/** <th> 右侧固定操作列：发丝内阴影分隔，背景与表头一致 */
-export const tableStickyTh =
-  "sticky right-0 z-[2] bg-white shadow-[inset_1px_0_0_rgba(0,0,0,0.05)]";
+  "sticky right-0 z-10 flex items-center justify-end bg-white pl-2 transition-colors group-hover:bg-apple-hover-tint";
+/** <th> 右侧固定操作列：背景与表头一致，不画分隔竖线 */
+export const tableStickyTh = "sticky right-0 z-[2] bg-white";
 /** <td> 右侧固定操作列：跟随行悬停同步底色，内边距由各表自行补 */
 export const tableStickyTd =
-  "sticky right-0 z-[2] bg-white shadow-[inset_1px_0_0_rgba(0,0,0,0.05)] transition-colors group-hover:bg-apple-hover-tint";
+  "sticky right-0 z-[2] bg-white transition-colors group-hover:bg-apple-hover-tint";
 
 export const formGrid = "grid gap-3.5 sm:grid-cols-2";
 /** 单列堆叠表单：与旧 .form-grid 同栅格（grid + 0.75rem 行距），字段与控件用 formLabel / input */

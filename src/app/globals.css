@@ -519,6 +519,19 @@ a.nav-item-primary.is-active .nav-icon {
   padding: 0 2rem;
 }
 
+/* 外贸CRM 板块导航：桌面端嵌在顶栏左侧，与搜索 / 铃铛同一行 */
+.topbar-crm {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.topbar-crm > nav {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .topbar-logo {
   display: none;
   margin-right: auto;
@@ -2611,6 +2624,25 @@ select.ui-select {
     padding: 0 1rem;
   }
 
+  /* CRM 页面：第一行保持 3.25rem 高度，板块导航换到顶栏第二行 */
+  .topbar.has-crm .topbar-inner {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 0.5rem 1rem 0;
+  }
+
+  .topbar.has-crm .topbar-logo {
+    display: inline-flex;
+    align-items: center;
+    height: 2.25rem;
+  }
+
+  .topbar.has-crm .topbar-crm {
+    order: 10;
+    flex: 1 0 100%;
+    padding-top: 0.125rem;
+  }
+
   .app-main {
     padding: 1.25rem 1rem 3rem;
   }
@@ -2630,6 +2662,20 @@ select.ui-select {
   }
 
   .search-kbd {
+    display: none;
+  }
+}
+
+/* 桌面窄屏（含 CRM 顶部导航时）：搜索收起为纯图标，给导航留出整行空间 */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .topbar.has-crm .search {
+    width: 2.25rem;
+    justify-content: center;
+    padding: 0.4375rem;
+  }
+
+  .topbar.has-crm .search-label,
+  .topbar.has-crm .search-kbd {
     display: none;
   }
 }

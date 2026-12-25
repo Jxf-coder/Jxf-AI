@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,7 @@ export function QuoteApprovals({ requests }: { requests: QuoteApprovalItem[] }) 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ item: QuoteApprovalItem; approve: boolean } | null>(null);
   const [note, setNote] = useState("");
+  useLiveRefresh(() => router.refresh());
 
   async function decide(item: QuoteApprovalItem, approve: boolean, decisionNote: string) {
     if (busyId) {

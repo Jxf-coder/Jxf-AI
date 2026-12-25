@@ -205,10 +205,10 @@ export async function GET(request: Request) {
           values,
         );
         return toCsv(
-          ["合同号", "签约日期", "客户", "币种", "产品代码", "客户货号", "海关代码", "中文品名", "英文品名", "中文规格", "单位", "单价", "数量", "金额", "备注"],
+          ["合同号", "签约日期", "客户", "币种", "产品代码", "客户货号", "海关代码", "英文品名", "规格", "单位", "单价", "数量", "金额", "备注"],
           rows.rows.map((row) => [
             row.code, row.contract_date, row.account_name, row.currency,
-            row.product_code, row.customer_sku, row.hs_code, row.name_cn, row.name_en,
+            row.product_code, row.customer_sku, row.hs_code, row.name_en,
             row.spec_cn, row.unit, row.unit_price, row.qty, row.amount, row.remark,
           ]),
         );
@@ -236,11 +236,11 @@ export async function GET(request: Request) {
           values,
         );
         return toCsv(
-          ["发票号", "出货日期", "合同号", "客户", "出口公司", "装运港", "目的港", "价格条款", "产品代码", "中文品名", "客户货号", "数量", "金额", "20'FT*1", "20'FT*2", "20'不打托", "单箱净重", "单箱毛重"],
+          ["发票号", "出货日期", "合同号", "客户", "出口公司", "装运港", "目的港", "价格条款", "产品代码", "客户货号", "数量", "金额", "20'FT*1", "20'FT*2", "20'不打托", "单箱净重", "单箱毛重"],
           rows.rows.map((row) => [
             row.invoice_no, row.ship_date, row.code, row.account_name, row.exporter,
             row.port_loading, row.port_destination, row.price_term,
-            row.product_code, row.name_cn, row.customer_sku, row.qty, row.amount,
+            row.product_code, row.customer_sku, row.qty, row.amount,
             row.carton_20ft_single, row.carton_20ft_double, row.carton_20ft_bulk,
             row.carton_net_weight, row.carton_gross_weight,
           ]),
@@ -266,10 +266,10 @@ export async function GET(request: Request) {
           values,
         );
         return toCsv(
-          ["发票号", "出货日期", "合同号", "客户", "产品代码", "客户货号", "中文品名", "中文规格", "单位", "数量", "币种", "单价", "金额"],
+          ["发票号", "出货日期", "合同号", "客户", "产品代码", "客户货号", "规格", "单位", "数量", "币种", "单价", "金额"],
           rows.rows.map((row) => [
             row.invoice_no, row.ship_date, row.code, row.account_name, row.product_code,
-            row.customer_sku, row.name_cn, row.spec_cn, row.unit, row.qty, row.currency,
+            row.customer_sku, row.spec_cn, row.unit, row.qty, row.currency,
             row.unit_price, row.amount,
           ]),
         );

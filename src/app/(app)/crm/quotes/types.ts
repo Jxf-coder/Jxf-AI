@@ -6,6 +6,8 @@ export interface QuoteAccountOption {
   id: string;
   code: string;
   name: string;
+  /** 客户名字：对外单据使用的英文名称，为空时回退客户名称 */
+  companyNameEn: string;
   /** 等级编码（customer_grade 字典） */
   grade: string;
   /** 等级显示名，下拉里展示用它，避免直接露出 gr_a 这类编码 */

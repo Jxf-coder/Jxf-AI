@@ -73,7 +73,6 @@ export type QuoteQueryColumnKey =
   | "productCode"
   | "customerSku"
   | "hsCode"
-  | "nameCn"
   | "specCn"
   | "model"
   | "material"
@@ -91,8 +90,7 @@ export const QUOTE_QUERY_COLUMNS: ColumnDef<QuoteQueryColumnKey>[] = [
   { key: "productCode", label: "产品代码", width: 110, minWidth: 80, maxWidth: 240, required: true },
   { key: "customerSku", label: "客户方货号", width: 120, minWidth: 80, maxWidth: 260 },
   { key: "hsCode", label: "海关代码", width: 110, minWidth: 80, maxWidth: 240 },
-  { key: "nameCn", label: "中文品名", width: 180, minWidth: 110, maxWidth: 360 },
-  { key: "specCn", label: "中文规格", width: 150, minWidth: 90, maxWidth: 320 },
+  { key: "specCn", label: "规格", width: 150, minWidth: 90, maxWidth: 320 },
   { key: "model", label: "型号", width: 110, minWidth: 80, maxWidth: 240 },
   { key: "material", label: "材质", width: 110, minWidth: 80, maxWidth: 240 },
   { key: "unit", label: "计价单位", width: 90, minWidth: 60, maxWidth: 180 },

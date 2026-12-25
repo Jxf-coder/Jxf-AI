@@ -185,8 +185,6 @@ export function QuoteQueryClient({
         return row.customerSku || "—";
       case "hsCode":
         return row.hsCode || "—";
-      case "nameCn":
-        return <span title={row.nameCn}>{row.nameCn || "—"}</span>;
       case "specCn":
         return <span title={row.specCn}>{row.specCn || "—"}</span>;
       case "model":

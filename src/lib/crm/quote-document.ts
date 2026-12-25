@@ -23,7 +23,14 @@ import {
 } from "pdf-lib";
 
 import { getDefaultCompanyLetterhead, type CompanyLetterhead } from "@/lib/crm/letterheads";
-import { englishCountryName, formatMoneyValue, moneyText as outwardMoney, specWithUnit } from "@/lib/crm/outward-format";
+import {
+  englishCountryName,
+  formatInputNumber,
+  formatMoneyValue,
+  moneyText as outwardMoney,
+  specWithUnit,
+  stripBankDetailsFromRemark,
+} from "@/lib/crm/outward-format";
 import {
   firstTierPrice,
   normalizeQuoteTiers,
@@ -210,6 +217,7 @@ export async function loadQuoteDocumentData(
       customer_info: Record<string, unknown> | null;
       account_name: string | null;
       account_company: string | null;
+      account_company_en: string | null;
       account_address: string | null;
       account_country: string | null;
       account_email: string | null;
@@ -229,6 +237,7 @@ export async function loadQuoteDocumentData(
               q.department_id, q.sales_user_id, q.account_id, q.contact_id,
               q.letterhead_snapshot, q.customer_info,
               a.name as account_name, a.company_name as account_company,
+              a.company_name_en as account_company_en,
               a.address as account_address, a.country as account_country,
               a.email as account_email, a.phone as account_phone,
               c.name as contact_name, c.email as contact_email,
@@ -292,10 +301,15 @@ export async function loadQuoteDocumentData(
         record ? toLetterheadFallback(record) : null,
       ));
 
-    // 客户信息：customer_info 优先，空字段逐项回退客户 / 联系人档案
+    // 客户信息：customer_info 优先，空字段逐项回退客户 / 联系人档案；客户名优先「客户名字」
     const customerInfo = mapCustomerInfo(row.customer_info);
     const customer: QuoteDocumentCustomer = {
-      companyName: customerInfo.companyName || row.account_company || row.account_name || "",
+      companyName:
+        customerInfo.companyName ||
+        row.account_company_en ||
+        row.account_company ||
+        row.account_name ||
+        "",
       address: customerInfo.address || row.account_address || "",
       country: englishCountryName(customerInfo.country || row.account_country || ""),
       contactName: customerInfo.contactName || row.contact_name || "",
@@ -479,21 +493,6 @@ interface TableColumn {
   align: Align;
 }
 
-const TABLE_COLUMNS: TableColumn[] = [
-  { label: "#", width: 24, align: "center" },
-  { label: "PRODUCT INFORMATION", width: 300, align: "left" },
-  { label: "QUANTITY RANGE", width: 110, align: "right" },
-  { label: "UNIT PRICE", width: 80, align: "right" },
-];
-
-function columnLeft(index: number): number {
-  let x = MARGIN;
-  for (let i = 0; i < index; i += 1) {
-    x += TABLE_COLUMNS[i].width;
-  }
-  return x;
-}
-
 /** 渲染 A4 英文版面报价单 PDF */
 export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -508,11 +507,19 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
   pages.push(firstPage);
   let page: PDFPage = firstPage;
   let y = PAGE_HEIGHT - MARGIN;
+  /** 续页页眉：首屏页眉绘制完成后赋值，后续每页重复公司信息与单据标题 */
+  let paintRunningHeader: ((target: PDFPage) => void) | null = null;
+  const RUNNING_HEADER_HEIGHT = 34;
 
   function newPage(): void {
     page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
     pages.push(page);
-    y = PAGE_HEIGHT - MARGIN;
+    if (paintRunningHeader) {
+      paintRunningHeader(page);
+      y = PAGE_HEIGHT - MARGIN - RUNNING_HEADER_HEIGHT;
+    } else {
+      y = PAGE_HEIGHT - MARGIN;
+    }
   }
 
   function drawText(
@@ -653,6 +660,29 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
   });
   y -= 14;
 
+  // 续页页眉：每页重复公司信息 + QUOTATION / 报价单号，避免第 2 页起只剩正文
+  paintRunningHeader = (target) => {
+    const top = PAGE_HEIGHT - MARGIN;
+    drawText(target, companyName || "—", MARGIN, top - 10, 10, COLOR_DARK);
+    const subParts = [
+      letterhead?.address ?? "",
+      contactParts.join("  ·  "),
+      website,
+    ].filter(Boolean);
+    if (subParts.length > 0) {
+      const subLine = wrapText(subParts.join("  ·  "), 6.6, 340, font)[0] ?? "";
+      drawText(target, subLine, MARGIN, top - 20, 6.6, COLOR_TEXT);
+    }
+    drawText(target, "QUOTATION", PAGE_WIDTH - MARGIN - 220, top - 10, 10, COLOR_DARK, "right", 220);
+    drawText(target, data.code, PAGE_WIDTH - MARGIN - 220, top - 20, 6.8, COLOR_MUTED, "right", 220);
+    target.drawLine({
+      start: { x: MARGIN, y: top - 27 },
+      end: { x: MARGIN + CONTENT_WIDTH, y: top - 27 },
+      thickness: 0.6,
+      color: COLOR_LINE,
+    });
+  };
+
   // 信息区：左侧 Bill To，右侧单据基础信息
   const infoTop = y;
   const billToLines: TextLine[] = [{ text: "BILL TO", size: 7, color: COLOR_MUTED }];
@@ -703,9 +733,41 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
   });
   y -= 4;
 
-  // 明细表：表头在换页时重复
+  // 明细表：整列无内容的列自动隐藏（所有明细都没有数量区间时只保留单价列），表头在换页时重复
+  const showRangeColumn = data.items.some((item) => {
+    const tiers = item.priceTiers.filter((tier) => tier.minQty || tier.unitPrice);
+    if (tiers.length > 0) {
+      return tiers.some((tier) => tier.minQty);
+    }
+    return Boolean(item.moqQty || item.qty);
+  });
+  const infoWidth = showRangeColumn ? 300 : 340;
+  const priceWidth = showRangeColumn ? 80 : 140;
+  const columns: TableColumn[] = [
+    { label: "#", width: 24, align: "center" },
+    { label: "PRODUCT INFORMATION", width: infoWidth, align: "left" },
+    ...(showRangeColumn
+      ? [{ label: "QUANTITY RANGE", width: 110, align: "right" as const }]
+      : []),
+    { label: "UNIT PRICE", width: priceWidth, align: "right" },
+  ];
+  const columnLeft = (index: number) => {
+    let x = MARGIN;
+    for (let i = 0; i < index; i += 1) {
+      x += columns[i].width;
+    }
+    return x;
+  };
+  const priceColumnIndex = columns.length - 1;
+
   function drawTableHeader(): void {
-    const headerHeight = 17;
+    const headerSize = 7;
+    const headerLineHeight = 8.2;
+    const wrappedHeaders = columns.map((column) =>
+      wrapText(column.label, headerSize, column.width - 6, font),
+    );
+    const maxLines = Math.max(...wrappedHeaders.map((lines) => lines.length), 1);
+    const headerHeight = Math.max(17, maxLines * headerLineHeight + 6);
     page.drawRectangle({
       x: MARGIN,
       y: y - headerHeight,
@@ -713,17 +775,21 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
       height: headerHeight,
       color: rgb(0.955, 0.955, 0.965),
     });
-    TABLE_COLUMNS.forEach((column, index) => {
-      drawText(
-        page,
-        column.label,
-        columnLeft(index) + 3,
-        y - headerHeight + 5.5,
-        7,
-        COLOR_DARK,
-        column.align,
-        column.width - 6,
-      );
+    wrappedHeaders.forEach((lines, index) => {
+      const column = columns[index];
+      const firstBaseline = y - 4 - headerSize;
+      lines.forEach((line, lineIndex) => {
+        drawText(
+          page,
+          line,
+          columnLeft(index) + 3,
+          firstBaseline - lineIndex * headerLineHeight,
+          headerSize,
+          COLOR_DARK,
+          column.align,
+          column.width - 6,
+        );
+      });
     });
     y -= headerHeight;
     page.drawLine({
@@ -750,16 +816,15 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
         ? tiers
         : [{ minQty: item.moqQty || item.qty || "", maxQty: "", unitPrice: item.unitPrice }];
     const descLines: TextLine[] = [
-      { text: item.nameEn || item.nameCn || "—", size: 7.5, color: COLOR_DARK },
+      { text: item.nameEn || item.productCode || "—", size: 7.5, color: COLOR_DARK },
     ];
+    const moqDisplay = formatInputNumber(item.moqQty || tiers[0]?.minQty || "");
     const metaParts = [
       specWithUnit(item.specCn, item.unit),
       item.customerSku ? `SKU ${item.customerSku}` : "",
       item.hsCode ? `HS Code ${item.hsCode}` : "",
       item.color ? `Colour ${item.color}` : "",
-      item.moqQty || tiers[0]?.minQty
-        ? `MOQ ${item.moqQty || tiers[0]?.minQty}${item.unit ? ` ${item.unit}` : ""}`
-        : "",
+      moqDisplay ? `MOQ ${moqDisplay}${item.unit ? ` ${item.unit}` : ""}` : "",
       item.cartonSpec ? `Packing ${item.cartonSpec}` : "",
       item.leadTime ? `Lead time ${item.leadTime}` : "",
     ].filter(Boolean);
@@ -770,7 +835,7 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
       descLines.push({ text: item.remark, size: 6.5, color: COLOR_MUTED });
     }
 
-    const descWidth = TABLE_COLUMNS[1].width - 6;
+    const descWidth = columns[1].width - 6;
     let descHeight = 0;
     const wrappedDesc = descLines.map((line) => {
       const parts = wrapText(line.text, line.size, descWidth, font);
@@ -803,31 +868,33 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
       7,
       COLOR_MUTED,
       "center",
-      TABLE_COLUMNS[0].width - 6,
+      columns[0].width - 6,
     );
 
     displayTiers.forEach((tier, tierIndex) => {
       const baseline = rowTop - 11 - tierIndex * 10;
-      const range = tier.minQty ? tierRangeLabel(tier, item.unit) : "Unit Price";
-      drawText(
-        page,
-        range,
-        columnLeft(2) + 3,
-        baseline,
-        7,
-        COLOR_TEXT,
-        "right",
-        TABLE_COLUMNS[2].width - 6,
-      );
+      if (showRangeColumn) {
+        const range = tier.minQty ? tierRangeLabel(tier, item.unit) : "Unit Price";
+        drawText(
+          page,
+          range,
+          columnLeft(2) + 3,
+          baseline,
+          7,
+          COLOR_TEXT,
+          "right",
+          columns[2].width - 6,
+        );
+      }
       drawText(
         page,
         `${data.currency} ${formatMoneyValue(firstTierPrice([tier], tier.unitPrice))}`,
-        columnLeft(3) + 3,
+        columnLeft(priceColumnIndex) + 3,
         baseline,
         7,
         COLOR_DARK,
         "right",
-        TABLE_COLUMNS[3].width - 6,
+        columns[priceColumnIndex].width - 6,
       );
     });
 
@@ -852,8 +919,7 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
     { label: "Port of Loading", value: data.portLoading },
     { label: "Port of Destination", value: data.portDestination },
     { label: "Validity", value: data.validUntil },
-    { label: "Bank Information", value: [data.bankName, data.bankAccount].filter(Boolean).join(" · ") },
-    { label: "Remarks", value: data.remark },
+    { label: "Remarks", value: stripBankDetailsFromRemark(data.remark) },
   ].filter((term) => term.value);
 
   if (terms.length > 0) {
@@ -876,9 +942,7 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
     }
   }
 
-  // 页脚：固定英文说明 + 页码
-  const footerText =
-    "This quotation is system generated. Amounts are subject to written confirmation by both parties.";
+  // 页脚：只保留页码，不再输出「系统生成」声明
   pages.forEach((target, index) => {
     const baseline = MARGIN - 14;
     target.drawLine({
@@ -887,7 +951,6 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
       thickness: 0.4,
       color: COLOR_LINE,
     });
-    drawText(target, footerText, MARGIN, baseline, 6.5, COLOR_MUTED);
     drawText(
       target,
       `Page ${index + 1} of ${pages.length}`,
@@ -905,66 +968,168 @@ export async function renderQuotePdf(data: QuoteDocumentData): Promise<Uint8Arra
 
 /* --------------------------------- XLSX ---------------------------------- */
 
-function numericCellValue(value: string): number | string {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : value;
-}
-
-/** 生成单 sheet 的 Excel 报价单 */
+/** 生成与 PDF 预览同版式的 Excel 报价单（单 sheet，A4 纵向） */
 export async function renderQuoteXlsx(data: QuoteDocumentData): Promise<Uint8Array> {
+  const DARK = "FF1D1D1F";
+  const TEXT = "FF3A3A3C";
+  const MUTED = "FF6B7280";
+  const LINE = "FFD9D9DE";
+  const HAIR = "FFE5E5E8";
+  const HEAD_FILL = "FFF3F3F5";
+  const FONT = "Arial";
+  const cellBorder = (style: "thin" | "hair", color: string) => ({
+    top: { style, color: { argb: color } },
+    bottom: { style, color: { argb: color } },
+    left: { style, color: { argb: color } },
+    right: { style, color: { argb: color } },
+  });
+
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "JXF-AI";
+  workbook.creator = data.letterhead?.companyName || "JXF-AI";
   workbook.created = new Date();
+
+  // 明细整列无内容时与 PDF 一致：隐藏 QUANTITY RANGE 列，产品信息列占用剩余宽度
+  const showRangeColumn = data.items.some((item) => {
+    const tiers = item.priceTiers.filter((tier) => tier.minQty || tier.unitPrice);
+    if (tiers.length > 0) {
+      return tiers.some((tier) => tier.minQty);
+    }
+    return Boolean(item.moqQty || item.qty);
+  });
+  const colCount = showRangeColumn ? 4 : 3;
+  const priceCol = colCount;
+  const lastCol = colCount;
+  const colLetter = (index: number) => String.fromCharCode(64 + index);
+
   const sheet = workbook.addWorksheet("Quotation", {
     views: [{ showGridLines: false }],
-    pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1 },
+    pageSetup: {
+      paperSize: 9,
+      orientation: "portrait",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      horizontalCentered: true,
+      margins: { left: 0.35, right: 0.35, top: 0.45, bottom: 0.45, header: 0.2, footer: 0.2 },
+    },
+    headerFooter: { oddFooter: "&RPage &P of &N" },
   });
+  const descWidth = showRangeColumn ? 46 : 68;
+  const totalWidth = 8 + descWidth + (showRangeColumn ? 22 : 0) + 24;
+  // 合并单元格不会自动撑高行，按字符显示宽度估算换行数显式设置行高
+  const displayWidth = (text: string) =>
+    [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+  const wrappedLines = (text: string, widthChars: number) =>
+    text
+      .split("\n")
+      .reduce((sum, line) => sum + Math.max(1, Math.ceil(displayWidth(line) / Math.max(6, widthChars))), 0);
+  const rowHeightFor = (text: string, widthChars: number, lineHeight = 12, minHeight = 15) =>
+    Math.max(minHeight, wrappedLines(text, widthChars * 0.95) * lineHeight + 4);
+
   sheet.columns = [
-    { key: "no", width: 6 },
-    { key: "desc", width: 62 },
-    { key: "range", width: 22 },
-    { key: "price", width: 18 },
+    { width: 8 },
+    { width: descWidth },
+    ...(showRangeColumn ? [{ width: 22 }] : []),
+    { width: 24 },
   ];
 
-  const mergeRow = (rowNumber: number) => {
-    sheet.mergeCells(`A${rowNumber}:D${rowNumber}`);
+  const mergeCells = (rowNumber: number, from: number, to: number) => {
+    if (to > from) {
+      sheet.mergeCells(`${colLetter(from)}${rowNumber}:${colLetter(to)}${rowNumber}`);
+    }
   };
+  const mergeAll = (rowNumber: number) => mergeCells(rowNumber, 1, lastCol);
+  const richText = (
+    parts: Array<{ text: string; bold?: boolean; muted?: boolean; size?: number }>,
+  ) => ({
+    richText: parts.map((part) => ({
+      text: part.text,
+      font: {
+        name: FONT,
+        size: part.size ?? 8.5,
+        bold: part.bold,
+        color: { argb: part.muted ? MUTED : DARK },
+      },
+    })),
+  });
 
-  // 标题
-  const titleRow = sheet.addRow(["QUOTATION"]);
-  mergeRow(titleRow.number);
-  titleRow.height = 30;
-  titleRow.getCell(1).font = { size: 18, bold: true, color: { argb: "FF1D1D1F" } };
-  titleRow.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
+  // LOGO：PNG/JPG 嵌入；其它格式或读取失败时静默降级为文字抬头
+  let logoId: number | null = null;
+  if (data.letterhead?.logoKey) {
+    try {
+      const object = await getObject(data.letterhead.logoKey);
+      const mime = (data.letterhead.logoMime || object.contentType || "").toLowerCase();
+      const extension = mime.includes("png") ? "png" : mime.includes("jpeg") || mime.includes("jpg") ? "jpeg" : null;
+      if (extension) {
+        logoId = workbook.addImage({
+          base64: Buffer.from(object.body).toString("base64"),
+          extension,
+        });
+      }
+    } catch {
+      logoId = null;
+    }
+  }
 
-  sheet.addRow([]);
-
-  // 抬头信息
   const letterhead = data.letterhead;
-  if (letterhead?.companyName) {
-    const row = sheet.addRow([letterhead.companyName]);
-    row.getCell(1).font = { size: 12, bold: true };
-    row.height = 18;
-  }
-  const letterheadLines = [
-    letterhead?.address,
-    [
-      letterhead?.contactName ? `Contact: ${letterhead.contactName}` : "",
-      letterhead?.contactPhone ? `Tel: ${letterhead.contactPhone}` : "",
-      letterhead?.contactEmail ? `Email: ${letterhead.contactEmail}` : "",
-    ]
-      .filter(Boolean)
-      .join("   "),
-    letterhead ? websiteDisplay(letterhead.website) : "",
-  ].filter((line): line is string => Boolean(line));
-  for (const line of letterheadLines) {
-    const row = sheet.addRow([line]);
-    row.getCell(1).font = { size: 9, color: { argb: "FF55555A" } };
-  }
+  let rowIndex = 1;
 
-  sheet.addRow([]);
+  // 页眉：左侧公司信息与联系方式，右侧 QUOTATION 与报价单号
+  const headerRow = sheet.getRow(rowIndex);
+  headerRow.height = logoId !== null ? 42 : 20;
+  headerRow.getCell(2).value = letterhead?.companyName || "";
+  headerRow.getCell(2).font = { name: FONT, size: 12, bold: true, color: { argb: DARK } };
+  headerRow.getCell(priceCol).value = "QUOTATION";
+  headerRow.getCell(priceCol).font = { name: FONT, size: 15, bold: true, color: { argb: DARK } };
+  headerRow.getCell(priceCol).alignment = { horizontal: "right", vertical: "middle" };
+  if (logoId !== null) {
+    sheet.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 56, height: 34 } });
+  }
+  rowIndex += 1;
 
-  // 基础信息
+  const addressRow = sheet.getRow(rowIndex);
+  addressRow.height = 24;
+  addressRow.getCell(2).value = letterhead?.address || "";
+  addressRow.getCell(2).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  addressRow.getCell(2).alignment = { wrapText: true, vertical: "top" };
+  addressRow.getCell(priceCol).value = data.code;
+  addressRow.getCell(priceCol).font = { name: FONT, size: 8.5, color: { argb: MUTED } };
+  addressRow.getCell(priceCol).alignment = { horizontal: "right", vertical: "top" };
+  rowIndex += 1;
+
+  const contactParts = [
+    letterhead?.contactName ? `Contact: ${letterhead.contactName}` : "",
+    letterhead?.contactPhone ? `Tel: ${letterhead.contactPhone}` : "",
+    letterhead?.contactEmail ? `Email: ${letterhead.contactEmail}` : "",
+  ].filter(Boolean);
+  const contactRow = sheet.getRow(rowIndex);
+  contactRow.getCell(2).value = contactParts.join("   ");
+  contactRow.getCell(2).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  rowIndex += 1;
+
+  const websiteRow = sheet.getRow(rowIndex);
+  websiteRow.getCell(2).value = letterhead ? websiteDisplay(letterhead.website) : "";
+  websiteRow.getCell(2).font = { name: FONT, size: 8, color: { argb: TEXT } };
+  rowIndex += 1;
+
+  const headerLine = sheet.getRow(rowIndex);
+  headerLine.height = 5;
+  for (let col = 1; col <= lastCol; col += 1) {
+    headerLine.getCell(col).border = { bottom: { style: "thin", color: { argb: DARK } } };
+  }
+  rowIndex += 1;
+
+  // 信息区：左侧 BILL TO，右侧基础信息
+  const billToLines: Array<{ text: string; bold?: boolean; muted?: boolean; size?: number }> = [
+    { text: "BILL TO", bold: true, muted: true, size: 8 },
+    { text: data.customer.companyName || "—", bold: true, size: 10.5 },
+  ];
+  if (data.customer.address) billToLines.push({ text: data.customer.address });
+  if (data.customer.country) billToLines.push({ text: data.customer.country });
+  if (data.customer.contactName) billToLines.push({ text: `Attn: ${data.customer.contactName}` });
+  if (data.customer.email) billToLines.push({ text: `Email: ${data.customer.email}` });
+  if (data.customer.phone) billToLines.push({ text: `Tel: ${data.customer.phone}` });
+
   const infoRows: Array<[string, string]> = [
     ["Quote No.", data.code],
     ["Date", data.quoteDate],
@@ -972,43 +1137,66 @@ export async function renderQuoteXlsx(data: QuoteDocumentData): Promise<Uint8Arr
     ["Currency", data.currency],
     ["Sales", data.salesName || "—"],
   ];
-  for (const [label, value] of infoRows) {
-    const row = sheet.addRow([label, value]);
-    row.getCell(1).font = { bold: true, size: 9 };
-    row.getCell(2).font = { size: 9 };
+  const infoCount = Math.max(billToLines.length, infoRows.length);
+  for (let i = 0; i < infoCount; i += 1) {
+    const row = sheet.getRow(rowIndex + i);
+    const billLine = billToLines[i];
+    if (billLine) {
+      const cell = row.getCell(2);
+      cell.value = billLine.text;
+      cell.font = {
+        name: FONT,
+        size: billLine.size ?? 8.5,
+        bold: billLine.bold,
+        color: { argb: billLine.muted ? MUTED : DARK },
+      };
+      cell.alignment = { wrapText: true, vertical: "top" };
+      row.height = rowHeightFor(billLine.text, descWidth, 11.5);
+    }
+    const info = infoRows[i];
+    if (info) {
+      const cell = row.getCell(priceCol);
+      cell.value = richText([
+        { text: `${info[0]}: `, bold: true, muted: true, size: 8 },
+        { text: info[1] },
+      ]);
+      cell.alignment = { horizontal: "right", vertical: "top", shrinkToFit: true };
+    }
   }
+  rowIndex += infoCount;
 
-  sheet.addRow([]);
+  const infoLine = sheet.getRow(rowIndex);
+  infoLine.height = 5;
+  for (let col = 1; col <= lastCol; col += 1) {
+    infoLine.getCell(col).border = { bottom: { style: "thin", color: { argb: LINE } } };
+  }
+  rowIndex += 1;
 
-  // Bill To
-  const billToHeader = sheet.addRow(["BILL TO"]);
-  billToHeader.getCell(1).font = { bold: true, size: 9, color: { argb: "FF55555A" } };
-  const billToRows = [
-    data.customer.companyName || "—",
-    data.customer.address,
-    data.customer.country,
-    data.customer.contactName ? `Attn: ${data.customer.contactName}` : "",
-    data.customer.email ? `Email: ${data.customer.email}` : "",
-    data.customer.phone ? `Tel: ${data.customer.phone}` : "",
-  ].filter((line): line is string => Boolean(line));
-  billToRows.forEach((line, index) => {
-    const row = sheet.addRow([line]);
-    row.getCell(1).font = { size: index === 0 ? 11 : 9, bold: index === 0 };
-  });
-
-  sheet.addRow([]);
-
-  // 明细：产品块 + 阶梯价
-  const headerRow = sheet.addRow(["#", "PRODUCT INFORMATION", "QUANTITY RANGE", "UNIT PRICE"]);
-  headerRow.eachCell((cell) => {
-    cell.font = { bold: true, size: 9 };
-    cell.alignment = { vertical: "middle", horizontal: "center" };
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF3F3F5" } };
-    cell.border = {
-      top: { style: "thin", color: { argb: "FFD9D9DE" } },
-      bottom: { style: "thin", color: { argb: "FFD9D9DE" } },
+  // 明细表头：浅灰底 + 发丝边框，与 PDF 表头一致
+  const headerLabels = ["#", "PRODUCT INFORMATION", ...(showRangeColumn ? ["QUANTITY RANGE"] : []), "UNIT PRICE"];
+  const tableHeader = sheet.getRow(rowIndex);
+  tableHeader.height = 20;
+  headerLabels.forEach((label, index) => {
+    const cell = tableHeader.getCell(index + 1);
+    cell.value = label;
+    cell.font = { name: FONT, size: 9, bold: true, color: { argb: DARK } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEAD_FILL } };
+    cell.alignment = {
+      horizontal: index === 0 ? "center" : index === 1 ? "left" : "right",
+      vertical: "middle",
+      wrapText: true,
     };
+    cell.border = cellBorder("thin", LINE);
   });
+  rowIndex += 1;
+
+  if (data.items.length === 0) {
+    const row = sheet.getRow(rowIndex);
+    mergeAll(rowIndex);
+    row.getCell(1).value = "No items.";
+    row.getCell(1).font = { name: FONT, size: 9, color: { argb: MUTED } };
+    rowIndex += 1;
+  }
 
   for (const item of data.items) {
     const tiers = item.priceTiers.filter((tier) => tier.minQty || tier.unitPrice);
@@ -1016,47 +1204,62 @@ export async function renderQuoteXlsx(data: QuoteDocumentData): Promise<Uint8Arr
       tiers.length > 0
         ? tiers
         : [{ minQty: item.moqQty || item.qty || "", maxQty: "", unitPrice: item.unitPrice }];
+    const moqDisplay = formatInputNumber(item.moqQty || tiers[0]?.minQty || "");
     const metaParts = [
       specWithUnit(item.specCn, item.unit),
       item.customerSku ? `SKU ${item.customerSku}` : "",
       item.hsCode ? `HS Code ${item.hsCode}` : "",
       item.color ? `Colour ${item.color}` : "",
-      item.moqQty || tiers[0]?.minQty
-        ? `MOQ ${item.moqQty || tiers[0]?.minQty}${item.unit ? ` ${item.unit}` : ""}`
-        : "",
+      moqDisplay ? `MOQ ${moqDisplay}${item.unit ? ` ${item.unit}` : ""}` : "",
       item.cartonSpec ? `Packing ${item.cartonSpec}` : "",
       item.leadTime ? `Lead time ${item.leadTime}` : "",
     ].filter(Boolean);
-    const info = [item.nameEn || item.nameCn || "—", metaParts.join(" / "), item.remark]
-      .filter(Boolean)
-      .join("\n");
-    const infoRow = sheet.addRow([item.lineNo, info, "", ""]);
-    infoRow.getCell(1).alignment = { horizontal: "center", vertical: "top" };
-    infoRow.getCell(2).alignment = { wrapText: true, vertical: "top" };
-    infoRow.eachCell((cell) => {
-      cell.font = { size: 9 };
-      cell.border = { bottom: { style: "hair", color: { argb: "FFE5E5E8" } } };
-    });
 
-    displayTiers.forEach((tier) => {
-      const range = tier.minQty ? tierRangeLabel(tier, item.unit) : "Unit Price";
-      const row = sheet.addRow([
-        "",
-        "",
-        range,
-        `${data.currency} ${formatMoneyValue(tier.unitPrice)}`,
-      ]);
-      row.getCell(3).alignment = { horizontal: "right", vertical: "top" };
-      row.getCell(4).alignment = { horizontal: "right", vertical: "top" };
-      row.eachCell((cell) => {
-        cell.font = { size: 9 };
-        cell.border = { bottom: { style: "hair", color: { argb: "FFE5E5E8" } } };
-      });
+    const descParts: Array<{ text: string; bold?: boolean; muted?: boolean; size?: number }> = [];
+    const appendLine = (text: string, opts?: { bold?: boolean; muted?: boolean; size?: number }) => {
+      if (!text) {
+        return;
+      }
+      descParts.push({ text: `${descParts.length > 0 ? "\n" : ""}${text}`, ...opts });
+    };
+    appendLine(item.nameEn || item.productCode || "—", { bold: true, size: 9 });
+    appendLine(metaParts.join(" / "), { muted: true, size: 8 });
+    appendLine(item.remark, { muted: true, size: 8 });
+    const descPlain = descParts.map((part) => part.text).join("");
+
+    displayTiers.forEach((tier, tierIndex) => {
+      const row = sheet.getRow(rowIndex);
+      for (let col = 1; col <= lastCol; col += 1) {
+        const cell = row.getCell(col);
+        cell.font = { name: FONT, size: 8.5, color: { argb: col === 1 ? MUTED : TEXT } };
+        cell.alignment = { vertical: "top" };
+        cell.border = cellBorder("hair", HAIR);
+      }
+      if (tierIndex === 0) {
+        row.getCell(1).value = item.lineNo;
+        row.getCell(1).alignment = { horizontal: "center", vertical: "top" };
+        const descCell = row.getCell(2);
+        descCell.value = richText(descParts);
+        descCell.alignment = { wrapText: true, vertical: "top" };
+      }
+      if (showRangeColumn) {
+        const range = tier.minQty ? tierRangeLabel(tier, item.unit) : "Unit Price";
+        const rangeCell = row.getCell(3);
+        rangeCell.value = range;
+        rangeCell.alignment = { horizontal: "right", vertical: "top", wrapText: true };
+      }
+      const priceCell = row.getCell(priceCol);
+      priceCell.value = `${data.currency} ${formatMoneyValue(firstTierPrice([tier], tier.unitPrice))}`;
+      priceCell.font = { name: FONT, size: 8.5, bold: tierIndex === 0, color: { argb: DARK } };
+      priceCell.alignment = { horizontal: "right", vertical: "top", wrapText: true };
+      row.height = tierIndex === 0 ? rowHeightFor(descPlain, descWidth, 11.5, 18) : 16;
+      rowIndex += 1;
     });
-    sheet.addRow([]);
   }
 
-  // 条款
+  rowIndex += 1;
+
+  // 条款：与 PDF 一致输出「标签: 内容」，整行合并自动换行
   const terms: Array<{ label: string; value: string }> = [
     {
       label: "Trade Terms",
@@ -1066,26 +1269,27 @@ export async function renderQuoteXlsx(data: QuoteDocumentData): Promise<Uint8Arr
     { label: "Port of Loading", value: data.portLoading },
     { label: "Port of Destination", value: data.portDestination },
     { label: "Validity", value: data.validUntil },
-    { label: "Bank Information", value: [data.bankName, data.bankAccount].filter(Boolean).join(" · ") },
-    { label: "Remarks", value: data.remark },
+    { label: "Remarks", value: stripBankDetailsFromRemark(data.remark) },
   ].filter((term) => term.value);
 
   if (terms.length > 0) {
-    const termsHeader = sheet.addRow(["TERMS & CONDITIONS"]);
-    termsHeader.getCell(1).font = { bold: true, size: 9, color: { argb: "FF55555A" } };
+    const termsTitle = sheet.getRow(rowIndex);
+    mergeAll(rowIndex);
+    termsTitle.getCell(1).value = "TERMS & CONDITIONS";
+    termsTitle.getCell(1).font = { name: FONT, size: 8.5, bold: true, color: { argb: MUTED } };
+    rowIndex += 1;
     for (const term of terms) {
-      const row = sheet.addRow([term.label, term.value]);
-      row.getCell(1).font = { bold: true, size: 9 };
-      row.getCell(2).font = { size: 9 };
-      row.getCell(2).alignment = { wrapText: true, vertical: "top" };
+      const row = sheet.getRow(rowIndex);
+      mergeAll(rowIndex);
+      row.getCell(1).value = richText([
+        { text: `${term.label}: `, bold: true, muted: true, size: 8.5 },
+        { text: term.value, size: 8.5 },
+      ]);
+      row.getCell(1).alignment = { wrapText: true, vertical: "top" };
+      row.height = rowHeightFor(`${term.label}: ${term.value}`, totalWidth, 12);
+      rowIndex += 1;
     }
   }
-
-  sheet.addRow([]);
-  const footer = sheet.addRow([
-    "This quotation is system generated. Amounts are subject to written confirmation by both parties.",
-  ]);
-  footer.getCell(1).font = { size: 8, color: { argb: "FF8A8A8F" } };
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);

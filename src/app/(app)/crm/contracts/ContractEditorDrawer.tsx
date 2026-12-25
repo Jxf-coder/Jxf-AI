@@ -11,6 +11,7 @@ import {
   Check,
   Download,
   FileSpreadsheet,
+  FileSignature,
   History,
   PackageCheck,
   Paperclip,
@@ -31,6 +32,7 @@ import { Drawer } from "@/components/ui/drawer";
 import { SkeletonGroup } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { badge, btnBlue, btnGhost, fieldLabel, input, meta, type Tone } from "@/components/knowledge/tokens";
+import { formatInputNumber, formatMoneyInput } from "@/lib/crm/outward-format";
 
 import {
   deleteContractDocument,
@@ -82,22 +84,35 @@ const EXECUTION_LABEL: Record<string, string> = {
   completed: "出运完成",
 };
 
-/** 英文合同条款段落：新模板 11 段 + 历史合同的旧字段，保证旧数据仍可编辑 */
+/** 英文合同条款段落：新模板 15 段 + 历史合同的旧字段，保证旧数据仍可编辑 */
 const TERM_FIELDS: Array<{ key: string; label: string }> = [
-  { key: "productSpecsQuality", label: "产品规格与质量" },
-  { key: "quantityTolerance", label: "数量与溢短装" },
-  { key: "pricePayment", label: "价格与付款" },
-  { key: "deliveryShipment", label: "交货与装运" },
-  { key: "packagingMarking", label: "包装与唛头" },
-  { key: "inspectionAcceptance", label: "检验与验收" },
-  { key: "claimsLiability", label: "索赔与责任" },
+  { key: "payment", label: "付款" },
+  { key: "deliveryTime", label: "交货时间" },
+  { key: "packing", label: "包装" },
+  { key: "transshipment", label: "转运" },
+  { key: "partialShipment", label: "分批装运" },
+  { key: "portAndTradeTerms", label: "装运口岸与贸易术语" },
+  { key: "qualityInspectionClaims", label: "质量检验与异议" },
+  { key: "paymentDefault", label: "逾期付款" },
+  { key: "retentionOfTitle", label: "所有权保留与风险转移" },
+  { key: "buyerIntellectualProperty", label: "买方设计与知识产权" },
+  { key: "orderCancellation", label: "订单取消与修改" },
+  { key: "delayedShipment", label: "买方延迟提货" },
+  { key: "governingLawDispute", label: "适用法律与争议解决" },
   { key: "forceMajeure", label: "不可抗力" },
-  { key: "governingLaw", label: "适用法律" },
-  { key: "disputeResolution", label: "争议解决" },
-  { key: "otherAgreements", label: "其他约定" },
+  { key: "amendmentsLanguage", label: "合同修改与语言" },
+  { key: "productSpecsQuality", label: "产品规格与质量（历史）" },
+  { key: "quantityTolerance", label: "数量与溢短装（历史）" },
+  { key: "pricePayment", label: "价格与付款（历史）" },
+  { key: "deliveryShipment", label: "交货与装运（历史）" },
+  { key: "packagingMarking", label: "包装与唛头（历史）" },
+  { key: "inspectionAcceptance", label: "检验与验收（历史）" },
+  { key: "claimsLiability", label: "索赔与责任（历史）" },
+  { key: "governingLaw", label: "适用法律（历史）" },
+  { key: "disputeResolution", label: "争议解决（历史）" },
+  { key: "otherAgreements", label: "其他约定（历史）" },
   { key: "quality", label: "质量条款（历史）" },
-  { key: "packing", label: "包装条款（历史）" },
-  { key: "insurance", label: "保险条款" },
+  { key: "insurance", label: "保险条款（历史）" },
   { key: "inspection", label: "检验条款（历史）" },
   { key: "arbitration", label: "仲裁与争议（历史）" },
 ];
@@ -110,6 +125,7 @@ const CONTRACT_BADGE: Record<string, { label: string; tone: Tone }> = {
   revising: { label: "修改中", tone: "warn" },
   pending_approval: { label: "待审批", tone: "warn" },
   approved: { label: "已审批", tone: "ok" },
+  signed: { label: "已签署", tone: "ok" },
   rejected: { label: "审批退回", tone: "error" },
   shipping: { label: "出货中", tone: "blue" },
   completed: { label: "已完成", tone: "ok" },
@@ -126,7 +142,7 @@ const APPROVAL_ACTIONS = new Set([
 ]);
 
 /** 可对外发送合同的审批状态，与服务端发送校验一致 */
-const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "shipping", "completed"]);
+const CONTRACT_SENDABLE_STATUSES = new Set(["approved", "approved_group", "signed", "shipping", "completed"]);
 
 function formatDateTime(value: string): string {
   const date = new Date(value);
@@ -327,21 +343,22 @@ function toEditable(detail: ContractDetail): EditableItem[] {
     color: item.color,
     packagingType: item.packagingType,
     packagingNote: item.packagingNote,
-    unitPrice: item.unitPrice,
-    qty: item.qty,
-    shippedQty: item.shippedQty,
-    remainingQty: item.remainingQty,
-    packQty: item.packQty,
+    // 金额类回显保留 2 位小数；数量/包装/重量等非金额数值按录入值原样展示（不补 .000）
+    unitPrice: formatMoneyInput(item.unitPrice),
+    qty: formatInputNumber(item.qty),
+    shippedQty: formatInputNumber(item.shippedQty),
+    remainingQty: formatInputNumber(item.remainingQty),
+    packQty: formatInputNumber(item.packQty),
     packUnit: item.packUnit,
-    cartonQty: item.cartonQty,
+    cartonQty: formatInputNumber(item.cartonQty),
     cartonUnit: item.cartonUnit,
-    grossWeight: item.grossWeight,
-    netWeight: item.netWeight,
-    length: item.length,
-    width: item.width,
-    height: item.height,
-    volume: item.volume,
-    profitRate: item.profitRate,
+    grossWeight: formatInputNumber(item.grossWeight),
+    netWeight: formatInputNumber(item.netWeight),
+    length: formatInputNumber(item.length),
+    width: formatInputNumber(item.width),
+    height: formatInputNumber(item.height),
+    volume: formatInputNumber(item.volume),
+    profitRate: formatInputNumber(item.profitRate),
     imageKey: item.imageKey,
     remark: item.remark,
   }));
@@ -527,17 +544,17 @@ export function ContractEditorDrawer({
             portLoading: contractDetail.portLoading,
             portDestination: contractDetail.portDestination,
             currency: contractDetail.currency,
-            fxRate: contractDetail.fxRate,
-            internalFxRate: contractDetail.internalFxRate,
+            fxRate: formatInputNumber(contractDetail.fxRate),
+            internalFxRate: formatInputNumber(contractDetail.internalFxRate),
             priceTerm: contractDetail.priceTerm,
             priceTermNote: contractDetail.priceTermNote,
             paymentTerm: contractDetail.paymentTerm,
             paymentMethod: contractDetail.paymentMethod,
             paymentAccountId: contractDetail.paymentAccountId,
-            subtotalAmount: contractDetail.subtotalAmount,
-            discountAmount: contractDetail.discountAmount,
-            freightAmount: contractDetail.freightAmount,
-            otherChargesAmount: contractDetail.otherChargesAmount,
+            subtotalAmount: formatMoneyInput(contractDetail.subtotalAmount),
+            discountAmount: formatMoneyInput(contractDetail.discountAmount),
+            freightAmount: formatMoneyInput(contractDetail.freightAmount),
+            otherChargesAmount: formatMoneyInput(contractDetail.otherChargesAmount),
             termsTemplateId: contractDetail.termsTemplateId,
             bankAccount: contractDetail.bankAccount,
             bankName: contractDetail.bankName,
@@ -546,7 +563,7 @@ export function ContractEditorDrawer({
             inspectionNote: contractDetail.inspectionNote,
             specialNote: contractDetail.specialNote,
             remark: contractDetail.remark,
-            expectedRatio: contractDetail.expectedRatio,
+            expectedRatio: formatInputNumber(contractDetail.expectedRatio),
             exporterSignature: contractDetail.exporterSignature,
             importerSignature: contractDetail.importerSignature,
             approvalRequired: contractDetail.approvalRequired,
@@ -676,6 +693,21 @@ export function ContractEditorDrawer({
     }
   }, [open, page, loading, loadingError, dirtySignature]);
 
+  // 审批状态实时同步：无未保存修改时定时拉取详情，其他审批人操作后自动更新状态与只读态
+  useEffect(() => {
+    if (!open || !detail?.id || loading) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || pending || approvalPending || dirty) {
+        return;
+      }
+      void refreshDetail().catch(() => undefined);
+    }, 15000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, detail?.id, loading, pending, approvalPending, dirty]);
+
   // 整页模式：有未保存改动时拦截浏览器刷新 / 关闭
   useEffect(() => {
     if (!dirty) {
@@ -757,34 +789,33 @@ export function ContractEditorDrawer({
     const next = emptyItem();
     next.productId = product.id;
     next.productCode = product.code;
-    next.nameCn = product.nameCn || product.name;
+    next.nameEn = product.name;
     next.specCn = product.specCn;
     next.unit = product.unit;
     next.hsCode = product.hsCode;
-    next.unitPrice = product.refPrice;
-    next.packQty = product.packQty;
+    next.unitPrice = formatMoneyInput(product.refPrice);
+    next.packQty = formatInputNumber(product.packQty);
     next.packUnit = product.packUnit;
-    next.grossWeight = product.cartonGross;
-    next.volume = product.volume;
+    next.grossWeight = formatInputNumber(product.cartonGross);
+    next.volume = formatInputNumber(product.volume);
     next.imageKey = product.imageKey;
     setItems((current) => {
-      const blank = current.length === 1 && !current[0].productCode && !current[0].nameCn;
+      const blank = current.length === 1 && !current[0].productCode && !current[0].nameEn;
       return blank ? [next] : [...current, next];
     });
   }
 
   function exportItems() {
-    const rows = items.filter((item) => item.productCode || item.nameCn || item.unitPrice);
+    const rows = items.filter((item) => item.productCode || item.nameEn || item.unitPrice);
     if (rows.length === 0) {
       toast("没有可导出的产品明细", "error");
       return;
     }
-    const header = ["产品代码", "客户方货号", "海关代码", "中文品名", "英文品名", "中文规格", "单位", "单价", "数量", "金额", "备注"];
+    const header = ["产品代码", "客户方货号", "海关代码", "英文品名", "规格", "单位", "单价", "数量", "金额", "备注"];
     const lines = rows.map((item) => [
       item.productCode,
       item.customerSku,
       item.hsCode,
-      item.nameCn,
       item.nameEn,
       item.specCn,
       item.unit,
@@ -806,14 +837,14 @@ export function ContractEditorDrawer({
   }
 
   async function copyItems() {
-    const rows = items.filter((item) => item.productCode || item.nameCn || item.unitPrice);
+    const rows = items.filter((item) => item.productCode || item.nameEn || item.unitPrice);
     if (rows.length === 0) {
       toast("没有可复制的产品明细", "error");
       return;
     }
     const text = rows
       .map((item) =>
-        [item.productCode, item.customerSku, item.hsCode, item.nameCn, item.nameEn, item.specCn, item.unit, item.unitPrice, item.qty].join("\t"),
+        [item.productCode, item.customerSku, item.hsCode, item.nameEn, item.specCn, item.unit, item.unitPrice, item.qty].join("\t"),
       )
       .join("\n");
     try {
@@ -840,13 +871,12 @@ export function ContractEditorDrawer({
       next.productCode = cells[0] ?? "";
       next.customerSku = cells[1] ?? "";
       next.hsCode = cells[2] ?? "";
-      next.nameCn = cells[3] ?? "";
-      next.nameEn = cells[4] ?? "";
-      next.specCn = cells[5] ?? "";
-      next.unit = cells[6] ?? "";
-      next.unitPrice = cells[7] ?? "";
-      next.qty = cells[8] ?? "1";
-      if (next.productCode || next.nameCn) {
+      next.nameEn = cells[3] ?? "";
+      next.specCn = cells[4] ?? "";
+      next.unit = cells[5] ?? "";
+      next.unitPrice = cells[6] ?? "";
+      next.qty = cells[7] ?? "1";
+      if (next.productCode || next.nameEn) {
         parsed.push(next);
       }
     }
@@ -855,13 +885,13 @@ export function ContractEditorDrawer({
       return;
     }
     setItems((current) => {
-      const blank = current.length === 1 && !current[0].productCode && !current[0].nameCn;
+      const blank = current.length === 1 && !current[0].productCode && !current[0].nameEn;
       return blank ? parsed : [...current, ...parsed];
     });
     toast(`已导入 ${parsed.length} 行明细`);
   }
 
-  async function uploadDocument(file: File) {
+  async function uploadDocument(file: File, kind: "attachment" | "signed" = "attachment") {
     if (!detail?.id) {
       return;
     }
@@ -870,13 +900,14 @@ export function ContractEditorDrawer({
       const form = new FormData();
       form.set("contractId", detail.id);
       form.set("file", file);
+      form.set("kind", kind);
       const response = await fetch("/api/crm/contracts/documents/upload", { method: "POST", body: form });
       const payload = (await response.json()) as { ok?: boolean; message?: string; error?: string };
       if (!response.ok || !payload.ok) {
         throw new Error(payload.error || payload.message || "上传失败");
       }
       toast(payload.message || "文件已上传");
-      setDocuments(await loadContractDocuments(detail.id));
+      await refreshDetail();
     } catch (error) {
       toast(error instanceof Error ? error.message : "上传失败", "error");
     } finally {
@@ -925,7 +956,7 @@ export function ContractEditorDrawer({
       return;
     }
     const filled = items.filter(
-      (item) => item.productCode.trim() || item.nameCn.trim() || item.unitPrice.trim(),
+      (item) => item.productCode.trim() || item.nameEn.trim() || item.unitPrice.trim(),
     );
     if (filled.length === 0) {
       setNotice("请至少添加一条产品明细");
@@ -1028,6 +1059,7 @@ export function ContractEditorDrawer({
       if (result.ok) {
         await refreshDetail();
         onSaved?.();
+        router.refresh();
       }
     });
   }
@@ -1043,6 +1075,7 @@ export function ContractEditorDrawer({
         setRejectOpen(false);
         await refreshDetail();
         onSaved?.();
+        router.refresh();
       }
     });
   }
@@ -1101,7 +1134,7 @@ export function ContractEditorDrawer({
   );
   // 计划与收款计划属于执行期数据：审批通过、出货中、已完成都可继续维护实际进度
   const planReadonly = Boolean(
-    detail && !["draft", "rejected", "revising", "approved", "shipping", "completed"].includes(detail.status),
+    detail && !["draft", "rejected", "revising", "approved", "signed", "shipping", "completed"].includes(detail.status),
   );
 
   // 审批状态与可用入口（服务端仍会再次校验身份与等级）
@@ -1272,7 +1305,7 @@ export function ContractEditorDrawer({
                 <li key={product.id} className="flex items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-medium text-zinc-900">
-                      {product.code} · {product.nameCn || product.name}
+                      {product.code} · {product.name}
                     </p>
                     <p className="truncate text-[11px] text-zinc-500">
                       {[product.specCn, product.unit, product.hsCode].filter(Boolean).join(" · ") || "—"}
@@ -1379,14 +1412,16 @@ export function ContractEditorDrawer({
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
-            {detail ? `编辑合同 ${detail.code}` : "新建合同"}
+            {detail ? `编辑合同 ${detail.code}` : contractId ? "编辑合同" : "新建合同"}
           </h1>
           <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
         </div>
         <p className="mt-1 text-[12px] text-zinc-500">
           {detail
             ? `状态 ${approvalBadge.label} · 执行 ${EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus} · 第 ${detail.revisionNo} 版${readonly ? " · 非草稿只读" : ""}`
-            : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"}
+            : contractId
+              ? "正在加载合同…"
+              : "保存后生成合同号；金额与明细为合同快照，不回写报价或产品档案"}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">{outwardActions}</div>
@@ -1466,6 +1501,9 @@ export function ContractEditorDrawer({
                 <div className="flex flex-wrap items-center gap-2 border-b border-black/[0.04] px-4 py-3">
                   <h3 className="text-[13px] font-semibold text-zinc-900">审批状态</h3>
                   <span className={badge(approvalBadge.tone)}>{approvalBadge.label}</span>
+                  {detail?.status === "signed" && detail.signedAt ? (
+                    <span className={meta}>签署时间 {formatDateTime(detail.signedAt)}</span>
+                  ) : null}
                   {detail?.status === "rejected" ? (
                     <span className="text-[11px] text-rose-600">
                       退回原因：{lastRejectReason || "未填写"}
@@ -2277,9 +2315,8 @@ export function ContractEditorDrawer({
                       <th className={`${th} w-[110px]`}>客户方货号</th>
                       <th className={`${th} w-[100px]`}>海关代码</th>
                       <th className={`${th} w-[90px]`}>颜色</th>
-                      <th className={`${th} w-[150px]`}>中文品名</th>
                       <th className={`${th} w-[140px]`}>英文品名</th>
-                      <th className={`${th} w-[130px]`}>中文规格</th>
+                      <th className={`${th} w-[130px]`}>规格</th>
                       <th className={`${th} w-[90px]`}>包装数量</th>
                       <th className={`${th} w-[80px]`}>箱数</th>
                       {showExtra ? (
@@ -2353,15 +2390,6 @@ export function ContractEditorDrawer({
                             disabled={readonly}
                             value={item.color}
                             onChange={(event) => updateItem(index, { color: event.target.value })}
-                          />
-                        </td>
-                        <td className="px-1 py-1">
-                          <input
-                            className={cellInput}
-                            maxLength={200}
-                            disabled={readonly}
-                            value={item.nameCn}
-                            onChange={(event) => updateItem(index, { nameCn: event.target.value })}
                           />
                         </td>
                         <td className="px-1 py-1">
@@ -2947,7 +2975,34 @@ export function ContractEditorDrawer({
                           }}
                         />
                       </label>
+                      {detail.status === "approved" || detail.status === "signed" ? (
+                        <label
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                            documentBusy
+                              ? "pointer-events-none bg-apple-canvas text-zinc-400"
+                              : "bg-apple-blue/10 text-apple-blue hover:bg-apple-blue/15"
+                          }`}
+                        >
+                          <FileSignature className="h-3.5 w-3.5" />
+                          上传签署件
+                          <input
+                            type="file"
+                            className="hidden"
+                            disabled={documentBusy}
+                            onChange={async (event) => {
+                              const file = event.target.files?.[0];
+                              event.target.value = "";
+                              if (file) {
+                                await uploadDocument(file, "signed");
+                              }
+                            }}
+                          />
+                        </label>
+                      ) : null}
                     </div>
+                    <p className="px-4 pt-3 text-[11px] text-zinc-400">
+                      上传签署件后合同转为「已签署」，内容与签署件均锁定不可修改；普通文件不影响状态。
+                    </p>
                     {documents.length === 0 ? (
                       <p className="px-4 py-4 text-[12px] text-zinc-400">
                         还没有相关文件。可上传合同扫描件、客户确认件、单据等，作为合同附件留存。
@@ -2958,6 +3013,11 @@ export function ContractEditorDrawer({
                           <li key={document.id} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
                             <Paperclip className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                             <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-800">{document.name}</span>
+                            {document.kind === "signed" ? (
+                              <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                                签署件
+                              </span>
+                            ) : null}
                             <span className="shrink-0 text-[11px] tabular-nums text-zinc-400">
                               {(document.sizeBytes / 1024).toFixed(0)} KB
                             </span>
@@ -2970,14 +3030,16 @@ export function ContractEditorDrawer({
                               <Download className="mr-1 inline h-3 w-3" />
                               下载
                             </a>
-                            <button
-                              type="button"
-                              disabled={documentBusy}
-                              className="shrink-0 rounded-lg px-2 py-1 text-[11px] text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-40"
-                              onClick={() => void removeDocument(document.id)}
-                            >
-                              删除
-                            </button>
+                            {document.kind !== "signed" && detail.status !== "signed" ? (
+                              <button
+                                type="button"
+                                disabled={documentBusy}
+                                className="shrink-0 rounded-lg px-2 py-1 text-[11px] text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-40"
+                                onClick={() => void removeDocument(document.id)}
+                              >
+                                删除
+                              </button>
+                            ) : null}
                           </li>
                         ))}
                       </ul>
@@ -2994,7 +3056,7 @@ export function ContractEditorDrawer({
                       <span className="rounded-full bg-apple-canvas px-2 py-0.5 text-[11px] text-zinc-600">
                         {EXECUTION_LABEL[detail.executionStatus] ?? detail.executionStatus}
                       </span>
-                      {detail.status === "approved" || detail.status === "shipping" ? (
+                      {detail.status === "approved" || detail.status === "signed" || detail.status === "shipping" ? (
                         <button
                           type="button"
                           className="ml-auto inline-flex items-center gap-1.5 rounded-xl bg-apple-canvas px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint"
@@ -3021,7 +3083,7 @@ export function ContractEditorDrawer({
                             </div>
                             <p className="mt-1 truncate text-[11px] text-zinc-500">
                               {shipment.items
-                                .map((item) => `${item.productCode || item.nameCn || "明细"} × ${item.qty}`)
+                                .map((item) => `${item.productCode || "明细"} × ${item.qty}`)
                                 .join("；") || "—"}
                             </p>
                           </li>

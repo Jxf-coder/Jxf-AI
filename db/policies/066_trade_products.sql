@@ -1,6 +1,6 @@
 -- 066 产品域 RLS
 --
--- 读：需 trade:product_read，并按部门范围过滤（L1 全量、L2 部门子树、L3 本部门）。
+-- 读：需 trade:product_read；产品库为租户级共享，不再按部门收口。
 -- 写：需 trade:product_write，且只能写本部门（L1 例外）。
 -- 敏感列：成本价 / 采购价 / 底价 / 最低毛利对 jxf_app 撤销列级 SELECT，
 --         只能通过 app.product_pricing 读取、app.save_product_pricing 写入；
@@ -211,14 +211,6 @@ create policy products_read on products
   using (
     tenant_id = app.current_tenant_id()
     and app.has_permission_key('trade:product_read')
-    and (
-      app.current_access_level() = 'L1'
-      or (app.current_access_level() = 'L2' and app.can_read(department_id))
-      or (
-        app.current_access_level() = 'L3'
-        and department_id = any (app.my_department_ids())
-      )
-    )
   );
 
 drop policy if exists products_write on products;

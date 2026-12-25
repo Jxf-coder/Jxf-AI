@@ -35,8 +35,9 @@ import {
 } from "./widgets";
 
 const QUICK_LINKS = [
-  { label: "客户查询", href: "/crm/accounts", permission: "crm:read" },
+  { label: "新增客户", href: "/crm/archives?new=1", permission: "crm:write" },
   { label: "客户档案管理", href: "/crm/archives", permission: "crm:read" },
+  { label: "产品档案管理", href: "/crm/products", permission: "trade:product_read" },
   { label: "新建报价单", href: "/crm/quotes", permission: "trade:quote_read" },
   { label: "新建合同", href: "/crm/contracts", permission: "trade:contract_read" },
   { label: "寄样登记", href: "/crm/samples", permission: "trade:sample_read" },
@@ -45,6 +46,9 @@ const QUICK_LINKS = [
   { label: "客户统计", href: "/crm/stats/customers", permission: "crm:read" },
   { label: "我的审批", href: "/me/approvals" },
 ] as const;
+
+const quickLinkClass =
+  "rounded-xl bg-apple-canvas px-3 py-2.5 text-[12.5px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint hover:text-zinc-900";
 
 const panel = `${cardSurface} p-4 sm:p-5`;
 
@@ -170,6 +174,8 @@ export function WorkbenchClient({
 
   const visible = new Set(widgets);
   const quickLinks = QUICK_LINKS.filter((link) => !("permission" in link) || can(link.permission));
+  const showQuick = visible.has("quick");
+  const showRedline = visible.has("redline") && redline !== null;
   const canTrend = can("trade:contract_read");
 
   const todoItems = [
@@ -244,19 +250,15 @@ export function WorkbenchClient({
         </EmptyState>
       ) : (
         <div className="mt-5 grid gap-4 lg:grid-cols-12">
-          {visible.has("quick") ? (
-            <section className={`${panel} lg:col-span-12`}>
+          {showQuick ? (
+            <section className={`${panel} ${showRedline ? "lg:col-span-5" : "lg:col-span-12"}`}>
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className="text-base font-semibold tracking-tight text-zinc-900">快捷入口</h2>
                 <span className="text-[11px] text-zinc-400">常用页面与新建动作</span>
               </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
                 {quickLinks.map((link) => (
-                  <Link
-                    key={link.href + link.label}
-                    href={link.href}
-                    className="rounded-xl bg-apple-canvas px-3 py-2.5 text-[12.5px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint hover:text-zinc-900"
-                  >
+                  <Link key={link.href + link.label} href={link.href} className={quickLinkClass}>
                     {link.label}
                   </Link>
                 ))}
@@ -264,8 +266,8 @@ export function WorkbenchClient({
             </section>
           ) : null}
 
-          {visible.has("redline") && redline ? (
-            <section className={`${panel} lg:col-span-12`}>
+          {showRedline ? (
+            <section className={`${panel} ${showQuick ? "lg:col-span-7" : "lg:col-span-12"}`}>
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className="text-base font-semibold tracking-tight text-zinc-900">红线告警</h2>
                 <Link href="/crm/reminders?status=open" className="text-[12px] text-apple-blue hover:underline">

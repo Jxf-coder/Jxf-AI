@@ -258,6 +258,9 @@ function quoteContentSignature(content: QuoteContentSignature): string {
 function refresh(): void {
   revalidatePath("/crm/quotes");
   revalidatePath("/crm/quotes/query");
+  // 保存修改可能重置审批状态，审批中心与合同页同步失效
+  revalidatePath("/me/approvals");
+  revalidatePath("/crm/contracts");
 }
 
 async function loadQuoteForWrite(
@@ -1721,8 +1724,19 @@ export async function sendQuoteEmail(input: QuoteEmailInput): Promise<QuoteActio
   }
 }
 
+/** 转合同时客户确认的最终数量与单价；只作用于合同快照，不回写原报价 */
+export interface QuoteConvertOverride {
+  /** 报价明细 id，用于定位合同里对应的 source_quote_item_id */
+  itemId: string;
+  qty: number;
+  unitPrice: number;
+}
+
 /** 转合同：真实创建合同草稿并复制报价表头与明细，敏感字段由库内函数搬运 */
-export async function convertQuoteToContract(quoteId: string): Promise<QuoteActionResult> {
+export async function convertQuoteToContract(
+  quoteId: string,
+  overrides?: QuoteConvertOverride[],
+): Promise<QuoteActionResult> {
   try {
     const session = await requireSession();
     const requestId = (await headers()).get("x-request-id") ?? undefined;
@@ -1730,6 +1744,20 @@ export async function convertQuoteToContract(quoteId: string): Promise<QuoteActi
     const id = text(quoteId, 64);
     if (!UUID_PATTERN.test(id)) {
       throw new Error("报价单标识格式不正确");
+    }
+    const overrideMap = new Map<string, { qty: number; unitPrice: number }>();
+    for (const item of overrides ?? []) {
+      const itemId = text(item.itemId, 64);
+      if (!UUID_PATTERN.test(itemId)) {
+        throw new Error("明细标识格式不正确");
+      }
+      if (!Number.isFinite(item.qty) || item.qty <= 0) {
+        throw new Error("最终数量必须是大于 0 的数字");
+      }
+      if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) {
+        throw new Error("最终单价必须是不小于 0 的数字");
+      }
+      overrideMap.set(itemId, { qty: item.qty, unitPrice: item.unitPrice });
     }
 
     let contractCode = "";
@@ -1872,6 +1900,42 @@ export async function convertQuoteToContract(quoteId: string): Promise<QuoteActi
       );
 
       await client.query("select app.copy_quote_financials_to_contract($1, $2)", [id, contractId]);
+
+      // 客户最终确认的数量/单价只覆盖合同快照，不回写原报价；合同总额按差额同步。
+      if (overrideMap.size > 0) {
+        const beforeSum = await client.query<{ total: string }>(
+          `select coalesce(sum(amount), 0)::text as total
+             from contract_items
+            where contract_id = $1 and tenant_id = $2`,
+          [contractId, context.tenantId],
+        );
+        for (const [itemId, patch] of overrideMap) {
+          await client.query(
+            `update contract_items
+                set qty = $1, unit_price = $2,
+                    amount = round($1::numeric * $2::numeric, 2),
+                    remaining_qty = $1
+              where contract_id = $3 and tenant_id = $4 and source_quote_item_id = $5`,
+            [patch.qty, patch.unitPrice, contractId, context.tenantId, itemId],
+          );
+        }
+        const afterSum = await client.query<{ total: string }>(
+          `select coalesce(sum(amount), 0)::text as total
+             from contract_items
+            where contract_id = $1 and tenant_id = $2`,
+          [contractId, context.tenantId],
+        );
+        const delta = Number(afterSum.rows[0]?.total ?? 0) - Number(beforeSum.rows[0]?.total ?? 0);
+        if (delta !== 0) {
+          await client.query(
+            `update contracts
+                set total_amount = round(total_amount + $1::numeric, 2),
+                    updated_at = now()
+              where id = $2 and tenant_id = $3`,
+            [delta, contractId, context.tenantId],
+          );
+        }
+      }
 
       const updated = await client.query(
         `update quotes

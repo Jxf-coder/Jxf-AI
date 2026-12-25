@@ -2,25 +2,20 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type MouseEvent as ReactMouseEvent } from "react";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 
 import {
-  CheckCircle2,
   ChevronDown,
-  Download,
   FilePlus2,
-  PackageCheck,
   Paperclip,
-  PencilLine,
-  Printer,
   Search,
-  Send,
-  Ship,
-  Trash2,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 
 import { ColumnResizeTable } from "@/components/ui/column-resize-table";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ExportMenuButton } from "@/components/ui/export-menu-button";
 import { Pagination } from "@/components/ui/pagination";
 import { RowActionMenu } from "@/components/ui/row-action-menu";
 import { Select } from "@/components/ui/select";
@@ -30,9 +25,7 @@ import { EmptyState } from "@/components/knowledge/EmptyState";
 import {
   actions,
   badge,
-  badgeActive,
   btnBlue,
-  btnGhost,
   card,
   headerRow,
   input,
@@ -47,7 +40,6 @@ import { deleteContract, duplicateContract, updateContractStatus, type ContractS
 import { ColumnSettingsModal } from "../accounts/ColumnSettingsModal";
 import { fitColumnWidths, useColumnResize, useColumnViewport } from "@/components/ui/use-column-resize";
 import { CONTRACT_COLUMN_DEFINITIONS, useContractColumnSettings } from "./columns";
-import { ContractEditorDrawer } from "./ContractEditorDrawer";
 import { ContractShipmentModal } from "./ContractShipmentModal";
 
 export interface ContractListFilters {
@@ -88,6 +80,7 @@ const STATUS_META: { value: string; label: string; tone: Tone }[] = [
   { value: "revising", label: "修改中", tone: "warn" },
   { value: "pending_approval", label: "待审批", tone: "warn" },
   { value: "approved", label: "已审批", tone: "blue" },
+  { value: "signed", label: "已签署", tone: "ok" },
   { value: "rejected", label: "审批退回", tone: "error" },
   { value: "shipping", label: "出货中", tone: "blue" },
   { value: "completed", label: "已完成", tone: "ok" },
@@ -100,6 +93,7 @@ const FILTER_STATUSES: { value: string; label: string }[] = [
   { value: "revising", label: "修改中" },
   { value: "pending_approval", label: "待审批" },
   { value: "approved_group", label: "已审批或无需审核" },
+  { value: "signed", label: "已签署" },
   { value: "rejected", label: "审批退回" },
   { value: "cancelled", label: "作废" },
   { value: "archived", label: "已归档" },
@@ -117,6 +111,8 @@ const EXECUTION_LABEL = new Map(EXECUTION_META.map((item) => [item.value, item])
 const EXECUTION_TONE = new Map(EXECUTION_META.map((item) => [item.value, item.tone]));
 
 const CHECKBOX_COL_WIDTH = 44;
+/** 可发送合同的审批状态，与详情页、邮件发送校验保持一致 */
+const SENDABLE_CONTRACT_STATUSES = new Set(["approved", "approved_group", "signed", "shipping", "completed"]);
 const ACTION_COL_WIDTH = 172;
 
 /** 合同列最低宽度：列设置确认与首屏铺满时使用 */
@@ -130,6 +126,9 @@ const rowGhost = `${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-apple-hover-t
 const rowGhostActive = `${rowBtn} bg-apple-blue-soft text-apple-blue`;
 const rowMenuBtn =
   `${rowBtn} inline-flex items-center gap-1 bg-white text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-inset ring-black/[0.06] hover:bg-apple-canvas`;
+/** 工具栏按钮：与报价列表保持一致 */
+const barBtn =
+  "inline-flex h-9 items-center gap-1.5 rounded-xl bg-apple-canvas px-3 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-apple-hover-tint disabled:opacity-40";
 
 const TD = "truncate px-3 py-2.5 text-[12px] text-zinc-700 tabular-nums";
 /** 右侧固定操作列：与行悬停/选中同底色，发丝内阴影分隔 */
@@ -171,8 +170,7 @@ export function ContractsClient({
   canWrite,
   canApprove,
   canExport,
-  accessLevel,
-  currentUserId,
+  isL1 = false,
 }: {
   contracts: ContractListRow[];
   filters: ContractListFilters;
@@ -184,17 +182,12 @@ export function ContractsClient({
   canWrite: boolean;
   canApprove: boolean;
   canExport: boolean;
-  accessLevel: string;
-  currentUserId: string;
+  isL1?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [draft, setDraft] = useState<ContractListFilters>(filters);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [editor, setEditor] = useState<{ open: boolean; contractId: string | null }>({
-    open: false,
-    contractId: null,
-  });
   const [rowMenu, setRowMenu] = useState<{
     contractId: string;
     top: number;
@@ -207,6 +200,8 @@ export function ContractsClient({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnState = useContractColumnSettings();
+  // 勾选只服务于「一键导出 → 已选择的合同」，可导出或可写的用户都能勾选
+  const selectable = canWrite || canExport;
   const startResize = useColumnResize(
     columnState.settings,
     columnState.setSettings,
@@ -215,7 +210,7 @@ export function ContractsClient({
   const tableViewport = useColumnViewport<HTMLDivElement>();
   const availableWidth = Math.max(
     0,
-    tableViewport.width - (canWrite ? CHECKBOX_COL_WIDTH : 0) - ACTION_COL_WIDTH,
+    tableViewport.width - (selectable ? CHECKBOX_COL_WIDTH : 0) - ACTION_COL_WIDTH,
   );
 
   // 首屏与容器变化时按容器宽度铺满可见列，放不下才出现横向滚动条
@@ -228,16 +223,43 @@ export function ContractsClient({
   }, [columnState.ready, availableWidth]);
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const selectedOne = contracts.filter((item) => selected.has(item.id));
-  const selectedContract = selectedOne.length === 1 ? selectedOne[0] : null;
+
+  /** 一键导出：与预览同版式的 XLSX（审批通过的合同含公章），单份直下，多份打包 zip */
+  function exportXlsx(scope: "selected" | "shipped" | "all") {
+    const params = new URLSearchParams({ scope });
+    if (scope === "selected") {
+      const ids = Array.from(selected);
+      if (ids.length === 0) {
+        toast("请先勾选要导出的合同", "error");
+        return;
+      }
+      params.set("ids", ids.join(","));
+    }
+    window.open(`/api/crm/contracts/export/xlsx?${params.toString()}`, "_blank", "noopener,noreferrer");
+  }
+
+  function exportDoc(contract: ContractListRow, kind: "pdf" | "xlsx") {
+    window.open(`/api/crm/contracts/${contract.id}/export/${kind}`, "_blank", "noopener,noreferrer");
+  }
 
   useEffect(() => {
     setDraft(filters);
   }, [filters]);
 
   useEffect(() => {
-    setSelected(new Set());
+    // 自动刷新后仅剔除已不在列表中的选中项，避免定时刷新把勾选清空
+    setSelected((current) => {
+      if (current.size === 0) {
+        return current;
+      }
+      const existing = new Set(contracts.map((contract) => contract.id));
+      const next = new Set(Array.from(current).filter((id) => existing.has(id)));
+      return next.size === current.size ? current : next;
+    });
   }, [contracts]);
+
+  // 审批状态实时同步：其他审批人操作后自动刷新列表，无需手动刷新网页
+  useLiveRefresh(() => router.refresh());
 
   useEffect(() => {
     if (!rowMenu) {
@@ -309,8 +331,9 @@ export function ContractsClient({
     return query ? `/crm/contracts?${query}` : "/crm/contracts";
   }
 
-  function openEditor(contractId: string | null) {
-    setEditor({ open: true, contractId });
+  function openEditor(contractId: string) {
+    // 合同编辑改为整页编辑器，与新建合同同一页面形态
+    router.push(`/crm/contracts/${contractId}/edit`);
   }
 
   function openPrint(contract: ContractListRow) {
@@ -413,14 +436,29 @@ export function ContractsClient({
   }
 
   function rowActions(contract: ContractListRow): RowAction[] {
-    const items: RowAction[] = [];
-    items.push({ key: "view", label: "查看详情", onSelect: () => openEditor(contract.id) });
-    const editable = ["draft", "rejected", "revising"].includes(contract.status);
-    if (canWrite && editable) {
-      items.push({ key: "edit", label: "编辑合同", onSelect: () => openEditor(contract.id) });
+    const items: RowAction[] = [
+      { key: "export-pdf", label: "导出为 PDF", onSelect: () => exportDoc(contract, "pdf") },
+      { key: "export-xlsx", label: "导出为 Excel 文档", onSelect: () => exportDoc(contract, "xlsx") },
+    ];
+    // 只读用户没有行内「编辑」按钮时，仍可从更多里打开合同详情页
+    if (!canWrite) {
+      items.push({ key: "view", label: "查看详情", onSelect: () => openEditor(contract.id) });
     }
-    items.push({ key: "print", label: "预览 / 打印", onSelect: () => openPrint(contract) });
-    if (canWrite && (contract.status === "approved" || contract.status === "shipping")) {
+    // 审批通过后提供发送入口：与详情页一致，打开写邮件页并自动带出客户邮箱与合同 PDF 附件
+    if (SENDABLE_CONTRACT_STATUSES.has(contract.status) || isL1) {
+      items.push({
+        key: "send",
+        label: "发送合同邮件",
+        onSelect: () =>
+          window.open(
+            `/crm/mail/compose?contractId=${contract.id}`,
+            "_blank",
+            "noopener,noreferrer",
+          ),
+      });
+    }
+    const editable = ["draft", "rejected", "revising"].includes(contract.status);
+    if (canWrite && (contract.status === "approved" || contract.status === "signed" || contract.status === "shipping")) {
       items.push({ key: "shipment", label: "登记出货", onSelect: () => setShipmentTarget(contract) });
     }
     if (canWrite && editable) {
@@ -436,7 +474,7 @@ export function ContractsClient({
     if (canWrite && (contract.status === "approved" || contract.status === "shipping")) {
       items.push({ key: "reopen", label: "进入修改", onSelect: () => askStatus(contract, "reopen") });
     }
-    if (canWrite && contract.status === "shipping") {
+    if (canWrite && (contract.status === "shipping" || contract.status === "signed")) {
       items.push({ key: "complete", label: "完成合同", onSelect: () => askStatus(contract, "complete") });
     }
     if (canWrite && contract.status !== "archived") {
@@ -555,7 +593,7 @@ export function ContractsClient({
     .filter((column) => column.visible)
     .map((column) => ({ ...column, label: columnLabels.get(column.key) ?? column.key }));
   const tableMinWidth =
-    columns.reduce((sum, column) => sum + column.width, 0) + (canWrite ? CHECKBOX_COL_WIDTH : 0) + ACTION_COL_WIDTH;
+    columns.reduce((sum, column) => sum + column.width, 0) + (selectable ? CHECKBOX_COL_WIDTH : 0) + ACTION_COL_WIDTH;
 
   return (
     <section className={pageWrap}>
@@ -568,9 +606,6 @@ export function ContractsClient({
         </div>
         <div className={actions}>
           <span className={`${badge("muted")} tabular-nums`}>共 {total} 份</span>
-          <button type="button" className={btnGhost} onClick={() => setColumnsOpen(true)}>
-            列设置
-          </button>
           {canWrite ? (
             <button type="button" className={btnBlue} onClick={() => router.push("/crm/contracts/new")}>
               <FilePlus2 className="h-4 w-4" />
@@ -742,116 +777,25 @@ export function ContractsClient({
             ) : null}
 
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              {selected.size > 0 ? (
-                <div className="flex flex-wrap items-center gap-2 animate-[fade-in_0.18s_ease] motion-reduce:animate-none">
-                  <span className={`${badgeActive} tabular-nums`}>已选 {selected.size}</span>
-                  {canWrite && selectedContract ? (
-                    <>
-                      {["draft", "rejected", "revising"].includes(selectedContract.status) ? (
-                        <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "submit")}>
-                          <Send className="h-3.5 w-3.5" />
-                          提交审批
-                        </button>
-                      ) : null}
-                      {canApprove && selectedContract.status === "pending_approval" ? (
-                        <>
-                          <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "approve")}>
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            审批通过
-                          </button>
-                          <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "reject")}>
-                            审批退回
-                          </button>
-                        </>
-                      ) : null}
-                      {selectedContract.status === "approved" ? (
-                        <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "ship")}>
-                          <Ship className="h-3.5 w-3.5" />
-                          进入出货
-                        </button>
-                      ) : null}
-                      {selectedContract.status === "approved" || selectedContract.status === "shipping" ? (
-                        <button type="button" className={rowGhost} disabled={pending} onClick={() => setShipmentTarget(selectedContract)}>
-                          <PackageCheck className="h-3.5 w-3.5" />
-                          登记出货
-                        </button>
-                      ) : null}
-                      {selectedContract.status === "shipping" ? (
-                        <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "complete")}>
-                          完成合同
-                        </button>
-                      ) : null}
-                      {["approved", "shipping"].includes(selectedContract.status) ? (
-                        <button type="button" className={rowGhost} disabled={pending} onClick={() => askStatus(selectedContract, "reopen")}>
-                          <PencilLine className="h-3.5 w-3.5" />
-                          进入修改
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
-                  <button
-                    type="button"
-                    className={rowGhost}
-                    disabled={!selectedContract}
-                    onClick={() => {
-                      if (selectedContract) {
-                        openPrint(selectedContract);
-                      }
-                    }}
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    PDF打印
-                  </button>
-                  <button
-                    type="button"
-                    className={rowGhost}
-                    disabled={!selectedContract || !canWrite}
-                    onClick={() => {
-                      if (selectedContract) {
-                        runDuplicate(selectedContract);
-                      }
-                    }}
-                  >
-                    复制
-                  </button>
-                  <button
-                    type="button"
-                    className={`${rowGhost} text-rose-600`}
-                    disabled={!selectedContract || !canWrite}
-                    onClick={() => {
-                      if (selectedContract) {
-                        runDelete(selectedContract);
-                      }
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    删除
-                  </button>
-                </div>
-              ) : null}
               {canExport ? (
-                <button
-                  type="button"
-                  className={rowGhost}
-                  onClick={() => {
-                    const params = new URLSearchParams();
-                    if (filters.q.trim()) params.set("q", filters.q.trim());
-                    if (filters.status) params.set("status", filters.status);
-                    if (filters.execution) params.set("execution", filters.execution);
-                    if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
-                    if (filters.dateTo) params.set("dateTo", filters.dateTo);
-                    if (filters.account.trim()) params.set("account", filters.account.trim());
-                    if (filters.contractCode.trim()) params.set("contractCode", filters.contractCode.trim());
-                    if (filters.exporter.trim()) params.set("exporter", filters.exporter.trim());
-                    if (filters.product.trim()) params.set("product", filters.product.trim());
-                    if (filters.hsCode.trim()) params.set("hsCode", filters.hsCode.trim());
-                    window.open(`/api/crm/contracts/export?${params.toString()}`, "_blank", "noopener,noreferrer");
-                  }}
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  导出
-                </button>
+                <ExportMenuButton
+                  buttonClassName={barBtn}
+                  items={[
+                    {
+                      key: "export-selected",
+                      label: selected.size > 0 ? `已选择的合同（${selected.size}）` : "已选择的合同",
+                      disabled: selected.size === 0,
+                      onSelect: () => exportXlsx("selected"),
+                    },
+                    { key: "export-shipped", label: "已登记出货的合同", onSelect: () => exportXlsx("shipped") },
+                    { key: "export-all", label: "所有合同", onSelect: () => exportXlsx("all") },
+                  ]}
+                />
               ) : null}
+              <button type="button" className={barBtn} onClick={() => setColumnsOpen(true)}>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                列显示设置
+              </button>
             </div>
           </form>
 
@@ -884,7 +828,7 @@ export function ContractsClient({
                     </EmptyState>
                   }
                   leading={
-                    canWrite
+                    selectable
                       ? {
                           width: CHECKBOX_COL_WIDTH,
                           headClassName: "px-2 text-center",
@@ -922,7 +866,7 @@ export function ContractsClient({
                           <button
                             type="button"
                             className={rowGhost}
-                            disabled={!canWrite || contract.status !== "draft"}
+                            disabled={!canWrite || contract.status === "archived"}
                             onClick={() => openEditor(contract.id)}
                           >
                             编辑
@@ -973,20 +917,6 @@ export function ContractsClient({
           onClose={() => setRowMenu(null)}
         />
       ) : null}
-
-      <ContractEditorDrawer
-        open={editor.open}
-        contractId={editor.contractId}
-        canApprove={canApprove}
-        currentUserLevel={accessLevel}
-        currentUserId={currentUserId}
-        onClose={() => setEditor({ open: false, contractId: null })}
-        onSaved={() => {
-          setEditor({ open: false, contractId: null });
-          setSelected(new Set());
-          router.refresh();
-        }}
-      />
 
       <ContractShipmentModal
         open={shipmentTarget !== null}

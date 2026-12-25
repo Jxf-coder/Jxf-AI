@@ -279,6 +279,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "trade.contract.shipment_deleted": "删除发货记录",
   "trade.contract.plans_updated": "修改收款计划",
   "trade.contract.document_uploaded": "上传合同附件",
+  "trade.contract.signed": "上传签署件并转为已签署",
   "trade.contract.document_deleted": "删除合同附件",
   "trade.receivable.payment": "登记收款",
 

@@ -557,7 +557,7 @@ export async function sendMail(formData: FormData): Promise<ActionResult> {
     const contractAttachments = contractId
       ? parseStoredAttachments(formData.get("contractAttachments"), "合同")
       : [];
-    const CONTRACT_SENDABLE = new Set(["approved", "approved_group", "shipping", "completed"]);
+    const CONTRACT_SENDABLE = new Set(["approved", "approved_group", "signed", "shipping", "completed"]);
     if (contractId) {
       await withUserContext(context, async (client) => {
         const { rows } = await client.query<{

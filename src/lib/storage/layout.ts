@@ -89,6 +89,21 @@ export function isCompanyLogoKey(key: string, tenantId: string): boolean {
   return isUnderStoragePrefix(key, companyLogoPrefix(tenantId));
 }
 
+/* ----------------------------- 企业抬头公章 ----------------------------- */
+
+export function companySealPrefix(tenantId: string): string {
+  return ["uploads", tenantSegment(tenantId), "company-seals"].join("/") + "/";
+}
+
+/** 租户级公司公章；替换时先落新文件、保存成功后再删旧文件 */
+export function companySealKey(tenantId: string, filename: string): string {
+  return buildKey(["uploads", tenantSegment(tenantId), "company-seals"], uniqueFilename(filename));
+}
+
+export function isCompanySealKey(key: string, tenantId: string): boolean {
+  return isUnderStoragePrefix(key, companySealPrefix(tenantId));
+}
+
 /* ------------------------------- 报价单文件 ------------------------------ */
 
 export type QuoteFileKind = "documents" | "evidence" | "exports";

@@ -64,7 +64,7 @@ export default async function CountryStatsPage({
       return { canRead: false } as const;
     }
     const countries = await client.query<CountryRow>(
-      `select coalesce(nullif(btrim(a.country), ''), '未填写') as country,
+      `select coalesce(nullif(btrim(d.label), ''), nullif(btrim(a.country), ''), '未填写') as country,
               count(*) filter (
                 where c.contract_date >= $2::date and c.contract_date < ($2::date + interval '1 month')
               )::int as cnt_month,
@@ -81,6 +81,10 @@ export default async function CountryStatsPage({
               coalesce(sum(c.amount_cny), 0)::numeric(18,2)::text as amount_all
          from contracts c
          left join crm_accounts a on a.id = c.account_id
+         left join trade_dictionaries d
+           on d.tenant_id = c.tenant_id
+          and d.dict_type = 'customer_region'
+          and d.code = btrim(coalesce(a.country, ''))
         where c.tenant_id = $1
           and c.status in ${DONE_CONTRACT_STATUSES}
           and c.contract_date < ($3::date + interval '1 year')

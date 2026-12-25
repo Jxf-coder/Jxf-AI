@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { websiteDisplay, websiteHref } from "@/lib/crm/website";
-import { formatMoneyValue, specWithUnit } from "@/lib/crm/outward-format";
+import { formatInputNumber, formatMoneyValue, specWithUnit, stripBankDetailsFromRemark } from "@/lib/crm/outward-format";
 import { firstTierPrice, tierRangeLabel, type QuotePriceTier } from "@/lib/crm/quote-tiers";
 
 import type { QuoteCustomerInfo } from "./types";
@@ -104,8 +104,14 @@ export function QuoteLetterheadPreview({
   const contactPhone = letterhead?.contactPhone || "";
   const contactEmail = letterhead?.contactEmail || "";
   const rows = items ?? [];
+  // 整列无内容的列自动隐藏：所有明细都没有数量区间时只保留单价列
+  const showRangeColumn = rows.some((item) =>
+    item.priceTiers.some((tier) => tier.minQty && (tier.minQty || tier.unitPrice)),
+  );
   const tradeTerm = [priceTerm, priceTermNote].filter(Boolean).join(" · ");
   const ports = [portLoading, portDestination].filter(Boolean).join(" → ");
+  // 银行账号不对外：备注里的银行信息行在预览时一并过滤
+  const visibleRemark = remark ? stripBankDetailsFromRemark(remark) : "";
 
   return (
     <div className="rounded-2xl border border-black/[0.06] bg-zinc-50 p-2.5">
@@ -224,14 +230,14 @@ export function QuoteLetterheadPreview({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[12px] font-semibold text-zinc-900">
-                        {item.lineNo}. {item.nameEn || item.nameCn || item.productCode || "—"}
+                        {item.lineNo}. {item.nameEn || item.productCode || "—"}
                       </p>
                       {meta ? <p className="mt-0.5 text-[10.5px] text-zinc-500">{meta}</p> : null}
                     </div>
                     <div className="shrink-0 text-right text-[10.5px] text-zinc-500">
                       {item.color ? <p>Colour: {item.color}</p> : null}
                       <p>
-                        MOQ: {item.moqQty || tiers[0]?.minQty || "—"}
+                        MOQ: {formatInputNumber(item.moqQty || tiers[0]?.minQty || "") || "—"}
                         {item.unit ? ` ${item.unit}` : ""}
                       </p>
                     </div>
@@ -239,26 +245,34 @@ export function QuoteLetterheadPreview({
                   <table className="mt-2 w-full table-fixed border-collapse text-[10.5px]">
                     <thead>
                       <tr className="border-y border-zinc-200 bg-zinc-50 text-zinc-500">
-                        <th className="px-2 py-1 text-left font-semibold">Quantity Range</th>
-                        <th className="w-[110px] px-2 py-1 text-right font-semibold">Unit Price</th>
+                        {showRangeColumn ? (
+                          <th className="break-words px-2 py-1 text-left font-semibold">Quantity Range</th>
+                        ) : null}
+                        <th className={`${showRangeColumn ? "w-[110px]" : ""} break-words px-2 py-1 text-right font-semibold`}>
+                          Unit Price
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {tiers.length > 0 ? (
                         tiers.map((tier, index) => (
                           <tr key={index} className="border-b border-zinc-100">
-                            <td className="px-2 py-1 text-zinc-700">
-                              {tierRangeLabel(tier, item.unit)}
-                            </td>
-                            <td className="px-2 py-1 text-right tabular-nums text-zinc-900">
+                            {showRangeColumn ? (
+                              <td className="break-words px-2 py-1 text-zinc-700">
+                                {tierRangeLabel(tier, item.unit)}
+                              </td>
+                            ) : null}
+                            <td className="break-words px-2 py-1 text-right tabular-nums text-zinc-900">
                               {currency} {formatMoneyValue(tier.unitPrice)}
                             </td>
                           </tr>
                         ))
                       ) : (
                         <tr className="border-b border-zinc-100">
-                          <td className="px-2 py-1 text-zinc-700">Unit Price</td>
-                          <td className="px-2 py-1 text-right tabular-nums text-zinc-900">
+                          {showRangeColumn ? (
+                            <td className="break-words px-2 py-1 text-zinc-700">Unit Price</td>
+                          ) : null}
+                          <td className="break-words px-2 py-1 text-right tabular-nums text-zinc-900">
                             {currency} {formatMoneyValue(firstTierPrice(item.priceTiers, item.unitPrice))}
                           </td>
                         </tr>
@@ -271,7 +285,7 @@ export function QuoteLetterheadPreview({
           </div>
         ) : null}
 
-        {tradeTerm || paymentTerm || ports || remark ? (
+        {tradeTerm || paymentTerm || ports || visibleRemark ? (
           <dl className="mt-3 grid grid-cols-[88px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[10px]">
             {tradeTerm ? (
               <>
@@ -291,10 +305,10 @@ export function QuoteLetterheadPreview({
                 <dd className="text-zinc-700">{ports}</dd>
               </>
             ) : null}
-            {remark ? (
+            {visibleRemark ? (
               <>
                 <dt className="text-zinc-400">Remarks</dt>
-                <dd className="whitespace-pre-wrap break-words text-zinc-700">{remark}</dd>
+                <dd className="whitespace-pre-wrap break-words text-zinc-700">{visibleRemark}</dd>
               </>
             ) : null}
           </dl>

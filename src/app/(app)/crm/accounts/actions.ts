@@ -223,7 +223,7 @@ function toTimestamp(value: string): string | null {
 const ACCOUNT_FIELDS: Record<string, string> = {
   name: "客户名称",
   company_name: "公司名称",
-  company_name_en: "英文公司名称",
+  company_name_en: "客户名字",
   address_en: "英文地址",
   region: "区域",
   country: "国家 / 地区",
@@ -263,6 +263,8 @@ function text(value: unknown): string {
 export async function createAccount(input: {
   name: string;
   companyName: string;
+  /** 客户名字：对外单据（报价 / 合同）使用的英文名称，可由客户名称自动提取后人工修改 */
+  companyNameEn?: string;
   /** 国家 / 地区：customer_region 字典编码（rg_<ISO2>），同时写 region 与 country，保持两列口径一致 */
   region: string;
   source: string;
@@ -375,14 +377,14 @@ export async function createAccount(input: {
       const inserted = await client.query<{ id: string }>(
         `insert into crm_accounts (
            tenant_id, department_id, code, name, name_norm,
-           company_name, region, country, email, website, phone,
+           company_name, company_name_en, region, country, email, website, phone,
            source, grade, customer_type, interested_products, analysis,
            inquiry_content, social_links, owner_user_id, created_by, icp_score
          ) values (
            $1, $2, $3, $4, $5,
-           $6, $7, $7, $8, $9, $10,
-           $11, $12, $13, $14, $15,
-           $16, $17::jsonb, $18, $18, $19
+           $6, $7, $8, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16,
+           $17, $18::jsonb, $19, $19, $20
          )
          returning id`,
         [
@@ -392,6 +394,7 @@ export async function createAccount(input: {
           name,
           nameNorm,
           input.companyName.trim() || null,
+          text(input.companyNameEn ?? "").slice(0, 200) || null,
           country || null,
           email,
           input.website.trim() || null,

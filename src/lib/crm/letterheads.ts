@@ -11,6 +11,8 @@ import type { PoolClient } from "pg";
 
 /** 企业抬头 LOGO：只用于单据信纸展示，2 MB 足够 */
 export const LETTERHEAD_LOGO_MAX_BYTES = 2 * 1024 * 1024;
+/** 公司公章：审批通过的合同预览与导出 PDF 自动加盖，2 MB 足够 */
+export const LETTERHEAD_SEAL_MAX_BYTES = 2 * 1024 * 1024;
 
 export const LETTERHEAD_LOGO_MIME_EXTENSION: Record<string, string> = {
   "image/png": "png",
@@ -36,6 +38,11 @@ export interface CompanyLetterhead {
   logoMime: string | null;
   logoName: string | null;
   logoSize: number;
+  /** 公司公章图片（透明 PNG 最佳），仅审批通过合同使用 */
+  sealKey: string | null;
+  sealMime: string | null;
+  sealName: string | null;
+  sealSize: number;
   isDefault: boolean;
   status: CompanyLetterheadStatus;
   sortOrder: number;
@@ -55,6 +62,8 @@ export interface CompanyLetterheadSnapshot {
   website: string;
   logoKey: string | null;
   logoMime: string | null;
+  sealKey: string | null;
+  sealMime: string | null;
   capturedAt: string;
 }
 
@@ -69,6 +78,10 @@ interface LetterheadRow {
   logo_mime: string | null;
   logo_name: string | null;
   logo_size_bytes: number | string | null;
+  seal_key: string | null;
+  seal_mime: string | null;
+  seal_name: string | null;
+  seal_size_bytes: number | string | null;
   is_default: boolean;
   status: string;
   sort_order: number | null;
@@ -77,6 +90,7 @@ interface LetterheadRow {
 
 const SELECT_COLUMNS = `id, name, company_name, address, address_en, website,
        logo_key, logo_mime, logo_name, logo_size_bytes,
+       seal_key, seal_mime, seal_name, seal_size_bytes,
        is_default, status, sort_order, updated_at`;
 
 function toIso(value: Date | string): string {
@@ -95,6 +109,10 @@ function mapRow(row: LetterheadRow): CompanyLetterhead {
     logoMime: row.logo_mime,
     logoName: row.logo_name,
     logoSize: Number(row.logo_size_bytes ?? 0),
+    sealKey: row.seal_key,
+    sealMime: row.seal_mime,
+    sealName: row.seal_name,
+    sealSize: Number(row.seal_size_bytes ?? 0),
     isDefault: row.is_default,
     status: row.status === "inactive" ? "inactive" : "active",
     sortOrder: row.sort_order ?? 0,
@@ -157,6 +175,8 @@ export function toLetterheadSnapshot(record: CompanyLetterhead): CompanyLetterhe
     website: record.website,
     logoKey: record.logoKey,
     logoMime: record.logoMime,
+    sealKey: record.sealKey,
+    sealMime: record.sealMime,
     capturedAt: new Date().toISOString(),
   };
 }

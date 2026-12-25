@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 
 import { Select } from "@/components/ui/select";
+import { CountrySelect } from "@/components/crm/CountrySelect";
 import { btnBlue, btnGhost, fieldLabel, input } from "@/components/knowledge/tokens";
 
 export interface CustomerStatsFilters {
@@ -104,19 +105,18 @@ export function CustomersFilters({
           ]}
         />
       </label>
-      <label className="w-[124px]">
-        <span className={fieldLabel}>区域</span>
-        <Select
-          field
+      <div className="w-[168px]">
+        <span className={fieldLabel}>国家 / 地区</span>
+        <CountrySelect
           className="w-full"
+          variant="filter"
           value={draft.region}
           onValueChange={(value) => setDraft((current) => ({ ...current, region: value }))}
-          options={[
-            { value: "", label: "全部区域" },
-            ...regions.map((item) => ({ value: item.code, label: item.label })),
-          ]}
+          options={regions}
+          placeholder="国家：全部"
+          emptyOptionLabel="国家：全部"
         />
-      </label>
+      </div>
       <label className="w-[124px]">
         <span className={fieldLabel}>客户来源</span>
         <Select

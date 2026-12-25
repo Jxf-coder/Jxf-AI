@@ -113,10 +113,11 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
       id: string;
       code: string;
       name: string;
+      company_name_en: string | null;
       grade: string | null;
       grade_label: string | null;
     }>(
-      `select a.id, a.code, a.name, a.grade, d.label as grade_label
+      `select a.id, a.code, a.name, a.company_name_en, a.grade, d.label as grade_label
          from crm_accounts a
          left join trade_dictionaries d
            on d.tenant_id = a.tenant_id
@@ -170,6 +171,7 @@ export async function loadQuoteFormOptions(): Promise<QuoteFormOptions> {
         id: row.id,
         code: row.code,
         name: row.name,
+        companyNameEn: row.company_name_en ?? "",
         grade: row.grade ?? "",
         gradeLabel: row.grade_label ?? row.grade ?? "",
       })),

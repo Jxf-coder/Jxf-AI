@@ -3,7 +3,7 @@
 import { ContractEditorDrawer } from "./ContractEditorDrawer";
 
 /**
- * 出口合同整页编辑器：新建路由使用页面形态，编辑与审批查看仍走原抽屉。
+ * 出口合同整页编辑器：新建、编辑与审批查看共用同一页面形态。
  * 权限由服务端页面解析后传入，真正的写入校验仍在 Server Action 与库内完成。
  */
 export function ContractEditorPage({

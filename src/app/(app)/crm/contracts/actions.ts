@@ -134,7 +134,7 @@ const STATUS_ACTION: Record<ContractStatusAction, { from: string[]; to: string }
   reject: { from: ["pending_approval"], to: "rejected" },
   reopen: { from: ["approved", "shipping"], to: "revising" },
   ship: { from: ["approved"], to: "shipping" },
-  complete: { from: ["shipping"], to: "completed" },
+  complete: { from: ["shipping", "signed"], to: "completed" },
   cancel: { from: ["draft", "revising", "rejected", "pending_approval", "approved"], to: "cancelled" },
   archive: { from: ["draft", "rejected", "cancelled", "completed"], to: "archived" },
 };
@@ -203,6 +203,10 @@ function optionalDate(value: unknown, label: string): string | null {
 function refresh(): void {
   revalidatePath("/crm/contracts");
   revalidatePath("/crm/quotes");
+  // 审批状态在列表、审批中心与合同审批页之间同步，避免其他页面仍显示旧状态
+  revalidatePath("/me/approvals");
+  revalidatePath("/crm/contracts/approvals");
+  revalidatePath("/crm/contracts/query");
 }
 
 async function loadContractForWrite(
@@ -1196,6 +1200,8 @@ export async function updateContractStatus(
     });
 
     refresh();
+    // 详情页也失效，保证已打开的编辑/详情页状态可及时同步
+    revalidatePath(`/crm/contracts/${contractId}/edit`);
     const noticeData = notice as {
       code: string;
       accountName: string | null;
@@ -1336,8 +1342,8 @@ export async function createContractShipment(input: ContractShipmentInput): Prom
         departmentId: row.department_id,
         ownerUserId: row.sales_user_id,
       });
-      if (row.status !== "approved" && row.status !== "shipping") {
-        throw new Error("只有已审批或出货中的合同可以登记出货");
+      if (row.status !== "approved" && row.status !== "shipping" && row.status !== "signed") {
+        throw new Error("只有已审批、已签署或出货中的合同可以登记出货");
       }
 
       const ids = items.map((item) => text(item.contractItemId, 64));
@@ -1577,8 +1583,10 @@ export async function deleteContractDocument(documentId: string): Promise<Contra
         contract_id: string;
         department_id: string;
         sales_user_id: string | null;
+        kind: string;
+        status: string;
       }>(
-        `select d.name, d.storage_key, d.contract_id, c.department_id, c.sales_user_id
+        `select d.name, d.storage_key, d.contract_id, d.kind, c.department_id, c.sales_user_id, c.status
            from contract_documents d
            join contracts c on c.id = d.contract_id
           where d.id = $1 and d.tenant_id = $2`,
@@ -1587,6 +1595,9 @@ export async function deleteContractDocument(documentId: string): Promise<Contra
       const row = document.rows[0];
       if (!row) {
         throw new Error("文档不存在或你无权删除");
+      }
+      if (row.kind === "signed" || row.status === "signed") {
+        throw new Error("合同已签署，签署件与合同内容已锁定，不能删除");
       }
       await requireContextPermission(client, context, "trade:contract_write", {
         kind: "contract",

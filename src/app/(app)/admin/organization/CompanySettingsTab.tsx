@@ -32,6 +32,9 @@ export interface LetterheadView {
   logoKey: string | null;
   logoName: string | null;
   logoSize: number;
+  sealKey: string | null;
+  sealName: string | null;
+  sealSize: number;
   isDefault: boolean;
   status: "active" | "inactive";
   updatedAt: string;
@@ -57,6 +60,8 @@ const EMPTY_FORM: FormState = {
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 const LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const SEAL_MAX_BYTES = 2 * 1024 * 1024;
+const SEAL_TYPES = new Set(["image/png", "image/jpeg"]);
 
 function logoUrl(row: Pick<LetterheadView, "logoKey" | "updatedAt">): string | null {
   if (!row.logoKey) {
@@ -64,6 +69,15 @@ function logoUrl(row: Pick<LetterheadView, "logoKey" | "updatedAt">): string | n
   }
   return `/api/admin/organization/letterheads/logo?key=${encodeURIComponent(
     row.logoKey,
+  )}&v=${encodeURIComponent(row.updatedAt)}`;
+}
+
+function sealUrl(row: Pick<LetterheadView, "sealKey" | "updatedAt">): string | null {
+  if (!row.sealKey) {
+    return null;
+  }
+  return `/api/admin/organization/letterheads/seal?key=${encodeURIComponent(
+    row.sealKey,
   )}&v=${encodeURIComponent(row.updatedAt)}`;
 }
 
@@ -108,14 +122,20 @@ export function CompanySettingsTab({
   const [baselinePreview, setBaselinePreview] = useState<string | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
+  const [seal, setSeal] = useState<LetterheadLogoInput | null>(null);
+  const [sealPreview, setSealPreview] = useState<string | null>(null);
+  const [removeSeal, setRemoveSeal] = useState(false);
+  const [sealUploading, setSealUploading] = useState(false);
   const [saving, startSaving] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LetterheadView | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  /** 本次编辑会话内上传但尚未保存的 LOGO key：取消时删除，保存成功后清空 */
+  /** 本次编辑会话内上传但尚未保存的 LOGO / 公章 key：取消时删除，保存成功后清空 */
   const pendingLogoKeys = useRef<string[]>([]);
+  const pendingSealKeys = useRef<string[]>([]);
   const objectUrlRef = useRef<string | null>(null);
+  const sealObjectUrlRef = useRef<string | null>(null);
 
   function revokePreview(): void {
     if (objectUrlRef.current) {
@@ -124,8 +144,21 @@ export function CompanySettingsTab({
     }
   }
 
+  function revokeSealPreview(): void {
+    if (sealObjectUrlRef.current) {
+      URL.revokeObjectURL(sealObjectUrlRef.current);
+      sealObjectUrlRef.current = null;
+    }
+  }
+
   function discardLogo(key: string): void {
     void fetch(`/api/admin/organization/letterheads/logo?key=${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }).catch(() => undefined);
+  }
+
+  function discardSeal(key: string): void {
+    void fetch(`/api/admin/organization/letterheads/seal?key=${encodeURIComponent(key)}`, {
       method: "DELETE",
     }).catch(() => undefined);
   }
@@ -138,8 +171,17 @@ export function CompanySettingsTab({
     }
   }
 
+  function discardPendingSeals(): void {
+    const keys = pendingSealKeys.current;
+    pendingSealKeys.current = [];
+    for (const key of keys) {
+      discardSeal(key);
+    }
+  }
+
   function resetEditor(): void {
     revokePreview();
+    revokeSealPreview();
     setEditingId(null);
     setForm(EMPTY_FORM);
     setLogo(null);
@@ -147,7 +189,12 @@ export function CompanySettingsTab({
     setBaselinePreview(null);
     setRemoveLogo(false);
     setLogoUploading(false);
+    setSeal(null);
+    setSealPreview(null);
+    setRemoveSeal(false);
+    setSealUploading(false);
     pendingLogoKeys.current = [];
+    pendingSealKeys.current = [];
   }
 
   function openCreate(): void {
@@ -169,14 +216,16 @@ export function CompanySettingsTab({
     });
     setLogoPreview(url);
     setBaselinePreview(url);
+    setSealPreview(sealUrl(row));
     setOpen(true);
   }
 
   function closeEditor(): void {
-    if (saving || logoUploading) {
+    if (saving || logoUploading || sealUploading) {
       return;
     }
     discardPendingLogos();
+    discardPendingSeals();
     resetEditor();
     setOpen(false);
   }
@@ -250,6 +299,73 @@ export function CompanySettingsTab({
     setRemoveLogo(true);
   }
 
+  async function handleSealSelect(file: File | null): Promise<void> {
+    if (!file) {
+      return;
+    }
+    if (!SEAL_TYPES.has(file.type)) {
+      toast("公章仅支持 PNG / JPG", "error");
+      return;
+    }
+    if (file.size > SEAL_MAX_BYTES) {
+      toast("公章不超过 2 MB", "error");
+      return;
+    }
+
+    const previous = seal;
+    const previousPreview = sealPreview;
+    setSealUploading(true);
+    const localUrl = URL.createObjectURL(file);
+    setSealPreview(localUrl);
+
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/admin/organization/letterheads/seal", {
+        method: "POST",
+        body,
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        seal?: LetterheadLogoInput;
+      };
+      if (!response.ok || !json.ok || !json.seal) {
+        throw new Error(json.error || "公章上传失败，请重试");
+      }
+      revokeSealPreview();
+      sealObjectUrlRef.current = localUrl;
+      setSeal(json.seal);
+      pendingSealKeys.current = [...pendingSealKeys.current, json.seal.key];
+      if (previous) {
+        discardSeal(previous.key);
+        pendingSealKeys.current = pendingSealKeys.current.filter((key) => key !== previous.key);
+      }
+      setRemoveSeal(false);
+    } catch (error) {
+      URL.revokeObjectURL(localUrl);
+      toast(error instanceof Error ? error.message : "公章上传失败，请重试", "error");
+      setSeal(previous);
+      setSealPreview(previousPreview);
+    } finally {
+      setSealUploading(false);
+    }
+  }
+
+  function handleRemoveSeal(): void {
+    if (sealUploading) {
+      return;
+    }
+    if (seal) {
+      discardSeal(seal.key);
+      pendingSealKeys.current = pendingSealKeys.current.filter((key) => key !== seal.key);
+      setSeal(null);
+    }
+    revokeSealPreview();
+    setSealPreview(null);
+    setRemoveSeal(true);
+  }
+
   function save(): void {
     if (!form.name.trim()) {
       toast("请填写抬头名称", "error");
@@ -277,6 +393,8 @@ export function CompanySettingsTab({
         isDefault: form.isDefault,
         logo: logo ?? undefined,
         removeLogo: removeLogo && !logo,
+        seal: seal ?? undefined,
+        removeSeal: removeSeal && !seal,
       });
       if (!result.ok) {
         toast(result.message, "error");
@@ -285,7 +403,9 @@ export function CompanySettingsTab({
       toast(result.message);
       // 已绑定到抬头，不再走取消清理
       pendingLogoKeys.current = [];
+      pendingSealKeys.current = [];
       revokePreview();
+      revokeSealPreview();
       resetEditor();
       setOpen(false);
       router.refresh();
@@ -461,16 +581,27 @@ export function CompanySettingsTab({
       <Modal
         open={open}
         onClose={closeEditor}
-        pending={saving || logoUploading}
+        pending={saving || logoUploading || sealUploading}
         title={editingId ? "编辑公司抬头" : "新增公司抬头"}
         description="英文信息用于出口单据信纸展示"
         footer={
           <>
-            <Button type="button" variant="ghost" onClick={closeEditor} disabled={saving || logoUploading}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={closeEditor}
+              disabled={saving || logoUploading || sealUploading}
+            >
               取消
             </Button>
-            <Button type="button" onClick={save} disabled={saving || logoUploading}>
-              {saving ? "保存中…" : logoUploading ? "LOGO 上传中…" : "保存"}
+            <Button type="button" onClick={save} disabled={saving || logoUploading || sealUploading}>
+              {saving
+                ? "保存中…"
+                : logoUploading
+                  ? "LOGO 上传中…"
+                  : sealUploading
+                    ? "公章上传中…"
+                    : "保存"}
             </Button>
           </>
         }
@@ -561,6 +692,43 @@ export function CompanySettingsTab({
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-400">
                   替换 LOGO 会在保存成功后清理旧文件；取消编辑不会改动已保存的 LOGO。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <span className={fieldLabel}>公司公章（审批通过的合同自动加盖）</span>
+            <div className="flex items-start gap-3">
+              <LogoThumb src={sealPreview} alt="公章预览" />
+              <div className="min-w-0 flex-1">
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className={fileInput}
+                  disabled={saving || sealUploading}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    event.target.value = "";
+                    void handleSealSelect(file);
+                  }}
+                />
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+                  <span>仅支持 PNG / JPG（推荐透明底 PNG），不超过 2 MB</span>
+                  {sealPreview || seal ? (
+                    <button
+                      type="button"
+                      className="text-rose-600 hover:underline"
+                      disabled={saving || sealUploading}
+                      onClick={handleRemoveSeal}
+                    >
+                      移除公章
+                    </button>
+                  ) : null}
+                  {sealUploading ? <span className="text-apple-blue">上传中…</span> : null}
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-400">
+                  合同审批通过后，合同预览与导出的 PDF 会在卖方签署区自动加盖本公章；草稿、待审批、退回状态不显示。
                 </p>
               </div>
             </div>

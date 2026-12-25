@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
 
 import { CheckCircle2, Eye, Paperclip, RotateCcw } from "lucide-react";
 
@@ -22,7 +23,6 @@ import {
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 import { updateContractStatus } from "../actions";
-import { ContractEditorDrawer } from "../ContractEditorDrawer";
 
 export interface ContractApprovalRow {
   id: string;
@@ -58,12 +58,9 @@ function formatAmount(value: string): string {
 export function ContractApprovalsClient({ rows }: { rows: ContractApprovalRow[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [editor, setEditor] = useState<{ open: boolean; contractId: string | null }>({
-    open: false,
-    contractId: null,
-  });
   const [rejectTarget, setRejectTarget] = useState<ContractApprovalRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  useLiveRefresh(() => router.refresh());
 
   function approve(row: ContractApprovalRow) {
     startTransition(async () => {
@@ -142,7 +139,7 @@ export function ContractApprovalsClient({ rows }: { rows: ContractApprovalRow[] 
                         <button
                           type="button"
                           className="truncate text-left text-[13px] font-semibold text-zinc-900 transition-colors hover:text-apple-blue"
-                          onClick={() => setEditor({ open: true, contractId: row.id })}
+                          onClick={() => router.push(`/crm/contracts/${row.id}/edit`)}
                         >
                           {row.code}
                         </button>
@@ -161,7 +158,7 @@ export function ContractApprovalsClient({ rows }: { rows: ContractApprovalRow[] 
                           <button
                             type="button"
                             className={`${rowBtn} bg-apple-canvas text-zinc-700 hover:bg-apple-hover-tint`}
-                            onClick={() => setEditor({ open: true, contractId: row.id })}
+                            onClick={() => router.push(`/crm/contracts/${row.id}/edit`)}
                           >
                             <Eye className="h-3.5 w-3.5" />
                             查看
@@ -196,17 +193,6 @@ export function ContractApprovalsClient({ rows }: { rows: ContractApprovalRow[] 
             </div>
             <p className={`${meta} mt-3 tabular-nums`}>按提交时间升序排列，最多显示 200 份。</p>
       </section>
-
-      <ContractEditorDrawer
-        open={editor.open}
-        contractId={editor.contractId}
-        canApprove
-        onClose={() => setEditor({ open: false, contractId: null })}
-        onSaved={() => {
-          setEditor({ open: false, contractId: null });
-          router.refresh();
-        }}
-      />
 
       <ConfirmDialog
         open={rejectTarget !== null}
