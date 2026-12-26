@@ -200,14 +200,19 @@ async function queryBellCounts(context: UserContext): Promise<ShellBellCounts> {
   });
 }
 
-/** 读取铃铛计数：优先命中 10 秒缓存；失败时降级为 0，绝不拖垮外壳 */
-export async function loadShellBellCounts(context: UserContext): Promise<ShellBellCounts> {
+/** 读取铃铛计数：优先命中 10 秒缓存；fresh=true 时绕过缓存直接重算；失败时降级为 0，绝不拖垮外壳 */
+export async function loadShellBellCounts(
+  context: UserContext,
+  options: { fresh?: boolean } = {},
+): Promise<ShellBellCounts> {
   const key = cacheKey(context);
   const now = Date.now();
 
-  const hit = cache.get(key);
-  if (hit && hit.expiresAt > now) {
-    return hit.value;
+  if (!options.fresh) {
+    const hit = cache.get(key);
+    if (hit && hit.expiresAt > now) {
+      return hit.value;
+    }
   }
 
   try {

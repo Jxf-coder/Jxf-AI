@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-08T16:11:12Z",
-  "updated_at": "2026-12-25T11:24:02Z",
+  "updated_at": "2026-12-25T11:46:56Z",
   "files": {
     ".dockerignore": {
       "role": "index",
@@ -41,9 +41,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "da60021503b3918f471b1f378e7274238149bb468ee4cf186801dee6f2abce80",
-      "size": 502563,
-      "normalized_sha256": "da60021503b3918f471b1f378e7274238149bb468ee4cf186801dee6f2abce80"
+      "sha256": "61bc21c98b7613e418909490900bcbf2fe85302c6328f7c6e5a70ccf330cdd44",
+      "size": 503817,
+      "normalized_sha256": "61bc21c98b7613e418909490900bcbf2fe85302c6328f7c6e5a70ccf330cdd44"
     },
     "aoci.database.txt": {
       "role": "index",
@@ -3452,9 +3452,9 @@
     },
     "src/app/(app)/crm/reminders/RemindersClient.tsx": {
       "role": "index",
-      "sha256": "9e5b455284bf84f6a67541bce5ec00f4fc94b4752649b6d1e12b912f0139f3b0",
-      "size": 13652,
-      "normalized_sha256": "9e5b455284bf84f6a67541bce5ec00f4fc94b4752649b6d1e12b912f0139f3b0"
+      "sha256": "f19b7fde22059ee2872883d40be75e26cc0a2e41b07098a41f3ad583cc8d3cab",
+      "size": 13859,
+      "normalized_sha256": "f19b7fde22059ee2872883d40be75e26cc0a2e41b07098a41f3ad583cc8d3cab"
     },
     "src/app/(app)/crm/reminders/actions.ts": {
       "role": "index",
@@ -3506,9 +3506,9 @@
     },
     "src/app/(app)/crm/reminders/page.tsx": {
       "role": "index",
-      "sha256": "9c0a2feed4cf25d920fcdf723316567b7e95bdc4571353f823a29ad482474adb",
-      "size": 6932,
-      "normalized_sha256": "9c0a2feed4cf25d920fcdf723316567b7e95bdc4571353f823a29ad482474adb"
+      "sha256": "515826f771244619a32b11990bd487c53d4db7d84953f6de4d8c1198cb5bef91",
+      "size": 7309,
+      "normalized_sha256": "515826f771244619a32b11990bd487c53d4db7d84953f6de4d8c1198cb5bef91"
     },
     "src/app/(app)/crm/reminders/rules/ReminderRulesClient.tsx": {
       "role": "index",
@@ -4554,6 +4554,12 @@
       "size": 5833,
       "normalized_sha256": "582a7bd72c156c40ecc32ba646d4e05706f55e7de0ca47519604da6b4cc2ac91"
     },
+    "src/app/api/shell/bell-counts/route.ts": {
+      "role": "index",
+      "sha256": "2376668b49c52456795735fd82403e5052727388526ab5b07411c0cf622fa542",
+      "size": 1262,
+      "normalized_sha256": "2376668b49c52456795735fd82403e5052727388526ab5b07411c0cf622fa542"
+    },
     "src/app/api/webhooks/pipelines/[id]/route.ts": {
       "role": "index",
       "sha256": "243ca97aa0c13e99f5521145b88036a07d7b2bca3a38f9bd90593f0bda1ff1a8",
@@ -4718,9 +4724,9 @@
     },
     "src/components/shell/BellMenu.tsx": {
       "role": "index",
-      "sha256": "b87af991ab9848ced921d36cca71998a52c689732083453e45be0574a0ba7c70",
-      "size": 5824,
-      "normalized_sha256": "b87af991ab9848ced921d36cca71998a52c689732083453e45be0574a0ba7c70"
+      "sha256": "fefd5ba626fc24b0ec6ef85a0493f333e88d23c99d8827e4e3d4c5035c3d4292",
+      "size": 8125,
+      "normalized_sha256": "fefd5ba626fc24b0ec6ef85a0493f333e88d23c99d8827e4e3d4c5035c3d4292"
     },
     "src/components/shell/BellSlot.tsx": {
       "role": "index",
@@ -5000,9 +5006,9 @@
     },
     "src/lib/bell-counts.ts": {
       "role": "index",
-      "sha256": "20e9ff8b9a8f9727e247c0e21ad3ac7aea6b78e0f3b04427b0a1725140c0724e",
-      "size": 9006,
-      "normalized_sha256": "20e9ff8b9a8f9727e247c0e21ad3ac7aea6b78e0f3b04427b0a1725140c0724e"
+      "sha256": "dd2a2c30f17ad48d6778811e46a16109f9fa2d6ad877ef7c1bb8839ed4a1fb96",
+      "size": 9125,
+      "normalized_sha256": "dd2a2c30f17ad48d6778811e46a16109f9fa2d6ad877ef7c1bb8839ed4a1fb96"
     },
     "src/lib/contracts/skills.ts": {
       "role": "index",
@@ -6047,6 +6053,12 @@
       "sha256": "c324354f9c43c39d158d1cb642b9bd32362fa937aea00811ca1789aaddd139bc",
       "size": 2714,
       "normalized_sha256": "c324354f9c43c39d158d1cb642b9bd32362fa937aea00811ca1789aaddd139bc"
+    },
+    "src/lib/shell/bell-events.ts": {
+      "role": "index",
+      "sha256": "c8b17830c08217f455b4194528ca0b9cebebe010c1222befdc0faaca899ffde0",
+      "size": 423,
+      "normalized_sha256": "c8b17830c08217f455b4194528ca0b9cebebe010c1222befdc0faaca899ffde0"
     },
     "src/lib/shell/sidebar-state.ts": {
       "role": "index",

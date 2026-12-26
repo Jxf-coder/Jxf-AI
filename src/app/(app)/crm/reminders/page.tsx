@@ -97,7 +97,8 @@ export default async function RemindersPage({
     const values: unknown[] = [context.tenantId];
     const conditions: string[] = ["r.tenant_id = $1"];
     if (filters.status === "open") {
-      conditions.push("r.status in ('open', 'snoozed')");
+      // 与顶栏铃铛口径一致：稍后提醒未到点的暂不计入未处理
+      conditions.push("r.status in ('open', 'snoozed') and (r.snoozed_until is null or r.snoozed_until <= now())");
     } else if (filters.status !== "all") {
       values.push(filters.status);
       conditions.push(`r.status = $${values.length}`);
@@ -116,8 +117,15 @@ export default async function RemindersPage({
       escalated_count: number;
     }>(
       `select count(*)::int as total,
-              count(*) filter (where r.status in ('open', 'snoozed'))::int as open_count,
-              count(*) filter (where r.severity = 'critical' and r.status in ('open', 'snoozed'))::int as critical_count,
+              count(*) filter (
+                where r.status in ('open', 'snoozed')
+                  and (r.snoozed_until is null or r.snoozed_until <= now())
+              )::int as open_count,
+              count(*) filter (
+                where r.severity = 'critical'
+                  and r.status in ('open', 'snoozed')
+                  and (r.snoozed_until is null or r.snoozed_until <= now())
+              )::int as critical_count,
               count(*) filter (where r.escalation_level > 0 and not r.escalation_stopped)::int as escalated_count
          from reminders r
         where ${where}`,

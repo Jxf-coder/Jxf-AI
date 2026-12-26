@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BellIcon } from "@/components/ui/icons";
+import type { ShellBellCounts } from "@/lib/bell-counts";
+import { useLiveRefresh } from "@/lib/hooks/use-live-refresh";
+import { BELL_REFRESH_EVENT } from "@/lib/shell/bell-events";
 
 export interface BellMenuProps {
   pendingApprovals: number;
@@ -38,90 +41,164 @@ export function BellMenu({
 }: BellMenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
+  const [counts, setCounts] = useState<ShellBellCounts>(() => ({
+    approvals: pendingApprovals,
+    claimApprovals: pendingClaimApprovals,
+    mergeApprovals: pendingMergeApprovals,
+    quoteApprovals: pendingQuoteApprovals,
+    contractApprovals: pendingContractApprovals,
+    sampleApprovals: pendingSampleApprovals,
+    shareApprovals: pendingShareApprovals,
+    notifications: pendingNotifications,
+    reminders: pendingReminders,
+  }));
+
+  // 服务端重新渲染外壳时同步新计数；日常变化由接口轮询与刷新事件补齐
+  useEffect(() => {
+    setCounts({
+      approvals: pendingApprovals,
+      claimApprovals: pendingClaimApprovals,
+      mergeApprovals: pendingMergeApprovals,
+      quoteApprovals: pendingQuoteApprovals,
+      contractApprovals: pendingContractApprovals,
+      sampleApprovals: pendingSampleApprovals,
+      shareApprovals: pendingShareApprovals,
+      notifications: pendingNotifications,
+      reminders: pendingReminders,
+    });
+  }, [
+    pendingApprovals,
+    pendingClaimApprovals,
+    pendingMergeApprovals,
+    pendingQuoteApprovals,
+    pendingContractApprovals,
+    pendingSampleApprovals,
+    pendingShareApprovals,
+    pendingNotifications,
+    pendingReminders,
+  ]);
+
+  const refreshCounts = useCallback(async () => {
+    try {
+      const response = await fetch("/api/shell/bell-counts?fresh=1", { cache: "no-store" });
+      if (!response.ok) {
+        return;
+      }
+      setCounts((await response.json()) as ShellBellCounts);
+    } catch {
+      // 角标刷新失败不影响当前页面
+    }
+  }, []);
+
+  // 定时刷新 + 切回标签页刷新，保证跨用户与跨页面的计数不过期
+  useLiveRefresh(refreshCounts, 15000);
+
+  // 当前页写操作（如提醒确认/完成）成功后立即刷新角标
+  useEffect(() => {
+    const onRefresh = () => {
+      void refreshCounts();
+    };
+    window.addEventListener(BELL_REFRESH_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener(BELL_REFRESH_EVENT, onRefresh);
+    };
+  }, [refreshCounts]);
+
+  const {
+    approvals,
+    claimApprovals,
+    mergeApprovals,
+    quoteApprovals,
+    contractApprovals,
+    sampleApprovals,
+    shareApprovals,
+    notifications,
+    reminders,
+  } = counts;
 
   const approvalTotal =
-    pendingApprovals +
-    pendingClaimApprovals +
-    pendingMergeApprovals +
-    pendingQuoteApprovals +
-    pendingContractApprovals +
-    pendingSampleApprovals +
-    pendingShareApprovals;
-  const reminderTotal = canReminder ? pendingReminders : 0;
-  const total = approvalTotal + reminderTotal + pendingNotifications;
+    approvals +
+    claimApprovals +
+    mergeApprovals +
+    quoteApprovals +
+    contractApprovals +
+    sampleApprovals +
+    shareApprovals;
+  const reminderTotal = canReminder ? reminders : 0;
+  const total = approvalTotal + reminderTotal + notifications;
   const show =
     canManage ||
-    pendingClaimApprovals > 0 ||
-    pendingMergeApprovals > 0 ||
-    pendingQuoteApprovals > 0 ||
-    pendingContractApprovals > 0 ||
-    pendingSampleApprovals > 0 ||
-    pendingShareApprovals > 0 ||
-    pendingNotifications > 0 ||
+    claimApprovals > 0 ||
+    mergeApprovals > 0 ||
+    quoteApprovals > 0 ||
+    contractApprovals > 0 ||
+    sampleApprovals > 0 ||
+    shareApprovals > 0 ||
+    notifications > 0 ||
     reminderTotal > 0;
 
   const items = [
-    canManage || pendingApprovals > 0
-      ? { key: "approvals", label: "交接审批", count: pendingApprovals, href: "/me/approvals" }
+    canManage || approvals > 0
+      ? { key: "approvals", label: "交接审批", count: approvals, href: "/me/approvals" }
       : null,
-    canManage || pendingClaimApprovals > 0
+    canManage || claimApprovals > 0
       ? {
           key: "claims",
           label: "客户领用申请",
-          count: pendingClaimApprovals,
+          count: claimApprovals,
           href: "/me/approvals",
         }
       : null,
-    canManage || pendingMergeApprovals > 0
+    canManage || mergeApprovals > 0
       ? {
           key: "merges",
           label: "合并申请",
-          count: pendingMergeApprovals,
+          count: mergeApprovals,
           href: "/me/approvals",
         }
       : null,
-    pendingQuoteApprovals > 0
+    quoteApprovals > 0
       ? {
           key: "quotes",
           label: "报价审批",
-          count: pendingQuoteApprovals,
+          count: quoteApprovals,
           href: "/me/approvals",
         }
       : null,
-    pendingContractApprovals > 0
+    contractApprovals > 0
       ? {
           key: "contracts",
           label: "合同审批",
-          count: pendingContractApprovals,
+          count: contractApprovals,
           href: "/me/approvals",
         }
       : null,
-    pendingSampleApprovals > 0
+    sampleApprovals > 0
       ? {
           key: "samples",
           label: "寄样审批",
-          count: pendingSampleApprovals,
+          count: sampleApprovals,
           href: "/me/approvals",
         }
       : null,
-    pendingShareApprovals > 0
+    shareApprovals > 0
       ? {
           key: "shares",
           label: "知识共享",
-          count: pendingShareApprovals,
+          count: shareApprovals,
           href: "/knowledge?tab=scout",
         }
       : null,
-    pendingNotifications > 0
+    notifications > 0
       ? {
           key: "notifications",
           label: "我的通知",
-          count: pendingNotifications,
+          count: notifications,
           href: "/me/notifications",
         }
       : null,
     canReminder
-      ? { key: "reminders", label: "提醒中心", count: pendingReminders, href: "/crm/reminders" }
+      ? { key: "reminders", label: "提醒中心", count: reminders, href: "/crm/reminders" }
       : null,
   ].filter((item): item is { key: string; label: string; count: number; href: string } => item !== null);
 
@@ -160,7 +237,12 @@ export function BellMenu({
         aria-expanded={open}
         aria-label={total > 0 ? `待办提醒，${total} 条待处理` : "待办中心"}
         title={total > 0 ? `待办提醒 · ${total} 条待处理` : "待办中心"}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (!open) {
+            void refreshCounts();
+          }
+          setOpen((current) => !current);
+        }}
       >
         <BellIcon size={18} />
         {total > 0 ? <span className="topbar-bell-count">{total > 99 ? "99+" : total}</span> : null}

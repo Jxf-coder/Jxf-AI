@@ -25,6 +25,7 @@ import {
 import { tableStickyTd, tableStickyTh } from "@/components/knowledge/tokens";
 
 import { ackReminder, doneReminder, snoozeReminder, stopEscalation, urgeReminder } from "./actions";
+import { requestBellRefresh } from "@/lib/shell/bell-events";
 import {
   RULE_OPTIONS,
   SEVERITY_META,
@@ -96,6 +97,8 @@ export function RemindersClient({
       if (result.ok) {
         setSnoozeTarget(null);
         router.refresh();
+        // 铃铛在共享 layout 中，revalidate 当前页不会重渲染它；通知客户端立即刷新角标
+        requestBellRefresh();
       }
     });
   }
